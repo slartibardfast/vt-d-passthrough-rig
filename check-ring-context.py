@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Decide whether the ring address is inside either live GPUVM context.
+"""Decide whether the ring address is inside the GART that context 0 maps.
 
-The evidence file is the vmprobe transcript: the BAR 5 base, the busy word,
-and one `0xOFFSET 0xVALUE` line per VM context register. The check recomputes
-the ring's page and the two context ranges from those values, so a capture that
-does not actually show the exclusion fails rather than passing on presence.
+`CP_RB0_BASE` holds the ring's GPU address shifted right by eight (radeon si.c
+and cik.c write `gpu_addr >> 8`, and both halves of the vendor driver shift the
+address before their write). The evidence file is the vmprobe transcript: the
+BAR 5 base, the busy word, and one `0xOFFSET 0xVALUE` line per VM context
+register. The check recomputes the ring's page from the shifted base and the
+context ranges from those values, so it passes only when the ring's page lies
+inside the GART range that context 0 maps, and fails on any other reading.
 """
 import re
 import sys
 
 BUSY = 0xA0003028
-RING = 0xFF740000
+RING_BASE_SHIFTED = 0xFF740000
 GART_START = 0x155C
 GART_END = 0x157C
 GART_BASE = 0x153C
@@ -47,21 +50,24 @@ def main(argv):
         if off not in v:
             print("FAIL missing register 0x%04X" % off)
             return 1
-    if v[0xC100] != RING:
-        print("FAIL CP_RB0_BASE 0x%08x, expected 0x%08x" % (v[0xC100], RING))
+    if v[0xC100] != RING_BASE_SHIFTED:
+        print("FAIL CP_RB0_BASE 0x%08x, expected 0x%08x" % (v[0xC100], RING_BASE_SHIFTED))
         return 1
-    page = RING >> 12
+    ring = v[0xC100] << 8
+    page = ring >> 12
     in_gart = v[GART_START] <= page <= v[GART_END]
     vm1_disabled = v[VM1_BASE] == 0 and v[VM1_START] == 0 and v[VM1_END] == 0
-    in_vm1 = (not vm1_disabled) and v[VM1_START] <= page <= v[VM1_END]
+    print("CP_RB0_BASE 0x%08x is the ring address >> 8, so the ring is at 0x%X" % (v[0xC100], ring))
     print("ring page 0x%x" % page)
     print("context 0 GART pages 0x%x-0x%x: %s" % (v[GART_START], v[GART_END], "inside" if in_gart else "outside"))
     print("context 1 base 0x%x pages 0x%x-0x%x: %s" % (v[VM1_BASE], v[VM1_START], v[VM1_END],
-                                                        "disabled" if vm1_disabled else ("inside" if in_vm1 else "outside")))
-    if in_gart or in_vm1:
-        print("FAIL the ring page is inside a live context, so the VRAM conclusion is wrong")
+                                                        "disabled" if vm1_disabled else "live"))
+    if not in_gart:
+        print("FAIL the ring's page is outside the GART that context 0 maps")
         return 1
-    print("ok: the ring page is outside both live contexts")
+    index = page - v[GART_START]
+    print("GART offset 0x%x, page-table entry 0x%x at page table + 0x%x" % (ring - (v[GART_START] << 12), index, index * 8))
+    print("ok: the ring is GART memory mapped by context 0")
     return 0
 
 

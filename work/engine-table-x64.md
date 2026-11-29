@@ -265,3 +265,26 @@ path, so this does not show the VRAM content: BAR 0 is not a live window in the 
 run's nonzero data at `0xB740000` came from a different state, and it was not a PM4 packet. The host-side
 read of the ring is therefore closed; the packet needs the KD window move with a verified four-byte write,
 or the VBIOS's own translation.
+
+## Corrections of 2026-11-29
+
+The sections above that call the ring a VRAM address and the FB window a 16 MiB window are wrong, and so
+are the register labels in the CP state section.
+
+- `CP_RB0_BASE` holds the ring address shifted right by eight. The measured `0xFF740000` is the ring at
+  `0xFF74000000`, page `0xFF74000`, inside the GART that context 0 maps (`0xFF70000` to `0xFFF5FFF`), at
+  GART offset `0x4000000`. `check-ring-context.py` now asserts that. `work/evidence/engine-vm-context.txt`
+  is unchanged.
+- `MC_VM_FB_LOCATION` counts in 16 MiB units. `0xF4FFF400` is the whole 4 GiB of VRAM at `0xF400000000`,
+  and it contains the page-table base `0xF40BBCF000` as VRAM offset `0xBBCF000`. The window move wrote an
+  invalid window, which is why BAR 0 read all ones afterwards.
+- The stalled-status words are `0x8674`, `0x8678` and `0x8670`. The words read at `0x8694`, `0x8698` and
+  `0x869C` are not them. `CP_ME_CNTL` is `0x86D8` and was not read, `CP_MEC_CNTL` is `0x8234`, `0xC300`
+  is `RLC_CNTL` (the RLC is enabled), `0xC200` is `CP_CPF_DEBUG`, `0xC220` is `CP_ME1_PIPE2_INT_CNTL`, and
+  `0xC180` is `CP_MEC_ME2_UCODE_ADDR`. The microcode address registers are `0xC150` and `0xC15C`.
+- `objdump -d` prints the image base plus the RVA on this PE. The reset routine "at `0x236E0`" is the
+  ring function at RVA `0x1369A` under its listing address.
+- The miniport's kernel half carries the same ring arm, with its register offsets in a table.
+
+The packet is reachable from the host: BAR 0 offset `0xBBEF000` is the context-0 page-table entry for the
+ring's page, and the guest physical address it names is read with `xp`.
