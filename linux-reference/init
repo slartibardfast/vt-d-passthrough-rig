@@ -15,7 +15,11 @@ mount -t tmpfs tmpfs /run
 echo "linux-reference: init $(uname -r)"
 modprobe virtio_pci
 modprobe virtio_blk
-modprobe radeon
+# On this kernel line radeon refuses Sea Islands by default whenever amdgpu is built with CIK
+# support (radeon_support_enabled returns false and the probe returns -ENODEV before it prints
+# anything), so the module parameter is named here. Measured on 7.3.6-zen1-1-zen: without it the
+# driver loads and never attaches.
+modprobe radeon cik_support=1
 sleep 8
 R=/run/report.txt
 {
