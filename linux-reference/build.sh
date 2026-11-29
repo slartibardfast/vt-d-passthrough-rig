@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Build the Linux reference guest's initramfs (plan/0009#linux-reference-vm).
 #
-# Two archives, concatenated: mkinitcpio's image (modules, firmware, busybox, modprobe) and a
-# tiny second one holding only /init. The kernel unpacks concatenated archives in order and a
-# later file replaces an earlier one, so the reference's /init replaces the base hook's. The
-# output goes under work/ and never touches /boot (call/0019 gates the boot artifacts). The
-# manifest the launcher checks is rewritten here: kernel version, and the digests of the kernel,
-# the initramfs, the card's ROM and every Hawaii firmware file.
+# One archive: mkinitcpio's image (modules, firmware, busybox, modprobe) with the base hook's
+# /init replaced by the reference's through replace-init.py. The output goes under work/ and
+# never touches /boot (call/0019 gates the boot artifacts). The manifest the launcher checks is
+# rewritten here: kernel version, and the digests of the kernel, the initramfs, the card's ROM
+# and every Hawaii firmware file.
 set -euo pipefail
 RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 REF=$RIG/linux-reference
@@ -21,12 +20,11 @@ echo "kernel $ver"
 
 mkinitcpio -c "$REF/mkinitcpio.conf" -k "$ver" -g "$OUT/base.img"
 
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-cp "$REF/init" "$stage/init"
-chmod 755 "$stage/init"
-( cd "$stage" && echo init | cpio -o -H newc --quiet ) > "$OUT/init.cpio"
-cat "$OUT/base.img" "$OUT/init.cpio" > "$OUT/initramfs-radeon.img"
+# The reference's /init replaces the base hook's inside one archive. Appending a second archive
+# after mkinitcpio's image was measured failing on kernel 7.3.6 ("invalid magic at start of
+# compressed archive"), and mkinitcpio's image is itself an early cpio plus a zstd frame, so
+# replace-init.py reads it as the kernel does and writes one uncompressed archive.
+python3 "$REF/replace-init.py" "$OUT/base.img" "$REF/init" init > "$OUT/initramfs-radeon.img"
 
 {
   echo "kernel $ver"
