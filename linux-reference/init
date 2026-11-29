@@ -1,0 +1,85 @@
+#!/bin/sh
+# /init of the Linux reference guest (plan/0009#linux-reference-vm).
+#
+# The guest has no root filesystem: this script is its whole user space. It loads the radeon
+# driver with the Hawaii firmware, writes a report to the virtio result disk and the serial
+# console, and then holds, so the host can read the card's registers with the driver's CP
+# started and idle. The host cuts the report out of the result disk after it quits the machine.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /run
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /run
+echo "linux-reference: init $(uname -r)"
+modprobe virtio_pci
+modprobe virtio_blk
+modprobe radeon
+sleep 8
+R=/run/report.txt
+{
+  echo "=== uname ==="
+  uname -a
+  echo "=== cmdline ==="
+  cat /proc/cmdline
+  echo "=== dmesg ==="
+  dmesg
+  echo "=== pci ==="
+  for d in /sys/bus/pci/devices/*; do
+    [ -r "$d/vendor" ] || continue
+    echo "${d##*/} $(cat "$d/vendor") $(cat "$d/device") revision=$(cat "$d/revision" 2>/dev/null) class=$(cat "$d/class" 2>/dev/null)"
+    cat "$d/resource" 2>/dev/null
+  done
+  echo "=== drm connectors ==="
+  for c in /sys/class/drm/card*-*; do
+    [ -e "$c/status" ] || continue
+    echo "$c status=$(cat "$c/status") enabled=$(cat "$c/enabled")"
+    echo "$c modes:"
+    cat "$c/modes"
+    echo "$c edid:"
+    hexdump -C "$c/edid"
+  done
+  echo "=== framebuffer ==="
+  cat /proc/fb
+  for f in /sys/class/graphics/fb*; do
+    [ -e "$f/name" ] || continue
+    echo "$f name=$(cat "$f/name") virtual=$(cat "$f/virtual_size") stride=$(cat "$f/stride")"
+  done
+  echo "=== vt consoles ==="
+  for v in /sys/class/vtconsole/*; do
+    echo "$v name=$(cat "$v/name") bind=$(cat "$v/bind")"
+  done
+  echo "=== radeon debugfs ==="
+  mount -t debugfs debugfs /sys/kernel/debug
+  for f in /sys/kernel/debug/dri/*/radeon_ring_info /sys/kernel/debug/dri/*/radeon_pm_info \
+           /sys/kernel/debug/dri/*/radeon_vbios /sys/kernel/debug/dri/*/radeon_sa_info; do
+    [ -e "$f" ] || continue
+    echo "--- $f"
+    cat "$f"
+  done
+  echo "=== clocks ==="
+  for f in /sys/class/drm/card0/device/pp_dpm_sclk /sys/class/drm/card0/device/pp_dpm_mclk \
+           /sys/class/drm/card0/device/pp_dpm_pcie /sys/class/drm/card0/device/power_dpm_state \
+           /sys/class/drm/card0/device/hwmon/hwmon*/freq1_input \
+           /sys/class/drm/card0/device/hwmon/hwmon*/freq2_input; do
+    [ -e "$f" ] || continue
+    echo "--- $f"
+    cat "$f"
+  done
+  echo "=== end of report ==="
+} > "$R" 2>&1
+sync
+if [ -b /dev/vda ]; then
+  if dd if="$R" of=/dev/vda bs=4096 conv=fsync 2>/dev/null; then
+    echo "linux-reference: report written to /dev/vda ($(wc -c < "$R") bytes)"
+  else
+    echo "linux-reference: the report did not reach /dev/vda; it follows on serial"
+    cat "$R"
+  fi
+else
+  echo "linux-reference: no /dev/vda; the report follows on serial"
+  cat "$R"
+fi
+echo "linux-reference: holding"
+exec sleep infinity

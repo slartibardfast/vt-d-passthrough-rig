@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Boot the Linux reference guest on the passed-through 290X (plan/0009#linux-reference-vm).
+#
+# The reference is the machine the Windows guest runs on (run-driver.sh: pc, kvm, hpet=off, host
+# cpu, 4 vcpus, 3072 MiB, the card at pci.0 slot 0x4 with its ROM and x-vga), with a different
+# guest: the host's kernel, an initramfs built by linux-reference/build.sh, and a virtio result
+# disk. SeaBIOS still runs the card's option ROM at POST, as it does for the Windows boots, so
+# the two guests differ in the driver they load and in nothing else.
+#
+# The guest loads the radeon driver, writes its report to the result disk and the serial log,
+# and holds. The launcher holds the machine for HOLD seconds, quits it through the monitor, and
+# cuts the report out of the result disk.
+#
+# Usage: run-linux-reference.sh --dry-run        check the assets, print the command, start nothing
+#        run-linux-reference.sh [--hold SECONDS] boot, hold, quit, cut the report (default 180)
+set -euo pipefail
+
+RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+REF=$RIG/linux-reference
+MON=${MON:-$RIG/mon.sock}
+KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
+INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
+HOLD=180 DRY=0
+
+case "${1:-}" in
+  -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh --dry-run | [--hold SECONDS]'; exit 0;;
+  --dry-run) DRY=1; [ -z "${2:-}" ] || { printf 'unknown argument: %s\n' "$2" >&2; exit 2; };;
+  --hold) HOLD=${2:?--hold needs a number}; [ -z "${3:-}" ] || { printf 'unknown argument: %s\n' "$3" >&2; exit 2; };;
+  '') ;;
+  *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh --dry-run | [--hold SECONDS]' >&2; exit 2;;
+esac
+
+for a in "$KERNEL" "$INITRD" "$RIG/290x-vbios.rom" "$REF/manifest.txt"; do
+  [ -f "$a" ] || { printf 'missing asset: %s (build it: linux-reference/build.sh)\n' "$a" >&2; exit 1; }
+done
+grep -v '^kernel ' "$REF/manifest.txt" | sha256sum --quiet -c - || {
+  printf 'an asset moved from linux-reference/manifest.txt; rebuild with linux-reference/build.sh\n' >&2; exit 1; }
+if "$RIG/guest-running.sh" check >/dev/null; then
+  printf 'a QEMU is already running; refusing a second one on this GPU\n' >&2; exit 2
+fi
+if "$RIG/kdc-running.sh" check >/dev/null; then
+  printf 'a kdc.py collector is already running; refusing to race it\n' >&2; exit 2
+fi
+
+RUN=${REF_RUN:-$RIG/work/runs/linux-reference-$(date -u +%Y%m%dT%H%M%SZ)}
+QEMU=(qemu-system-x86_64
+  -name linux-reference
+  -machine "pc,accel=kvm,hpet=off"
+  -cpu "host,-x2apic"
+  -smp 4
+  -m 3072
+  -rtc base=localtime
+  -nodefaults
+  -display none
+  -monitor "unix:$MON,server,nowait"
+  -chardev "file,id=seabios,path=$RUN/seabios.log"
+  -device isa-debugcon,iobase=0x402,chardev=seabios
+  -serial "file:$RUN/serial.log"
+  -kernel "$KERNEL"
+  -initrd "$INITRD"
+  -append "console=tty0 console=ttyS0,115200"
+  -drive "file=$RUN/result.img,format=raw,if=none,id=result,cache=writeback"
+  -device virtio-blk-pci,drive=result,addr=0x6
+  -device "vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,x-vga=on"
+)
+printf 'qemu-argv: %s\n' "${QEMU[*]}"
+printf 'run directory: %s\n' "$RUN"
+[ "$DRY" = 1 ] && { printf 'dry run: nothing started\n'; exit 0; }
+
+mkdir -p "$RUN"
+truncate -s 8M "$RUN/result.img"
+printf '%s\n' "${QEMU[@]}" > "$RUN/qemu-argv.txt"
+rm -f "$MON"
+"${QEMU[@]}" > "$RUN/qemu-stdout.log" 2>&1 &
+QEMUPID=$!
+for _ in $(seq 1 80); do [ -S "$MON" ] && break; sleep 0.25; done
+printf 'monitor up; holding %s seconds\n' "$HOLD"
+sleep "$HOLD"
+if [ -S "$MON" ]; then
+  python3 - "$MON" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5)
+try:
+    s.connect(sys.argv[1])
+    s.sendall(b"quit\n")
+except OSError as e:
+    print("monitor:", e)
+PY
+fi
+wait "$QEMUPID" || printf 'qemu exit=%s\n' "$?" >&2
+head -c 1M "$RUN/result.img" | tr -d '\000' > "$RUN/report.txt"
+printf 'serial markers:\n'
+grep -a 'linux-reference:' "$RUN/serial.log" | tail -4 || true
+printf 'connectors:\n'
+grep -a '^/sys/class/drm/card' "$RUN/report.txt" | grep 'status=' || printf '  (none in the report)\n'
