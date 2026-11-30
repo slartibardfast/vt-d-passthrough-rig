@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Judge the Linux reference evidence: a working CP, or the wedge reproduced by a second driver.
+
+The evidence file is read-hw-state.py's transcript with appended `guest` and `glkvm` lines.
+The check recomputes everything from the register words, and passes only when the evidence is
+self-consistent and names one of two outcomes:
+
+- working: the ring is armed, `GUI_ACTIVE` (bit 31 of `GRBM_STATUS`) is clear in every sample,
+  no fault is latched, and the guest's log carries no ring-test failure;
+- wedge: the ring is armed, `GUI_ACTIVE` is set in every sample, `CP_STAT` reads `0x84008000`,
+  the read and write pointers are equal, and the guest's log carries radeon's ring 0 test
+  failure. That is the Catalyst hang's signature read under a different driver.
+
+Either way the guest must report a connector connected and enabled, and the GLKVM line must be
+present and must not report no HDMI signal. Anything else fails.
+
+Usage: check-linux-reference.py <evidence.txt>
+"""
+import re
+import sys
+
+REQUIRED = ("GRBM_STATUS", "CP_STAT", "CP_STALLED_STAT1", "CP_STALLED_STAT2", "CP_STALLED_STAT3",
+            "CP_ME_CNTL", "CP_MEC_CNTL", "RLC_CNTL", "CP_RB0_BASE", "CP_RB0_CNTL", "CP_RB0_WPTR",
+            "CP_RB0_RPTR", "CP_PFP_UCODE_ADDR", "CP_ME_RAM_WADDR", "VM_CONTEXT0_CNTL",
+            "VM_CONTEXT0_PAGE_TABLE_BASE_ADDR", "VM_CONTEXT0_PAGE_TABLE_START_ADDR",
+            "VM_CONTEXT0_PAGE_TABLE_END_ADDR", "VM_CONTEXT1_PROTECTION_FAULT_STATUS", "VM_0x14D8",
+            "MC_VM_FB_LOCATION")
+WEDGE_CP_STAT = 0x84008000
+FAULT_STATUS = ("VM_0x14D8", "VM_CONTEXT1_PROTECTION_FAULT_STATUS")
+
+
+def parse(path):
+    samples, current = [], None
+    guest, glkvm = [], []
+    with open(path, "rb") as handle:
+        for raw in handle:
+            line = raw.decode("utf-8", "replace").strip()
+            if line == "sample":
+                current = {}
+                samples.append(current)
+            m = re.match(r"^reg (\S+) (0x[0-9A-Fa-f]{4}) (0x[0-9A-Fa-f]{8})$", line)
+            if m and current is not None:
+                current[m.group(1)] = (int(m.group(2), 16), int(m.group(3), 16))
+            if line.startswith("guest "):
+                guest.append(line[6:])
+            if line.startswith("glkvm "):
+                glkvm.append(line[6:])
+    return samples, guest, glkvm
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: check-linux-reference.py <evidence.txt>", file=sys.stderr)
+        return 2
+    samples, guest, glkvm = parse(argv[1])
+    if len(samples) < 2:
+        print("FAIL %d sample(s), need two or more" % len(samples))
+        return 1
+    busy, armed, equal, stat, faults = [], True, True, [], []
+    for n, s in enumerate(samples, 1):
+        missing = [r for r in REQUIRED if r not in s]
+        if missing:
+            print("FAIL sample %d missing %s" % (n, " ".join(missing)))
+            return 1
+        armed &= s["CP_RB0_BASE"][1] != 0
+        equal &= s["CP_RB0_WPTR"][1] == s["CP_RB0_RPTR"][1]
+        busy.append(bool(s["GRBM_STATUS"][1] & 0x80000000))
+        stat.append(s["CP_STAT"][1])
+        faults += [s[r][1] for r in FAULT_STATUS]
+        print("sample %d: CP_RB0_BASE 0x%08x (ring 0x%X)  WPTR 0x%x  RPTR 0x%x  GRBM_STATUS 0x%08x  CP_STAT 0x%08x  CP_ME_CNTL 0x%08x  CP_MEC_CNTL 0x%08x  RLC_CNTL 0x%08x" % (
+            n, s["CP_RB0_BASE"][1], s["CP_RB0_BASE"][1] << 8, s["CP_RB0_WPTR"][1], s["CP_RB0_RPTR"][1],
+            s["GRBM_STATUS"][1], s["CP_STAT"][1], s["CP_ME_CNTL"][1], s["CP_MEC_CNTL"][1], s["RLC_CNTL"][1]))
+        print("          stalled: %s=0x%08x %s=0x%08x %s=0x%08x  fault status: %s" % (
+            "CP_STALLED_STAT1", s["CP_STALLED_STAT1"][1], "CP_STALLED_STAT2", s["CP_STALLED_STAT2"][1],
+            "CP_STALLED_STAT3", s["CP_STALLED_STAT3"][1], " ".join("%s=0x%08x" % (r, s[r][1]) for r in FAULT_STATUS)))
+    if not armed:
+        print("FAIL CP_RB0_BASE is zero, the CP ring was never armed")
+        return 1
+    failed = [g for g in guest if "ring 0 test failed" in g]
+    if all(busy) and equal and all(v == WEDGE_CP_STAT for v in stat) and failed:
+        print("outcome: wedge reproduced. The radeon driver's CP consumed its ring, never performed the test's register write, and reports busy with the Catalyst hang's signature.")
+    elif not any(busy) and not any(faults) and not failed:
+        print("outcome: working. The radeon driver's CP is started, idle and fault-free.")
+    else:
+        print("FAIL the evidence is not self-consistent: busy=%s equal=%s CP_STAT=%s ring-test-failure=%s" % (
+            busy, equal, ["0x%08x" % v for v in stat], bool(failed)))
+        return 1
+    live = [g for g in guest if "status=connected" in g and "enabled=enabled" in g]
+    print("guest connectors: %s" % ("; ".join(live) or "none connected and enabled"))
+    if not live:
+        print("FAIL the guest does not report a connector that is connected and enabled")
+        return 1
+    signal = [g for g in glkvm if "No HDMI signal" not in g]
+    print("glkvm: %s" % (" ".join(signal)[:300] if glkvm else "no observation"))
+    if not signal:
+        print("FAIL the GLKVM observation is missing or reports no HDMI signal")
+        return 1
+    print("ok: the reference evidence is self-consistent and names its outcome")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

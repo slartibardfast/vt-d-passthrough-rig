@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Read the card's CP, VM, MC and RLC registers through the monitor while a guest holds.
+
+One monitor connection drives every read, because a second connection starves the first. BAR 5
+is the register aperture and BAR 0 the VRAM aperture, and both addresses come from the
+monitor's own map (`info mtree`), never from an assumption. The register names and offsets are
+the radeon CIK header's; two words the header does not name carry their address as the name.
+
+With --ring the script also follows the ring. `CP_RB0_BASE` holds the ring's GPU address
+shifted right by eight (radeon si.c and cik.c write `gpu_addr >> 8`, and so does the vendor
+driver). When the ring's page lies inside the GART that context 0 maps, the context-0 page
+table is VRAM inside the FB window, so the page-table entry for the ring's page is read
+through BAR 0, and the ring itself is read from guest memory with `xp` at the guest physical
+address the entry names.
+
+Usage: read-hw-state.py --out FILE [--samples N] [--interval SECONDS] [--ring] [--monitor SOCK]
+"""
+import argparse
+import datetime
+import os
+import re
+import socket
+import sys
+import time
+
+RIG = os.path.dirname(os.path.abspath(__file__))
+PTE_ADDR = 0x000FFFFFFFFFF000
+REGS = [
+    ("GRBM_STATUS", 0x8010), ("GRBM_STATUS_SE0", 0x8014), ("GRBM_STATUS_SE1", 0x8018),
+    ("GRBM_STATUS_SE2", 0x8038), ("GRBM_STATUS_SE3", 0x803C), ("GRBM_SOFT_RESET", 0x8020),
+    ("CP_CPC_STATUS", 0x8210), ("CP_CPC_BUSY_STAT", 0x8214), ("CP_CPC_STALLED_STAT1", 0x8218),
+    ("CP_CPF_STATUS", 0x821C), ("CP_CPF_BUSY_STAT", 0x8220), ("CP_CPF_STALLED_STAT1", 0x8224),
+    ("CP_MEC_CNTL", 0x8234),
+    ("CP_STALLED_STAT3", 0x8670), ("CP_STALLED_STAT1", 0x8674), ("CP_STALLED_STAT2", 0x8678),
+    ("CP_0x867C", 0x867C), ("CP_STAT", 0x8680), ("CP_ME_CNTL", 0x86D8),
+    ("CP_RB0_RPTR", 0x8700), ("CP_RB_WPTR_DELAY", 0x8704), ("CP_RB_WPTR_POLL_CNTL", 0x8708),
+    ("SRBM_STATUS2", 0xE4C), ("SRBM_STATUS", 0xE50),
+    ("VM_L2_CNTL", 0x1400), ("VM_L2_STATUS", 0x140C), ("VM_CONTEXT0_CNTL", 0x1410),
+    ("VM_CONTEXT1_CNTL", 0x1414), ("VM_CONTEXT0_CNTL2", 0x1430),
+    ("VM_0x14D4", 0x14D4), ("VM_0x14D8", 0x14D8),
+    ("VM_CONTEXT1_PROTECTION_FAULT_STATUS", 0x14DC), ("VM_0x14E0", 0x14E0),
+    ("VM_CONTEXT1_PROTECTION_FAULT_MCCLIENT", 0x14E4), ("VM_0x14F0", 0x14F0), ("VM_0x14F4", 0x14F4),
+    ("VM_CONTEXT1_PROTECTION_FAULT_ADDR", 0x14FC), ("VM_0x14F8", 0x14F8),
+    ("VM_CONTEXT0_PROTECTION_FAULT_DEFAULT_ADDR", 0x1518),
+    ("VM_CONTEXT0_PAGE_TABLE_BASE_ADDR", 0x153C), ("VM_CONTEXT1_PAGE_TABLE_BASE_ADDR", 0x1540),
+    ("VM_CONTEXT0_PAGE_TABLE_START_ADDR", 0x155C), ("VM_CONTEXT1_PAGE_TABLE_START_ADDR", 0x1560),
+    ("VM_CONTEXT0_PAGE_TABLE_END_ADDR", 0x157C), ("VM_CONTEXT1_PAGE_TABLE_END_ADDR", 0x1580),
+    ("MC_SHARED_CHMAP", 0x2004), ("MC_VM_FB_LOCATION", 0x2024), ("MC_VM_AGP_TOP", 0x2028),
+    ("MC_VM_AGP_BOT", 0x202C), ("MC_VM_SYSTEM_APERTURE_LOW_ADDR", 0x2034),
+    ("MC_VM_SYSTEM_APERTURE_HIGH_ADDR", 0x2038), ("MC_VM_SYSTEM_APERTURE_DEFAULT_ADDR", 0x203C),
+    ("CP_RB0_BASE", 0xC100), ("CP_RB0_CNTL", 0xC104), ("CP_RB0_RPTR_ADDR", 0xC10C),
+    ("CP_RB0_RPTR_ADDR_HI", 0xC110), ("CP_RB0_WPTR", 0xC114), ("CP_DEVICE_ID", 0xC12C),
+    ("CP_RB_VMID", 0xC144), ("CP_PFP_UCODE_ADDR", 0xC150), ("CP_ME_RAM_RADDR", 0xC158),
+    ("CP_ME_RAM_WADDR", 0xC15C), ("CP_CE_UCODE_ADDR", 0xC168), ("CP_MEC_ME1_UCODE_ADDR", 0xC170),
+    ("CP_MEC_ME2_UCODE_ADDR", 0xC178), ("CP_CPF_DEBUG", 0xC200), ("CP_PQ_WPTR_POLL_CNTL", 0xC20C),
+    ("CP_MAX_CONTEXT", 0xC2B8), ("CP_RB0_BASE_HI", 0xC2C4),
+    ("RLC_CNTL", 0xC300), ("RLC_MC_CNTL", 0xC30C), ("RLC_LB_CNTR_MAX", 0xC348),
+    ("RLC_LB_CNTL", 0xC364), ("RLC_SAVE_AND_RESTORE_BASE", 0xC374), ("RLC_PG_CNTL", 0xC40C),
+]
+RANGE = re.compile(r"^\s*([0-9a-f]{8,16})-([0-9a-f]{8,16})\s+.*BAR\s+(\d+)\s*$", re.I | re.M)
+
+
+class Mon:
+    """One monitor connection; each command is read until the prompt returns."""
+
+    def __init__(self, path):
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.s.settimeout(60)
+        self.s.connect(path)
+        self._until(b"(qemu)", 10)
+
+    def _until(self, needle, ceiling):
+        buf = b""
+        end = time.monotonic() + ceiling
+        while time.monotonic() < end:
+            try:
+                chunk = self.s.recv(65536)
+            except socket.timeout:
+                continue
+            if not chunk:
+                break
+            buf += chunk
+            if needle in buf[-200:]:
+                break
+        return buf
+
+    def cmd(self, command, ceiling=60):
+        self.s.sendall(command.encode() + b"\n")
+        raw = self._until(b"(qemu)", ceiling).decode(errors="replace")
+        return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw).replace("\r", "")
+
+
+def words(mon, addr, n):
+    """n 32-bit words at a guest physical address, through the monitor's physical read."""
+    out = mon.cmd("xp /%dwx 0x%x" % (n, addr))
+    vals = []
+    for line in out.splitlines():
+        if ":" not in line:
+            continue
+        vals += [int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{8})\b", line.split(":", 1)[1])]
+    return vals[:n] if len(vals) >= n else vals
+
+
+def bars(mon, ceiling=120):
+    for _ in range(ceiling):
+        out = mon.cmd("info mtree", 60)
+        found = {int(m.group(3)): int(m.group(1), 16) for m in RANGE.finditer(out)}
+        if 0 in found and 5 in found:
+            return found[0], found[5]
+        time.sleep(2)
+    return None, None
+
+
+def sample(mon, bar5, bar0, ring):
+    out = ["sample", "time %s" % datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "bar5 0x%x" % bar5, "bar0 0x%x" % bar0]
+    v = {}
+    for name, off in REGS:
+        got = words(mon, bar5 + off, 1)
+        if not got:
+            raise SystemExit("no answer at BAR 5 + 0x%04X (%s)" % (off, name))
+        v[off] = got[0]
+        out.append("reg %s 0x%04X 0x%08X" % (name, off, got[0]))
+    ring_addr = v[0xC100] << 8
+    start, end = v[0x155C], v[0x157C]
+    fb = v[0x2024]
+    fb_base = (fb & 0xFFFF) << 24
+    out.append("ring_addr 0x%X" % ring_addr)
+    out.append("gart_pages 0x%X 0x%X" % (start, end))
+    out.append("fb_window 0x%X 0x%X" % (fb_base, (((fb >> 16) & 0xFFFF) << 24) + 0xFFFFFF))
+    if ring:
+        page = ring_addr >> 12
+        if v[0xC100] and start <= page <= end and v[0x153C]:
+            table = v[0x153C] << 12
+            entry = page - start
+            pte_off = table - fb_base + entry * 8
+            lo, hi = words(mon, bar0 + pte_off, 2)
+            out.append("pte_bar0 0x%X" % pte_off)
+            out.append("pte 0x%08X 0x%08X" % (lo, hi))
+            pte = (hi << 32) | lo
+            out.append("pte_addr 0x%X pte_flags 0x%X" % (pte & PTE_ADDR, pte & ~PTE_ADDR & 0xFFFFFFFFFFFFFFFF))
+            if pte & PTE_ADDR:
+                for i, w in enumerate(words(mon, (pte & PTE_ADDR) + (ring_addr & 0xFFF), 64)):
+                    out.append("ring_word %d 0x%08X" % (i, w))
+        else:
+            out.append("ring_scope outside-context-0")
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--samples", type=int, default=1)
+    ap.add_argument("--interval", type=float, default=5.0)
+    ap.add_argument("--ring", action="store_true")
+    ap.add_argument("--monitor", default=os.path.join(RIG, "mon.sock"))
+    a = ap.parse_args()
+    mon = Mon(a.monitor)
+    bar0, bar5 = bars(mon)
+    if bar0 is None:
+        raise SystemExit("BAR 0 and BAR 5 not both on the monitor's map")
+    lines = []
+    for n in range(a.samples):
+        if n:
+            time.sleep(a.interval)
+        lines += sample(mon, bar5, bar0, a.ring) + [""]
+    with open(a.out, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(l for l in lines if l.startswith(("bar5", "bar0", "reg GRBM_STATUS ", "reg CP_STAT ", "reg CP_RB0_BASE ", "ring_", "gart_", "pte"))))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
