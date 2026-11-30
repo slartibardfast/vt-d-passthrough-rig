@@ -18,7 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = ROOT / "run-linux-reference.sh"
 ASSETS = (Path("/boot/vmlinuz-linux-zen"), ROOT / "work/linux-reference/initramfs-radeon.img",
-          ROOT / "290x-vbios.rom")
+          ROOT / "290x-vbios.rom", ROOT / "work/linux-reference/hawaii_smc.bin")
 
 if not all(p.exists() for p in ASSETS):
     pytest.skip("the reference's assets exist on the build host only", allow_module_level=True)
@@ -104,6 +104,12 @@ def test_the_gpu_only_root_port_leaves_the_audio_function_out():
     gpu = _function(devices, "02:00.0")
     assert gpu["bus"] == "rp0" and gpu["addr"] == "0x0"
     assert not [p for name, p in devices if name == "vfio-pci" and p.get("host") == "02:00.1"]
+
+
+def test_the_smc_reset_property_is_on_request_only():
+    assert "x-radeon-smc-firmware" not in _function(_devices(_argv()), "02:00.0")
+    gpu = _function(_devices(_argv("--smc-reset")), "02:00.0")
+    assert gpu["x-radeon-smc-firmware"].endswith("hawaii_smc.bin")
 
 
 def test_the_q35_comparison_shape_keeps_the_bridge():

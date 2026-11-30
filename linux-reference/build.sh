@@ -26,8 +26,13 @@ mkinitcpio -c "$REF/mkinitcpio.conf" -k "$ver" -g "$OUT/base.img"
 # replace-init.py reads it as the kernel does and writes one uncompressed archive.
 python3 "$REF/replace-init.py" "$OUT/base.img" "$REF/init" init > "$OUT/initramfs-radeon.img"
 
+# The tactical quirk loads the SMC image from the host side: QEMU reads a plain file, so the
+# system's compressed copy is decompressed beside the initramfs, and the manifest pins it next to
+# the compressed copy the guest's initramfs carries (plan/0011#reset-the-card-with-the-smc-running).
+zstd -dc /usr/lib/firmware/amdgpu/hawaii_smc.bin.zst > "$OUT/hawaii_smc.bin"
+
 {
   echo "kernel $ver"
-  sha256sum "$KERNEL" "$OUT/initramfs-radeon.img" "$RIG/290x-vbios.rom" /usr/lib/firmware/radeon/hawaii_*.bin.zst
+  sha256sum "$KERNEL" "$OUT/initramfs-radeon.img" "$RIG/290x-vbios.rom" "$OUT/hawaii_smc.bin" /usr/lib/firmware/radeon/hawaii_*.bin.zst
 } > "$REF/manifest.txt"
 cat "$REF/manifest.txt"
