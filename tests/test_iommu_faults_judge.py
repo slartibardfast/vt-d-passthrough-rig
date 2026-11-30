@@ -88,6 +88,17 @@ def test_a_probe_snapshot_file_names_a_fault(tmp_path):
     assert "ring0 (gpu page 0xFF00200, snapshot 1)" in r.stdout
 
 
+def test_a_single_transcript_sample_is_a_table(tmp_path):
+    """`sample NAME TXT` takes both the targets and the entries from one read-hw-state transcript."""
+    txt = tmp_path / "probe-frozen.txt"
+    txt.write_text("frozen 0x1410 0x00000001\n" + RING + GART)
+    ev = tmp_path / "evidence.txt"
+    ev.write_text("run x driver amdgpu\nsample frozen %s\n%s" % (txt, journal(0x81D8000)))
+    r = subprocess.run([sys.executable, str(JUDGE), str(ev)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "ring0 (gpu page 0xFF00200, frozen)" in r.stdout
+
+
 def test_the_hold_dummy_fill_names_nothing_and_is_declared(tmp_path):
     """A dump with no valid entry is a sample, not a failure to judge: the fault is then declared."""
     txt = tmp_path / "hold.txt"

@@ -28,7 +28,6 @@ DIR = re.compile(r"\[DMA (Read|Write)")
 TARGET = re.compile(r"^target (\S+) gpu=0x([0-9A-F]+) size=0x([0-9A-F]+)$")
 GART = re.compile(r"^gart 0x([0-9a-f]+) ([0-9a-f]{8}) ([0-9a-f]{8})$")
 REG = re.compile(r"^reg (\S+) 0x[0-9A-Fa-f]{4} 0x([0-9A-Fa-f]{8})$")
-SAMPLE = re.compile(r"^(snapshot|hold) (\d+ )?(\S+)(?: (\S+))?$")
 PTE_ADDR = 0x000FFFFFFFFFF000
 
 
@@ -93,12 +92,20 @@ def parse(path):
             if m:
                 d = DIR.search(line)
                 faults.append((int(m.group(1), 16), int(m.group(2), 16), d.group(1) if d else "?"))
-        m = SAMPLE.match(line)
-        if m:
-            kind, _, txt, binp = m.group(1), m.group(2), m.group(3), m.group(4)
-            label = "%s %s" % (kind, m.group(2).strip()) if m.group(2) else kind
-            if not txt or not binp:
-                samples.append((label, [], None, 0, "the sample names no text and dump files"))
+        words_ = line.split()
+        if words_ and words_[0] in ("sample", "snapshot", "hold"):
+            rest = words_[1:]
+            label = words_[0]
+            if rest and rest[0].isdigit():
+                label = "%s %s" % (label, rest[0])
+                rest = rest[1:]
+            elif rest:
+                label = rest[0]
+                rest = rest[1:]
+            txt = rest[0] if rest else None
+            binp = rest[1] if len(rest) > 1 else None
+            if not txt:
+                samples.append((label, [], None, 0, "the sample names no transcript"))
                 continue
             try:
                 slines = files_from(txt)
@@ -106,13 +113,18 @@ def parse(path):
                 samples.append((label, [], None, 0, "cannot read %s: %s" % (txt, e)))
                 continue
             tg = targets_from_lines(slines)
-            start = start_from_lines(slines)
-            try:
-                g = gart_from_dump(binp, start)
-                problem = None if g is not None else "no VM_CONTEXT0_PAGE_TABLE_START_ADDR in %s" % txt
-            except OSError as e:
-                g, problem = None, "cannot read %s: %s" % (binp, e)
-            samples.append((label, tg, g, len(g) if g else 0, problem))
+            if binp:
+                start = start_from_lines(slines)
+                try:
+                    g = gart_from_dump(binp, start)
+                    problem = None if g is not None else "no VM_CONTEXT0_PAGE_TABLE_START_ADDR in %s" % txt
+                except OSError as e:
+                    g, problem = None, "cannot read %s: %s" % (binp, e)
+            else:
+                has = any(l.startswith("gart ") for l in slines)
+                g = gart_from_lines(slines) if has else None
+                problem = None if has else "no gart lines in %s" % txt
+            samples.append((label, tg, g, len(g) if g is not None else 0, problem))
     return run, faults, journal, samples
 
 

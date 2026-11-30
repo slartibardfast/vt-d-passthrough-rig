@@ -264,6 +264,10 @@ def main():
     ap.add_argument("--ministate", action="store_true",
                     help="only the four registers that place the GART, then the --gart-file copy: fast "
                          "enough to land inside the driver's probe window")
+    ap.add_argument("--freeze-on", metavar="OFFSET[:MASK]",
+                    help="poll BAR 5 + OFFSET until (value & MASK) is nonzero after being zero once, then "
+                         "send the monitor `stop`: the guest is frozen with whatever the driver had written")
+    ap.add_argument("--resume", action="store_true", help="send `cont` at the end after a --freeze-on")
     ap.add_argument("--peek", action="append", default=[], metavar="BAR0_OFFSET:WORDS",
                     help="raw words at a BAR 0 offset, printed as `peek` lines whatever they hold")
     ap.add_argument("--monitor", default=os.path.join(RIG, "mon.sock"))
@@ -274,6 +278,25 @@ def main():
         raise SystemExit("BAR 0 and BAR 5 not both on the monitor's map")
     lines = []
     ctx = {}
+    if a.freeze_on:
+        off, _, mask = a.freeze_on.partition(":")
+        off = int(off, 0)
+        mask = int(mask, 0) if mask else 0xFFFFFFFF
+        armed, hit, start = False, None, time.monotonic()
+        while time.monotonic() - start < 120:
+            got = words(mon, bar5 + off, 1)
+            if not got:
+                break
+            if not (got[0] & mask):
+                armed = True
+            elif armed:
+                hit = got[0]
+                break
+            time.sleep(0.005)
+        if hit is None:
+            raise SystemExit("freeze-on: 0x%04X never became nonzero within 120 s" % off)
+        mon.cmd("stop", 10)
+        lines.append("frozen 0x%04X 0x%08X" % (off, hit))
     if a.ministate:
         for name, off in (("VM_CONTEXT0_PAGE_TABLE_BASE_ADDR", 0x153C),
                           ("VM_CONTEXT0_PAGE_TABLE_START_ADDR", 0x155C),
@@ -294,6 +317,9 @@ def main():
         lines += gart_dump(mon, ctx, bar0) + [""]
     if a.gart_file and not a.ministate:
         lines += gart_dump_file(mon, ctx, bar0, a.gart_file) + [""]
+    if a.freeze_on and a.resume:
+        mon.cmd("cont", 10)
+        lines.append("resumed")
     for spec in a.peek:
         off, count = spec.split(":")
         off, count = int(off, 0), int(count, 0)
