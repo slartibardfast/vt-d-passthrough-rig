@@ -20,12 +20,12 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 QEMU_DATA=
 VFIO_PROPS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
     --dry-run) DRY=1; shift;;
     --no-mmap) NO_MMAP=1; shift;;
     --no-vga) NO_VGA=1; shift;;
@@ -33,11 +33,12 @@ while [ $# -gt 0 ]; do
     --verbose-console) VERBOSE=1; shift;;
     --iommufd) IOMMUFD=1; shift;;
     --qemu) QEMU_BIN=${2:?--qemu needs a binary path}; shift 2;;
+    --qemu-data) QEMU_DATA=${2:?--qemu-data needs a directory}; shift 2;;
     --vfio-prop) VFIO_PROPS+=("${2:?--vfio-prop needs KEY=VAL}"); shift 2;;
     --trace) TRACE=${2:?--trace needs an event pattern}; shift 2;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
-    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
   esac
 done
 
@@ -83,6 +84,7 @@ if [ "$OVMF" = 1 ]; then
          -drive if=pflash,format=raw,unit=1,file=$RUN/OVMF_VARS.fd)
 fi
 QEMU=("$QEMU_BIN"
+  ${QEMU_DATA:+-L "$QEMU_DATA"}
   "${IOMMUFD_ARGS[@]}"
   -name linux-reference
   -machine "pc,accel=kvm,hpet=off"
