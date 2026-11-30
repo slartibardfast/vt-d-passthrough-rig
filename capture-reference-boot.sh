@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Boot the Linux reference with any launcher flags, read the card at the hold, and judge the evidence
+# (plan/0010).
+#
+# Every boot of the Hawaii separation is one delta, and every one is captured the same way: the
+# launcher's flags are passed through untouched, the card is read twice at the hold, the guest's
+# report lines, the GLKVM observation and this boot's journal lines for the device are appended,
+# and check-linux-reference.py names the outcome. The journal window opens before QEMU starts and
+# closes after it exits, so the IOMMU faults counted are this boot's alone.
+#
+# Usage: capture-reference-boot.sh --evidence FILE [--driver NAME] [--hold SECONDS] [--expect OUTCOME]
+#                                  [-- LAUNCHER FLAGS]
+set -uo pipefail
+cd "$(dirname "$0")"
+EV=
+HOLD=150
+DRIVER=amdgpu
+EXPECT=any
+FLAGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --evidence) EV=$2; shift 2;;
+    --driver) DRIVER=$2; shift 2;;
+    --hold) HOLD=$2; shift 2;;
+    --expect) EXPECT=$2; shift 2;;
+    --) shift; FLAGS=("$@"); break;;
+    *) printf 'unknown argument: %s\n' "$1" >&2; exit 2;;
+  esac
+done
+[ -n "$EV" ] || { printf 'usage: capture-reference-boot.sh --evidence FILE [--driver NAME] [--hold SECONDS] [--expect OUTCOME] [-- LAUNCHER FLAGS]\n' >&2; exit 2; }
+./guest-running.sh check >/dev/null 2>&1 && { printf 'guest up; refusing\n' >&2; exit 2; }
+./kdc-running.sh check >/dev/null 2>&1 && { printf 'collector up; refusing\n' >&2; exit 2; }
+mkdir -p "$(dirname "$EV")"
+LOG=$(mktemp /tmp/opencode/reference-launch.XXXXXX)
+GL=/tmp/opencode/glkvm-$(basename "$EV" .txt)
+rm -rf /tmp/opencode/chrome-glkvm "$GL.out"
+START=$(date '+%Y-%m-%d %H:%M:%S')
+./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" "${FLAGS[@]}" > "$LOG" 2>&1 &
+launcher=$!
+sleep 3
+RUN=$(grep -oE 'run directory: .*' "$LOG" | cut -d' ' -f3)
+[ -n "$RUN" ] || { printf 'no run directory\n' >&2; kill "$launcher" 2>/dev/null; exit 1; }
+printf 'run: %s   flags: %s\n' "${RUN##*/}" "${FLAGS[*]:-none}"
+held=0
+for _ in $(seq 1 100); do
+  grep -aq 'linux-reference: holding' "$RUN/serial.log" 2>/dev/null && { held=1; break; }
+  sleep 2
+done
+printf 'guest holding: %s\n' "$held"
+if [ "$held" = 1 ]; then
+  python3 read-hw-state.py --out "$EV" --samples 2 --interval 5 --dma > /dev/null
+  chromium --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/opencode/chrome-glkvm \
+    --no-sandbox --disable-gpu --ignore-certificate-errors --autoplay-policy=no-user-gesture-required \
+    about:blank > /tmp/opencode/chromium-glkvm.log 2>&1 &
+  sleep 4
+  GLKVM_PASS=password timeout 120 python3 glkvm-eyes.py "$GL.png" 10 > "$GL.out" 2>&1
+  printf 'glkvm-eyes exit=%s\n' "$?"
+  ps -C chromium -o pid= 2>/dev/null | xargs -r kill 2>/dev/null
+fi
+wait "$launcher"
+printf 'launcher exit=%s\n' "$?"
+END=$(date '+%Y-%m-%d %H:%M:%S')
+/usr/bin/python3 - "$RUN" "$EV" "$GL.out" "$START" "$END" <<'PY'
+import json, os, re, subprocess, sys
+run, ev, gl, start, end = sys.argv[1:7]
+rep = ''
+p = os.path.join(run, 'report.txt')
+if os.path.exists(p):
+    rep = open(p, 'rb').read().decode('utf-8', 'replace')
+kvm = ''
+try:
+    for line in open(gl):
+        if line.startswith('{"ready"'):
+            d = json.loads(line)
+            t = re.sub(r'\s+', ' ', d.get('text', ''))
+            i = t.find('WebRTC')
+            kvm = t[i:i + 110] if i >= 0 else t[:200]
+            v = d.get('video', {})
+            kvm += ' | video %sx%s readyState %s' % (v.get('w'), v.get('h'), v.get('readyState'))
+except OSError:
+    pass
+journal = subprocess.run(['journalctl', '-k', '--no-pager', '--since', start, '--until', end],
+                         capture_output=True, text=True).stdout
+dev = [l for l in journal.splitlines() if re.search(r'02:00\.[01]', l) and re.search(r'DMAR|resetting|reset done', l)]
+with open(ev, 'a') as f:
+    f.write('run %s\n' % os.path.basename(run))
+    for l in dev:
+        f.write('journal %s\n' % l)
+    for l in rep.splitlines():
+        if l.startswith('/sys/class/drm/card') and 'status=' in l:
+            f.write('guest %s\n' % l)
+        elif re.search(r'(ring \d+ test failed|ib ring test failed|ring test failed|gfx ring test failed|ring gfx test failed|ring gfx timeout|GPU reset|Fatal error|Initialized (radeon|amdgpu)|GPU not posted|ATOM BIOS)', l):
+            f.write('guest dmesg %s\n' % l)
+    f.write('glkvm %s\n' % (kvm or 'no observation'))
+print('report bytes: %d | journal lines: %d | DMAR faults: %d | glkvm: %s' % (
+    len(rep), len(dev), sum('DMAR' in l for l in dev), kvm[:120] or 'no observation'))
+PY
+./check-linux-reference.py "$EV" --expect "$EXPECT"

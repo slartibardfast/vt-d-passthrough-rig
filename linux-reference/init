@@ -80,33 +80,13 @@ R=/run/report.txt
     echo
   done
   echo "=== gpu dma map ==="
-  # The guest's own view of the system addresses its GPU can DMA to: every entry of the GART that
-  # context 0 maps. The table's place and extent come from the VM registers through BAR 5, and the
-  # entries through BAR 0 (VRAM). A valid system entry has bits 0 and 1 set in its low word, so the
-  # last digit of that word is 3, 7, b or f. The host matches the IOMMU's fault addresses against
-  # this (plan/0010#iommu-fault-decode).
+  # The GART is read by the host through the monitor (read-hw-state.py --gart). The first attempt
+  # read it here through the sysfs BAR files and returned nothing on 2026-11-30, so this line keeps
+  # the error where the next run can see it (plan/0010#iommu-fault-decode).
   for r in /sys/bus/pci/devices/*/resource5; do
     d=${r%/resource5}
     [ "0x1002" = "$(cat "$d/vendor" 2>/dev/null)" ] || continue
-    r0="$d/resource0"
-    # busybox in the guest has hexdump, awk and dd, and no od: one 32-bit word per line, little endian.
-    rd() { dd if="$r" bs=4 skip=$(($2 / 4)) count=1 2>/dev/null | hexdump -v -e '1/4 "%08x"'; }
-    start=$(rd x 0x155C); end=$(rd x 0x157C); base=$(rd x 0x153C); fb=$(rd x 0x2024)
-    echo "vm0 start=0x$start end=0x$end base=0x$base fb_location=0x$fb"
-    for g in IH_RB_BASE:0x3E04 IH_RB_CNTL:0x3E00 IH_RB_WPTR_ADDR_LO:0x3E14 IH_RB_WPTR_ADDR_HI:0x3E10 \
-             CP_RB0_BASE:0xC100 CP_RB0_BASE_HI:0xC2C4 CP_RB0_CNTL:0xC104 \
-             CP_RB0_RPTR_ADDR:0xC10C CP_RB0_RPTR_ADDR_HI:0xC110; do
-      echo "greg ${g%%:*} 0x$(rd x ${g##*:})"
-    done
-    if [ -n "$start" ] && [ -n "$end" ] && [ -n "$base" ] && [ "0x$end" != "0x00000000" ]; then
-      n=$((0x$end - 0x$start + 1))
-      fb_base=$(( (0x$fb & 0xFFFF) << 24 ))
-      off=$(( (0x$base << 12) - fb_base ))
-      echo "gart entries $n"
-      dd if="$r0" bs=4096 skip=$((off / 4096)) count=$((n * 8 / 4096)) 2>/dev/null \
-        | hexdump -v -e '1/4 "%08x\n"' \
-        | awk -v s=$((0x$start)) 'NR % 2 { lo = $1; next } { hi = $1; d = substr(lo, 8, 1); if (d ~ /^[37bf]$/) printf "gart 0x%x %s %s\n", s + (NR - 2) / 2, hi, lo }'
-    fi
+    echo "sysfs BAR5 read: $(dd if="$r" bs=4 skip=$((0x155C / 4)) count=1 2>&1 | hexdump -v -e '1/4 "%08x"' | head -c 160)"
     break
   done
   echo "=== clocks ==="

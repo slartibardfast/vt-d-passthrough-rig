@@ -18,6 +18,9 @@ Usage: read-hw-state.py --out FILE [--samples N] [--interval SECONDS] [--ring] [
 With --dma the sample also reads the registers that name the GPU's DMA targets (the ring, its
 read-pointer write-back, the interrupt ring and its write pointer, the compute queue and the two
 copy engines) and prints each as a `target` line with its GPU address and size.
+
+With --gart, after the samples, every GART entry context 0 maps is read through BAR 0 and printed
+as a `gart GPU_PAGE HI LO` line for each valid system entry.
 """
 import argparse
 import datetime
@@ -98,11 +101,13 @@ def dma_targets(v, d):
 
     add("ring0", ((v[0xC2C4] & 0xFF) << 40) | (v[0xC100] << 8), 8 << (v[0xC104] & 0x3F))
     add("ring0_rptr_writeback", v[0xC10C] | ((v[0xC110] & 0xFF) << 32), 4)
-    add("ih", d[0x3E04] << 8, 4096 << (d[0x3E00] & 0xF))
+    # cik_ih.c and cik_sdma.c program RB_SIZE as log2(size in dwords) shifted left by one.
+    add("ih", d[0x3E04] << 8, 4 << ((d[0x3E00] >> 1) & 0x1F))
     add("ih_wptr_writeback", d[0x3E14] | (d[0x3E10] << 32), 4)
     add("compute_hqd", ((d[0xC938] & 0xFF) << 40) | (d[0xC934] << 8), 0)
     for n, b in (("sdma0", 0xD204), ("sdma1", 0xDA04)):
-        add(n, ((d[b + 4] & 0xFF) << 40) | (d[b] << 8), 4096 << (d[b - 4] & 0xF))
+        add(n, ((d[b + 4] & 0xFF) << 40) | (d[b] << 8), 4 << ((d[b - 4] >> 1) & 0x1F))
+        add(n + "_rptr_writeback", d[b + 0x20] | (d[b + 0x1C] << 32), 4)
     return out + t
 
 
@@ -157,7 +162,30 @@ def bars(mon, ceiling=120):
     return None, None
 
 
-def sample(mon, bar5, bar0, ring, dma=False):
+def gart_dump(mon, v, bar0, chunk=512):
+    """Every GART entry context 0 maps, read through BAR 0: `gart GPU_PAGE HI LO` for each valid system
+    entry (bits 0 and 1 set in the low word). The table is VRAM inside the FB window, as the ring
+    follow assumes. At most 1 GiB of aperture (262144 entries) is read, in `chunk`-word blocks."""
+    start, end, base = v[0x155C], v[0x157C], v[0x153C]
+    fb_base = (v[0x2024] & 0xFFFF) << 24
+    if not base or end < start or end - start >= 0x40000:
+        return ["gart_table unreadable start=0x%X end=0x%X base=0x%X" % (start, end, base)]
+    n = end - start + 1
+    table = (base << 12) - fb_base
+    out = []
+    for off in range(0, n * 8, chunk * 4):
+        ws = words(mon, bar0 + table + off, chunk)
+        for i in range(0, len(ws) - 1, 2):
+            lo, hi = ws[i], ws[i + 1]
+            if lo & 3 == 3:
+                out.append("gart 0x%X %08X %08X" % (start + (off // 8) + i // 2, hi, lo))
+        if len(ws) < chunk:
+            out.append("gart_table truncated at entry 0x%X" % (start + off // 8 + len(ws) // 2))
+            break
+    return out
+
+
+def sample(mon, bar5, bar0, ring, dma=False, ctx=None):
     out = ["sample", "time %s" % datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "bar5 0x%x" % bar5, "bar0 0x%x" % bar0]
     v = {}
@@ -167,6 +195,8 @@ def sample(mon, bar5, bar0, ring, dma=False):
             raise SystemExit("no answer at BAR 5 + 0x%04X (%s)" % (off, name))
         v[off] = got[0]
         out.append("reg %s 0x%04X 0x%08X" % (name, off, got[0]))
+    if ctx is not None:
+        ctx.update(v)
     if dma:
         d = {}
         for name, off in DMA_REGS:
@@ -208,6 +238,7 @@ def main():
     ap.add_argument("--interval", type=float, default=5.0)
     ap.add_argument("--ring", action="store_true")
     ap.add_argument("--dma", action="store_true")
+    ap.add_argument("--gart", action="store_true")
     ap.add_argument("--monitor", default=os.path.join(RIG, "mon.sock"))
     a = ap.parse_args()
     mon = Mon(a.monitor)
@@ -215,12 +246,18 @@ def main():
     if bar0 is None:
         raise SystemExit("BAR 0 and BAR 5 not both on the monitor's map")
     lines = []
+    ctx = {}
     for n in range(a.samples):
         if n:
             time.sleep(a.interval)
-        lines += sample(mon, bar5, bar0, a.ring, a.dma) + [""]
+        lines += sample(mon, bar5, bar0, a.ring, a.dma, ctx) + [""]
+    if a.gart:
+        lines += gart_dump(mon, ctx, bar0) + [""]
     with open(a.out, "w") as f:
         f.write("\n".join(lines) + "\n")
+    gart = [l for l in lines if l.startswith("gart")]
+    print("gart entries context 0 maps: %d%s" % (len([l for l in gart if l.startswith("gart 0x")]),
+                                                 "" if all(l.startswith("gart 0x") for l in gart) else " (" + "; ".join(l for l in gart if not l.startswith("gart 0x")) + ")"))
     print("\n".join(l for l in lines if l.startswith(("bar5", "bar0", "reg GRBM_STATUS ", "reg CP_STAT ", "reg CP_RB0_BASE ", "ring_", "gart_", "pte", "dma ", "target "))))
     return 0
 

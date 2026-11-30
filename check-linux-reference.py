@@ -16,7 +16,10 @@ self-consistent and names one of two outcomes:
 Every outcome requires the GLKVM line to be present and to report a live signal. Anything else
 fails.
 
-Usage: check-linux-reference.py <evidence.txt>
+Usage: check-linux-reference.py <evidence.txt> [--expect any|working|wedge]
+
+`--expect` turns the judge into a gate for one named outcome: the run fails when the evidence names
+another (plan/0010). Without it any self-consistent outcome passes.
 """
 import os
 import re
@@ -56,10 +59,20 @@ def parse(path):
 
 
 def main(argv):
-    if len(argv) != 2:
-        print("usage: check-linux-reference.py <evidence.txt>", file=sys.stderr)
+    args, expect = [], "any"
+    skip = False
+    for a in argv[1:]:
+        if skip:
+            expect, skip = a, False
+        elif a == "--expect":
+            skip = True
+        else:
+            args.append(a)
+    if len(args) != 1 or expect not in ("any", "working", "wedge"):
+        print("usage: check-linux-reference.py <evidence.txt> [--expect any|working|wedge]", file=sys.stderr)
         return 2
-    samples, guest, glkvm = parse(argv[1])
+    path = args[0]
+    samples, guest, glkvm = parse(path)
     if len(samples) < 2:
         print("FAIL %d sample(s), need two or more" % len(samples))
         return 1
@@ -85,7 +98,9 @@ def main(argv):
         return 1
     failed = [g for g in guest if FAILURE.search(g)]
     wedge = all(busy) and equal and all(v == WEDGE_CP_STAT for v in stat)
+    outcome = None
     if wedge and failed:
+        outcome = "wedge reproduced"
         print("outcome: wedge reproduced. The driver's CP consumed its ring, reports busy with the hang's signature, and the driver logged its ring test's failure.")
         for line in failed[:3]:
             print("  " + line[:160])
@@ -93,6 +108,7 @@ def main(argv):
         print("FAIL the bus is wedged but the driver logged no ring-test failure; the evidence does not name an outcome")
         return 1
     elif not any(busy) and not any(faults) and not failed:
+        outcome = "working"
         print("outcome: working. The driver's CP is started, idle and fault-free.")
     else:
         print("FAIL the evidence is not self-consistent: busy=%s equal=%s CP_STAT=%s faults=%s failure=%s" % (
@@ -109,6 +125,9 @@ def main(argv):
         print("FAIL the GLKVM observation is missing or reports no HDMI signal")
         return 1
     print("ok: the reference evidence is self-consistent and names its outcome")
+    if expect != "any" and not outcome.startswith(expect):
+        print("FAIL the outcome is %s; %s was expected" % (outcome, expect))
+        return 1
     return 0
 
 

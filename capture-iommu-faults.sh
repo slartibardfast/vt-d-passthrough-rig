@@ -2,10 +2,11 @@
 # Boot the Linux reference once and name every GPU DMA the host IOMMU rejects
 # (plan/0010#iommu-fault-decode).
 #
-# The reference guest reports its own GART. At the hold the host reads the registers that name the
-# GPU's DMA targets, and after the machine quits this boot's journal lines are appended, taken from
-# the window that opens before QEMU starts and closes after it exits. check-iommu-faults.py then
-# matches each faulting address to a target, a GART entry, or declares it unmapped.
+# The reference guest holds with the driver loaded. At the hold the host reads the registers that
+# name the GPU's DMA targets and, through BAR 0, every GART entry context 0 maps; after the machine
+# quits this boot's journal lines are appended, taken from the window that opens before QEMU starts
+# and closes after it exits. check-iommu-faults.py then matches each faulting address to a target, a
+# GART entry, or declares it unmapped.
 #
 # Usage: capture-iommu-faults.sh [--driver amdgpu|radeon] [--evidence FILE] [--hold SECONDS]
 set -uo pipefail
@@ -39,7 +40,7 @@ for _ in $(seq 1 100); do
 done
 printf 'guest holding: %s\n' "$held"
 if [ "$held" = 1 ]; then
-  python3 read-hw-state.py --out "$EV" --samples 1 --dma > /dev/null
+  python3 read-hw-state.py --out "$EV" --samples 1 --dma --gart > /dev/null
 fi
 wait "$launcher"
 printf 'launcher exit=%s\n' "$?"
@@ -48,7 +49,7 @@ END=$(date '+%Y-%m-%d %H:%M:%S')
   printf 'run %s driver %s\nwindow %s | %s\n' "${RUN##*/}" "$DRIVER" "$START" "$END"
   journalctl -k --no-pager --since "$START" --until "$END" 2>/dev/null \
     | grep -E '02:00\.[01]' | grep -E 'DMAR|resetting|reset done' | sed 's/^/journal /'
-  grep -aE '^(vm0|greg|gart) ' "$RUN/report.txt" 2>/dev/null
+  grep -aE '^sysfs BAR5 read' "$RUN/report.txt" 2>/dev/null | sed 's/^/guest /'
 } >> "$EV"
 printf 'journal lines: %s   gart entries: %s\n' "$(grep -c '^journal ' "$EV")" "$(grep -c '^gart ' "$EV")"
 ./check-iommu-faults.py "$EV"

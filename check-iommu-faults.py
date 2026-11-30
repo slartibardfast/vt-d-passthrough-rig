@@ -2,8 +2,8 @@
 """Name every GPU DMA the host IOMMU rejected in one boot of the Linux reference.
 
 The evidence file is capture-iommu-faults.sh's: the host's register sample (`dma` and `target`
-lines), the guest's own GART entries (`gart GPU_PAGE HI LO`), and this boot's journal lines
-(`journal ...`). Each journal fault address is matched, page by page, to a target the registers
+lines), the GART entries the host read through BAR 0 (`gart GPU_PAGE HI LO`), and this boot's journal
+lines (`journal ...`). Each journal fault address is matched, page by page, to a target the registers
 name, else to an unnamed GART entry, else declared: no context-0 entry named that system page
 when the report was cut.
 
