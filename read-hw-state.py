@@ -13,7 +13,11 @@ table is VRAM inside the FB window, so the page-table entry for the ring's page 
 through BAR 0, and the ring itself is read from guest memory with `xp` at the guest physical
 address the entry names.
 
-Usage: read-hw-state.py --out FILE [--samples N] [--interval SECONDS] [--ring] [--monitor SOCK]
+Usage: read-hw-state.py --out FILE [--samples N] [--interval SECONDS] [--ring] [--dma] [--monitor SOCK]
+
+With --dma the sample also reads the registers that name the GPU's DMA targets (the ring, its
+read-pointer write-back, the interrupt ring and its write pointer, the compute queue and the two
+copy engines) and prints each as a `target` line with its GPU address and size.
 """
 import argparse
 import datetime
@@ -65,6 +69,41 @@ REGS = [
     ("RLC_LB_CNTL", 0xC364), ("RLC_SAVE_AND_RESTORE_BASE", 0xC374), ("RLC_PG_CNTL", 0xC40C),
 ]
 RANGE = re.compile(r"^\s*([0-9a-f]{8,16})-([0-9a-f]{8,16})\s+.*BAR\s+(\d+)\s*$", re.I | re.M)
+# The registers that name where the GPU's engines DMA (plan/0010#iommu-fault-decode), read with --dma.
+# Offsets are radeon cikd.h's; every ring base is the GPU address shifted right by eight with the high
+# word carrying bits 47:40, as gfx_v7_0.c writes them.
+DMA_REGS = [
+    ("IH_RB_CNTL", 0x3E00), ("IH_RB_BASE", 0x3E04), ("IH_RB_RPTR", 0x3E08), ("IH_RB_WPTR", 0x3E0C),
+    ("IH_RB_WPTR_ADDR_HI", 0x3E10), ("IH_RB_WPTR_ADDR_LO", 0x3E14), ("IH_CNTL", 0x3E18),
+    ("CP_HQD_PQ_BASE", 0xC934), ("CP_HQD_PQ_BASE_HI", 0xC938), ("CP_HQD_PQ_RPTR", 0xC93C),
+    ("CP_HQD_PQ_WPTR", 0xC954),
+    ("SDMA0_GFX_RB_CNTL", 0xD200), ("SDMA0_GFX_RB_BASE", 0xD204), ("SDMA0_GFX_RB_BASE_HI", 0xD208),
+    ("SDMA0_GFX_RB_RPTR_ADDR_HI", 0xD220), ("SDMA0_GFX_RB_RPTR_ADDR_LO", 0xD224),
+    ("SDMA1_GFX_RB_CNTL", 0xDA00), ("SDMA1_GFX_RB_BASE", 0xDA04), ("SDMA1_GFX_RB_BASE_HI", 0xDA08),
+    ("SDMA1_GFX_RB_RPTR_ADDR_HI", 0xDA20), ("SDMA1_GFX_RB_RPTR_ADDR_LO", 0xDA24),
+]
+PAGE = 0xFFF
+
+
+def dma_targets(v, d):
+    """Register values to named DMA targets: `target NAME gpu=0x.. size=0x..`, zero targets skipped."""
+    out = []
+    for name, off in DMA_REGS:
+        out.append("dma %s 0x%08X" % (name, d[off]))
+    t = []
+
+    def add(name, gpu, size):
+        if gpu:
+            t.append("target %s gpu=0x%X size=0x%X" % (name, gpu, size))
+
+    add("ring0", ((v[0xC2C4] & 0xFF) << 40) | (v[0xC100] << 8), 8 << (v[0xC104] & 0x3F))
+    add("ring0_rptr_writeback", v[0xC10C] | ((v[0xC110] & 0xFF) << 32), 4)
+    add("ih", d[0x3E04] << 8, 4096 << (d[0x3E00] & 0xF))
+    add("ih_wptr_writeback", d[0x3E14] | (d[0x3E10] << 32), 4)
+    add("compute_hqd", ((d[0xC938] & 0xFF) << 40) | (d[0xC934] << 8), 0)
+    for n, b in (("sdma0", 0xD204), ("sdma1", 0xDA04)):
+        add(n, ((d[b + 4] & 0xFF) << 40) | (d[b] << 8), 4096 << (d[b - 4] & 0xF))
+    return out + t
 
 
 class Mon:
@@ -118,7 +157,7 @@ def bars(mon, ceiling=120):
     return None, None
 
 
-def sample(mon, bar5, bar0, ring):
+def sample(mon, bar5, bar0, ring, dma=False):
     out = ["sample", "time %s" % datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "bar5 0x%x" % bar5, "bar0 0x%x" % bar0]
     v = {}
@@ -128,6 +167,14 @@ def sample(mon, bar5, bar0, ring):
             raise SystemExit("no answer at BAR 5 + 0x%04X (%s)" % (off, name))
         v[off] = got[0]
         out.append("reg %s 0x%04X 0x%08X" % (name, off, got[0]))
+    if dma:
+        d = {}
+        for name, off in DMA_REGS:
+            got = words(mon, bar5 + off, 1)
+            if not got:
+                raise SystemExit("no answer at BAR 5 + 0x%04X (%s)" % (off, name))
+            d[off] = got[0]
+        out += dma_targets(v, d)
     ring_addr = v[0xC100] << 8
     start, end = v[0x155C], v[0x157C]
     fb = v[0x2024]
@@ -160,6 +207,7 @@ def main():
     ap.add_argument("--samples", type=int, default=1)
     ap.add_argument("--interval", type=float, default=5.0)
     ap.add_argument("--ring", action="store_true")
+    ap.add_argument("--dma", action="store_true")
     ap.add_argument("--monitor", default=os.path.join(RIG, "mon.sock"))
     a = ap.parse_args()
     mon = Mon(a.monitor)
@@ -170,10 +218,10 @@ def main():
     for n in range(a.samples):
         if n:
             time.sleep(a.interval)
-        lines += sample(mon, bar5, bar0, a.ring) + [""]
+        lines += sample(mon, bar5, bar0, a.ring, a.dma) + [""]
     with open(a.out, "w") as f:
         f.write("\n".join(lines) + "\n")
-    print("\n".join(l for l in lines if l.startswith(("bar5", "bar0", "reg GRBM_STATUS ", "reg CP_STAT ", "reg CP_RB0_BASE ", "ring_", "gart_", "pte"))))
+    print("\n".join(l for l in lines if l.startswith(("bar5", "bar0", "reg GRBM_STATUS ", "reg CP_STAT ", "reg CP_RB0_BASE ", "ring_", "gart_", "pte", "dma ", "target "))))
     return 0
 
 

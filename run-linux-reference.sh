@@ -89,7 +89,14 @@ QEMU=(qemu-system-x86_64
   -device virtio-blk-pci,drive=result,addr=0x6
   -device "$VFIO_DEV"
 )
-[ -n "$TRACE" ] && QEMU+=(-trace "enable=$TRACE,file=$RUN/trace.log")
+# One -trace argument per event pattern: QEMU rejects a comma-separated list inside one enable=.
+# The same file is named each time, so every pattern lands in one log; with different files QEMU
+# keeps only the last one named (measured 2026-11-30).
+if [ -n "$TRACE" ]; then
+  for pat in ${TRACE//,/ }; do
+    QEMU+=(-trace "enable=$pat,file=$RUN/trace.log")
+  done
+fi
 printf 'qemu-argv: %s\n' "${QEMU[*]}"
 printf 'run directory: %s\n' "$RUN"
 [ "$DRY" = 1 ] && { printf 'dry run: nothing started\n'; exit 0; }
