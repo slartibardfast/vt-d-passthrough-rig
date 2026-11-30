@@ -73,7 +73,10 @@ VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/29
 for prop in "${VFIO_PROPS[@]}"; do VFIO_DEV="$VFIO_DEV,$prop"; done
 AUDIO_DEV=()
 if [ "$WITH_AUDIO" = 1 ]; then
-  AUDIO_DEV=(-device "vfio-pci,host=02:00.1,id=radeon290x-audio,bus=pci.0,addr=0x4.1")
+  # Both functions must be marked multifunction: vfio presents each alone as a single-function
+  # device, and the PCI core refuses a second function in a single-function slot.
+  VFIO_DEV="$VFIO_DEV,multifunction=on"
+  AUDIO_DEV=(-device "vfio-pci,host=02:00.1,id=radeon290x-audio,bus=pci.0,addr=0x4.1,multifunction=on")
 fi
 IOMMUFD_ARGS=()
 if [ "$IOMMUFD" = 1 ]; then
