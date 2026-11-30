@@ -40,7 +40,10 @@ for _ in $(seq 1 100); do
 done
 printf 'guest holding: %s\n' "$held"
 if [ "$held" = 1 ]; then
-  python3 read-hw-state.py --out "$EV" --samples 1 --dma --gart > /dev/null
+  python3 read-hw-state.py --out "$EV" --samples 1 --ring --dma --gart \
+    --peek 0xA00000:520 --peek 0xA010C0:16 --peek 0xA00800:8 > /tmp/opencode/iommu-reader.out 2>&1
+  printf 'reader exit=%s\n' "$?"
+  grep -E '^(reg (VM_CONTEXT0_CNTL |VM_CONTEXT0_PAGE_TABLE_BASE_ADDR)|ring_|pte|gart |target )' "$EV" | head -12
 fi
 wait "$launcher"
 printf 'launcher exit=%s\n' "$?"

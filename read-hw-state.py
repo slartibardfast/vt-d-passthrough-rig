@@ -239,6 +239,8 @@ def main():
     ap.add_argument("--ring", action="store_true")
     ap.add_argument("--dma", action="store_true")
     ap.add_argument("--gart", action="store_true")
+    ap.add_argument("--peek", action="append", default, metavar="BAR0_OFFSET:WORDS",
+                    help="raw words at a BAR 0 offset, printed as `peek` lines whatever they hold")
     ap.add_argument("--monitor", default=os.path.join(RIG, "mon.sock"))
     a = ap.parse_args()
     mon = Mon(a.monitor)
@@ -253,12 +255,19 @@ def main():
         lines += sample(mon, bar5, bar0, a.ring, a.dma, ctx) + [""]
     if a.gart:
         lines += gart_dump(mon, ctx, bar0) + [""]
+    for spec in a.peek:
+        off, count = spec.split(":")
+        off, count = int(off, 0), int(count, 0)
+        got = words(mon, bar0 + off, count)
+        lines.append("peek 0x%X %d" % (off, len(got)))
+        lines += ["peek 0x%X 0x%08X" % (off + i * 4, w) for i, w in enumerate(got)]
+        lines.append("")
     with open(a.out, "w") as f:
         f.write("\n".join(lines) + "\n")
     gart = [l for l in lines if l.startswith("gart")]
     print("gart entries context 0 maps: %d%s" % (len([l for l in gart if l.startswith("gart 0x")]),
                                                  "" if all(l.startswith("gart 0x") for l in gart) else " (" + "; ".join(l for l in gart if not l.startswith("gart 0x")) + ")"))
-    print("\n".join(l for l in lines if l.startswith(("bar5", "bar0", "reg GRBM_STATUS ", "reg CP_STAT ", "reg CP_RB0_BASE ", "ring_", "gart_", "pte", "dma ", "target "))))
+    print("\n".join(l for l in lines if l.startswith(("bar5", "bar0", "reg GRBM_STATUS ", "reg CP_STAT ", "reg CP_RB0_BASE ", "reg VM_CONTEXT0_CNTL ", "reg VM_CONTEXT0_PAGE_TABLE_BASE_ADDR ", "reg MC_VM_FB_LOCATION ", "ring_", "gart_", "pte", "dma ", "target ", "peek"))))
     return 0
 
 
