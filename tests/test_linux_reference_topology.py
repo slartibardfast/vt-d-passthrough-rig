@@ -110,6 +110,9 @@ def test_the_smc_reset_property_is_on_request_only():
     assert "x-radeon-smc-firmware" not in _function(_devices(_argv()), "02:00.0")
     gpu = _function(_devices(_argv("--smc-reset")), "02:00.0")
     assert gpu["x-radeon-smc-firmware"].endswith("hawaii_smc.bin")
+    assert "x-radeon-smc-leave-running" not in gpu
+    left = _function(_devices(_argv("--smc-reset", "--smc-leave-running")), "02:00.0")
+    assert left["x-radeon-smc-leave-running"] == "on"
 
 
 def test_the_q35_comparison_shape_keeps_the_bridge():
