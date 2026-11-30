@@ -99,6 +99,9 @@ with open(ev, 'a') as f:
 print('report bytes: %d | journal lines: %d | DMAR faults: %d | glkvm: %s' % (
     len(rep), len(dev), sum('DMAR' in l for l in dev), kvm[:120] or 'no observation'))
 PY
+# The boot's own binary digest belongs in the evidence: a stage without the binary that produced it
+# cannot be compared with another boot (plan/0011). The launcher writes the pair into the run.
+cat "$RUN/qemu-binary.txt" >> "$EV"
 # The reset trace of the same run belongs in the evidence: a working verdict needs the reset-path
 # trace, and the SMC probe names the card's state when the quirk ran.
 grep -hE 'reset_rung|smc_probe|reset_action|reset_caps' "$RUN"/trace*.log 2>/dev/null | sed 's/^/trace /' >> "$EV"
