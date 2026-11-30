@@ -82,6 +82,8 @@ done
 printf 'guest holding: %s\n' "$held"
 python3 read-hw-state.py --out "$RUN/hold.txt" --samples 2 --interval 5 --dma > /dev/null 2>&1
 sudo xxd -p -c 32 /sys/bus/pci/devices/0000:02:00.0/config 2>/dev/null | head -8 | sed 's/^/hostcfg /' > "$RUN/hostcfg.txt"
+grep -E '^qemu-(binary|sha256) ' "$LOG" > "$RUN/qemu-binary.txt" 2>/dev/null
+grep -hE 'reset_rung|smc_probe|reset_action|reset_caps' "$RUN"/trace*.log 2>/dev/null | sed 's/^/trace /' > "$RUN/trace-keep.txt"
 if [ "$held" = 1 ]; then
   chromium --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/opencode/chrome-glkvm \
     --no-sandbox --disable-gpu --ignore-certificate-errors --autoplay-policy=no-user-gesture-required \
@@ -141,6 +143,13 @@ with open(ev, 'w') as f:
             f.write(l if l.startswith('hostcfg ') else 'hostcfg ' + l)
     except OSError:
         pass
+    for name, prefix in (('qemu-binary.txt', ''), ('trace-keep.txt', '')):
+        try:
+            for l in open(os.path.join(run, name), encoding='utf-8', errors='replace'):
+                if l.strip():
+                    f.write(l if l.endswith('\n') else l + '\n')
+        except OSError:
+            pass
     for l in dev:
         f.write('journal %s\n' % l)
 print('report bytes: %d | journal lines: %d | DMAR faults: %d | glkvm: %s' % (

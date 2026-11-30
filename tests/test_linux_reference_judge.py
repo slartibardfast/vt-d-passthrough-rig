@@ -24,7 +24,7 @@ WEDGE = {"GRBM_STATUS": 0xA0003028, "CP_STAT": 0x84008000,
 STALLED = {"GRBM_STATUS": 0xA0003028, "CP_STAT": 0x94008200, "CP_RB0_RPTR": 0}
 
 
-def run(tmp_path, regs, expect="any", failure=True):
+def run(tmp_path, regs, expect="any", failure=True, digest=True, trace=True, dmar=False):
     ev = tmp_path / "evidence.txt"
     lines = []
     for _ in range(2):
@@ -34,6 +34,13 @@ def run(tmp_path, regs, expect="any", failure=True):
     lines.append("guest /sys/class/drm/card0-HDMI-A-1 status=connected enabled=enabled")
     lines.append("guest dmesg amdgpu: ring gfx test failed (-110)" if failure else "")
     lines.append("glkvm WebRTC(FEC) H.264 | video 1280x1024 readyState 4")
+    if digest:
+        lines.append("qemu-sha256 " + "ab" * 32)
+    if trace:
+        lines.append("trace vfio_pci_reset_rung 0000:02:00.0 bus")
+    lines.append("journal Nov 30 10:00:00 rope kernel: vfio-pci 0000:02:00.0: resetting")
+    if dmar:
+        lines.append("journal Nov 30 10:00:01 rope kernel: DMAR: [DMA Read NO_PASID] Request device [0000:02:00.0] fault addr 0x1 [fault reason 0x0c]")
     ev.write_text("\n".join(lines) + "\n")
     return subprocess.run([sys.executable, str(JUDGE), str(ev), "--expect", expect],
                           capture_output=True, text=True)
@@ -81,3 +88,21 @@ def test_inconsistent_evidence_still_fails(tmp_path):
     r = run(tmp_path, regs(**WEDGE), failure=False)
     assert r.returncode == 1
     assert "FAIL" in r.stdout
+
+
+def test_a_working_outcome_needs_the_binary_digest(tmp_path):
+    r = run(tmp_path, regs(), failure=False, digest=False)
+    assert r.returncode == 1
+    assert "needs the binary's digest" in r.stdout
+
+
+def test_a_working_outcome_needs_a_clean_host_iommu_log(tmp_path):
+    r = run(tmp_path, regs(), failure=False, dmar=True)
+    assert r.returncode == 1
+    assert "needs a clean host IOMMU log" in r.stdout
+
+
+def test_a_working_outcome_needs_the_reset_trace(tmp_path):
+    r = run(tmp_path, regs(), failure=False, trace=False)
+    assert r.returncode == 1
+    assert "needs the reset-path trace" in r.stdout

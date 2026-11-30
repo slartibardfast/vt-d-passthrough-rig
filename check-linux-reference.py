@@ -39,7 +39,7 @@ FAILURE = re.compile(r"(ring \d+ test failed|ib ring test failed|ring test faile
 
 def parse(path):
     samples, current = [], None
-    guest, glkvm = [], []
+    guest, glkvm, journal, digests, traces = [], [], [], [], []
     if not os.path.exists(path):
         return samples, guest, glkvm
     with open(path, "rb") as handle:
@@ -55,7 +55,13 @@ def parse(path):
                 guest.append(line[6:])
             if line.startswith("glkvm "):
                 glkvm.append(line[6:])
-    return samples, guest, glkvm
+            if line.startswith("journal "):
+                journal.append(line[8:])
+            if line.startswith("qemu-sha256 "):
+                digests.append(line[12:].strip())
+            if line.startswith("trace "):
+                traces.append(line[6:])
+    return samples, guest, glkvm, journal, digests, traces
 
 
 def main(argv):
@@ -72,7 +78,7 @@ def main(argv):
         print("usage: check-linux-reference.py <evidence.txt> [--expect any|working|wedge]", file=sys.stderr)
         return 2
     path = args[0]
-    samples, guest, glkvm = parse(path)
+    samples, guest, glkvm, journal, digests, traces = parse(path)
     if len(samples) < 2:
         print("FAIL %d sample(s), need two or more" % len(samples))
         return 1
@@ -125,6 +131,16 @@ def main(argv):
     if not busy and not live:
         print("FAIL a working reference must report a connector connected and enabled")
         return 1
+    if outcome == "working":
+        if not digests:
+            print("FAIL a working outcome needs the binary's digest (qemu-sha256)")
+            return 1
+        if any("DMAR" in l for l in journal):
+            print("FAIL a working outcome needs a clean host IOMMU log")
+            return 1
+        if not any("reset_rung" in t for t in traces):
+            print("FAIL a working outcome needs the reset-path trace (reset_rung)")
+            return 1
     signal = [g for g in glkvm if "No HDMI signal" not in g]
     print("glkvm: %s" % (" ".join(signal)[:300] if glkvm else "no observation"))
     if not signal:
