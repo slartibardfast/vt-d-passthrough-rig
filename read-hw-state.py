@@ -238,14 +238,18 @@ def sample(mon, bar5, bar0, ring, dma=False, ctx=None):
             table = v[0x153C] << 12
             entry = page - start
             pte_off = table - fb_base + entry * 8
-            lo, hi = words(mon, bar0 + pte_off, 2)
+            pair = words(mon, bar0 + pte_off, 2)
             out.append("pte_bar0 0x%X" % pte_off)
-            out.append("pte 0x%08X 0x%08X" % (lo, hi))
-            pte = (hi << 32) | lo
-            out.append("pte_addr 0x%X pte_flags 0x%X" % (pte & PTE_ADDR, pte & ~PTE_ADDR & 0xFFFFFFFFFFFFFFFF))
-            if pte & PTE_ADDR:
-                for i, w in enumerate(words(mon, (pte & PTE_ADDR) + (ring_addr & 0xFFF), 64)):
-                    out.append("ring_word %d 0x%08X" % (i, w))
+            if len(pair) < 2:
+                out.append("pte unreadable")
+            else:
+                lo, hi = pair
+                out.append("pte 0x%08X 0x%08X" % (lo, hi))
+                pte = (hi << 32) | lo
+                out.append("pte_addr 0x%X pte_flags 0x%X" % (pte & PTE_ADDR, pte & ~PTE_ADDR & 0xFFFFFFFFFFFFFFFF))
+                if pte & PTE_ADDR:
+                    for i, w in enumerate(words(mon, (pte & PTE_ADDR) + (ring_addr & 0xFFF), 64)):
+                        out.append("ring_word %d 0x%08X" % (i, w))
         else:
             out.append("ring_scope outside-context-0")
     return out
@@ -281,73 +285,82 @@ def main():
         raise SystemExit("BAR 0 and BAR 5 not both on the monitor's map")
     lines = []
     ctx = {}
-    if a.freeze_on_log:
-        path, _, pattern = a.freeze_on_log.partition(":")
-        watch = re.compile(pattern)
-        hit, start = False, time.monotonic()
-        while time.monotonic() - start < 120:
-            try:
-                if watch.search(open(path, "rb").read().decode("utf-8", "replace")):
-                    hit = True
+    stopped = resumed = False
+    try:
+        if a.freeze_on_log:
+            path, _, pattern = a.freeze_on_log.partition(":")
+            watch = re.compile(pattern)
+            hit, start = False, time.monotonic()
+            while time.monotonic() - start < 120:
+                try:
+                    if watch.search(open(path, "rb").read().decode("utf-8", "replace")):
+                        hit = True
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.01)
+            if not hit:
+                raise SystemExit("freeze-on-log: %s never matched %r within 120 s" % (path, pattern))
+            mon.cmd("stop", 10)
+            stopped = True
+            lines.append("frozen-log %s" % pattern)
+        if a.freeze_on:
+            off, _, mask = a.freeze_on.partition(":")
+            off = int(off, 0)
+            mask = int(mask, 0) if mask else 0xFFFFFFFF
+            armed, hit, start = False, None, time.monotonic()
+            while time.monotonic() - start < 120:
+                got = words(mon, bar5 + off, 1)
+                if not got:
                     break
-            except OSError:
-                pass
-            time.sleep(0.01)
-        if not hit:
-            raise SystemExit("freeze-on-log: %s never matched %r within 120 s" % (path, pattern))
-        mon.cmd("stop", 10)
-        lines.append("frozen-log %s" % pattern)
-    if a.freeze_on:
-        off, _, mask = a.freeze_on.partition(":")
-        off = int(off, 0)
-        mask = int(mask, 0) if mask else 0xFFFFFFFF
-        armed, hit, start = False, None, time.monotonic()
-        while time.monotonic() - start < 120:
-            got = words(mon, bar5 + off, 1)
-            if not got:
-                break
-            if not (got[0] & mask):
-                armed = True
-            elif armed:
-                hit = got[0]
-                break
-            time.sleep(0.005)
-        if hit is None:
-            raise SystemExit("freeze-on: 0x%04X never became nonzero within 120 s" % off)
-        mon.cmd("stop", 10)
-        lines.append("frozen 0x%04X 0x%08X" % (off, hit))
-    if a.ministate:
-        for name, off in (("VM_CONTEXT0_PAGE_TABLE_BASE_ADDR", 0x153C),
-                          ("VM_CONTEXT0_PAGE_TABLE_START_ADDR", 0x155C),
-                          ("VM_CONTEXT0_PAGE_TABLE_END_ADDR", 0x157C),
-                          ("MC_VM_FB_LOCATION", 0x2024)):
-            got = words(mon, bar5 + off, 1)
-            if not got:
-                raise SystemExit("no answer at BAR 5 + 0x%04X (%s)" % (off, name))
-            ctx[off] = got[0]
-            lines.append("reg %s 0x%04X 0x%08X" % (name, off, got[0]))
-        if a.gart_file:
-            lines += gart_dump_file(mon, ctx, bar0, a.gart_file)
-    for n in range(0 if a.ministate else a.samples):
-        if n:
-            time.sleep(a.interval)
-        lines += sample(mon, bar5, bar0, a.ring, a.dma, ctx) + [""]
-    if a.gart:
-        lines += gart_dump(mon, ctx, bar0) + [""]
-    if a.gart_file and not a.ministate:
-        lines += gart_dump_file(mon, ctx, bar0, a.gart_file) + [""]
-    if (a.freeze_on or a.freeze_on_log) and a.resume:
-        mon.cmd("cont", 10)
-        lines.append("resumed")
-    for spec in a.peek:
-        off, count = spec.split(":")
-        off, count = int(off, 0), int(count, 0)
-        got = words(mon, bar0 + off, count)
-        lines.append("peek 0x%X %d" % (off, len(got)))
-        lines += ["peek 0x%X 0x%08X" % (off + i * 4, w) for i, w in enumerate(got)]
-        lines.append("")
-    with open(a.out, "w") as f:
-        f.write("\n".join(lines) + "\n")
+                if not (got[0] & mask):
+                    armed = True
+                elif armed:
+                    hit = got[0]
+                    break
+                time.sleep(0.005)
+            if hit is None:
+                raise SystemExit("freeze-on: 0x%04X never became nonzero within 120 s" % off)
+            mon.cmd("stop", 10)
+            stopped = True
+            lines.append("frozen 0x%04X 0x%08X" % (off, hit))
+        if a.ministate:
+            for name, off in (("VM_CONTEXT0_PAGE_TABLE_BASE_ADDR", 0x153C),
+                              ("VM_CONTEXT0_PAGE_TABLE_START_ADDR", 0x155C),
+                              ("VM_CONTEXT0_PAGE_TABLE_END_ADDR", 0x157C),
+                              ("MC_VM_FB_LOCATION", 0x2024)):
+                got = words(mon, bar5 + off, 1)
+                if not got:
+                    raise SystemExit("no answer at BAR 5 + 0x%04X (%s)" % (off, name))
+                ctx[off] = got[0]
+                lines.append("reg %s 0x%04X 0x%08X" % (name, off, got[0]))
+            if a.gart_file:
+                lines += gart_dump_file(mon, ctx, bar0, a.gart_file)
+        for n in range(0 if a.ministate else a.samples):
+            if n:
+                time.sleep(a.interval)
+            lines += sample(mon, bar5, bar0, a.ring, a.dma, ctx) + [""]
+        if a.gart:
+            lines += gart_dump(mon, ctx, bar0) + [""]
+        if a.gart_file and not a.ministate:
+            lines += gart_dump_file(mon, ctx, bar0, a.gart_file) + [""]
+        for spec in a.peek:
+            off, count = spec.split(":")
+            off, count = int(off, 0), int(count, 0)
+            got = words(mon, bar0 + off, count)
+            lines.append("peek 0x%X %d" % (off, len(got)))
+            lines += ["peek 0x%X 0x%08X" % (off + i * 4, w) for i, w in enumerate(got)]
+            lines.append("")
+        if stopped and a.resume:
+            mon.cmd("cont", 10)
+            resumed = True
+            lines.append("resumed")
+    finally:
+        if stopped and not resumed:
+            mon.cmd("cont", 10)
+            lines.append("resumed-after-error")
+        with open(a.out, "w") as f:
+            f.write("\n".join(lines) + "\n")
     gart = [l for l in lines if l.startswith("gart")]
     print("gart entries context 0 maps: %d%s" % (len([l for l in gart if l.startswith("gart 0x")]),
                                                  "" if all(l.startswith("gart 0x") for l in gart) else " (" + "; ".join(l for l in gart if not l.startswith("gart 0x")) + ")"))
