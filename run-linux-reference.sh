@@ -20,16 +20,17 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 DRIVER=radeon
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 DRIVER=amdgpu
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--driver NAME] [--hold SECONDS]'; exit 0;;
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--driver NAME] [--hold SECONDS]'; exit 0;;
     --dry-run) DRY=1; shift;;
     --no-mmap) NO_MMAP=1; shift;;
+    --no-vga) NO_VGA=1; shift;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
-    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
   esac
 done
 
@@ -49,7 +50,13 @@ RUN=${REF_RUN:-$RIG/work/runs/linux-reference-$(date -u +%Y%m%dT%H%M%SZ)}
 # One delta per boot: --no-mmap makes every guest access to the card trap to QEMU and reach it as
 # a single region access, instead of letting KVM map the BAR into the guest. QEMU documents it as
 # "Disable MMAP for device. Allows to trace MMIO accesses".
-VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,x-vga=on"
+# x-vga=on makes QEMU present the card as the boot VGA, so SeaBIOS runs its option ROM. With
+# --no-vga the card is an ordinary PCI device: the ROM is still in its ROM BAR for the driver to
+# read, and nothing POSTs the card before the guest's driver does, which is the state the host
+# control worked in.
+VGA_OPT=x-vga=on
+[ "$NO_VGA" = 1 ] && VGA_OPT=x-vga=off
+VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,$VGA_OPT"
 [ "$NO_MMAP" = 1 ] && VFIO_DEV="$VFIO_DEV,x-no-mmap=on"
 QEMU=(qemu-system-x86_64
   -name linux-reference
