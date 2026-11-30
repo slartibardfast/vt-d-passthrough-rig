@@ -20,20 +20,21 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 DRIVER=amdgpu TRACE=
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE=
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
     --dry-run) DRY=1; shift;;
     --no-mmap) NO_MMAP=1; shift;;
     --no-vga) NO_VGA=1; shift;;
     --ovmf) OVMF=1; shift;;
     --verbose-console) VERBOSE=1; shift;;
+    --iommufd) IOMMUFD=1; shift;;
     --trace) TRACE=${2:?--trace needs an event pattern}; shift 2;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
-    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
   esac
 done
 
@@ -58,9 +59,17 @@ RUN=${REF_RUN:-$RIG/work/runs/linux-reference-$(date -u +%Y%m%dT%H%M%SZ)}
 # read, and nothing POSTs the card before the guest's driver does, which is the state the host
 # control worked in.
 VGA_OPT=x-vga=on
+CONSOLE_EXTRA=""
+[ "$VERBOSE" = 1 ] && CONSOLE_EXTRA=" loglevel=8"
 [ "$NO_VGA" = 1 ] && VGA_OPT=x-vga=off
 VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,$VGA_OPT"
 [ "$NO_MMAP" = 1 ] && VFIO_DEV="$VFIO_DEV,x-no-mmap=on"
+# The iommufd backend asks the kernel for a different path to the same translation (plan/0010).
+IOMMUFD_ARGS=()
+if [ "$IOMMUFD" = 1 ]; then
+  IOMMUFD_ARGS=(-object iommufd,id=iommufd0)
+  VFIO_DEV="$VFIO_DEV,iommufd=iommufd0"
+fi
 # OVMF has no CSM, so it never dispatches the card's legacy ATOM option ROM; it does load the ROM's
 # EFI half as a GOP, and the Linux driver still reads the VBIOS from the ROM BAR. This is the
 # unposted path (the state the host control worked in) with UEFI in place of SeaBIOS.
@@ -70,6 +79,7 @@ if [ "$OVMF" = 1 ]; then
          -drive if=pflash,format=raw,unit=1,file=$RUN/OVMF_VARS.fd)
 fi
 QEMU=(qemu-system-x86_64
+  "${IOMMUFD_ARGS[@]}"
   -name linux-reference
   -machine "pc,accel=kvm,hpet=off"
   "${FLASH[@]}"
@@ -85,7 +95,7 @@ QEMU=(qemu-system-x86_64
   -serial "file:$RUN/serial.log"
   -kernel "$KERNEL"
   -initrd "$INITRD"
-  -append "console=tty0 console=ttyS0,115200 linuxref.driver=$DRIVER$([ "$VERBOSE" = 1 ] && printf " loglevel=8")"
+  -append "console=tty0 console=ttyS0,115200 linuxref.driver=$DRIVER$CONSOLE_EXTRA"
   -drive "file=$RUN/result.img,format=raw,if=none,id=result,cache=writeback"
   -device virtio-blk-pci,drive=result,addr=0x6
   -device "$VFIO_DEV"

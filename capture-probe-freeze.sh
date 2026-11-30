@@ -1,40 +1,62 @@
 #!/usr/bin/env bash
-# Freeze the guest at the GART's enable and read the table while the bindings are in place
-# (plan/0010#iommu-fault-decode).
+# Freeze the guest at the GART's enable, read the live table, and judge the boot (plan/0010).
 #
 # The driver unbinds every GART entry on the probe-failure path, and the unbind writes the dummy page
 # with zero flags, so the hold-time table is that fill (measured 2026-11-30). The bindings exist only
 # between the GART's enable and the teardown. The console carries information lines only at loglevel
 # eight on this kernel, so the launcher is asked for that, and this script watches the serial file for
-# the driver's GART line (a cheap file read, unlike a monitor round-trip), sends `stop` the moment it
-# appears, reads the whole table at leisure while the vCPUs are frozen, then `cont`s the guest to its
-# hold and takes the hold state and this boot's journal lines.
+# the driver's GART line, sends `stop` the moment it appears, reads the whole table while the vCPUs are
+# frozen, then `cont`s the guest to its hold.
 #
-# Usage: capture-probe-freeze.sh [--driver NAME] [--evidence FILE] [--hold SECONDS]
+# The evidence carries the frozen sample (the driver's bindings), the hold samples (which judge the
+# outcome), the guest's own report lines, the GLKVM observation and this boot's journal lines. Both
+# judges run: check-linux-reference.py names working or wedge, check-iommu-faults.py names or declares
+# every DMA the host IOMMU rejected.
+#
+# Usage: capture-probe-freeze.sh [--driver NAME] [--evidence FILE] [--hold SECONDS] [--thp-off]
+#                                [-- LAUNCHER FLAGS]
 set -uo pipefail
 cd "$(dirname "$0")"
 DRIVER=amdgpu
 EV=work/evidence/iommu-probe-freeze.txt
-HOLD=150
+HOLD=120
+THP=0
+FLAGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --driver) DRIVER=$2; shift 2;;
     --evidence) EV=$2; shift 2;;
     --hold) HOLD=$2; shift 2;;
+    --thp-off) THP=1; shift;;
+    --) shift; FLAGS=("$@"); break;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2;;
   esac
 done
 ./guest-running.sh check >/dev/null 2>&1 && { printf 'guest up; refusing\n' >&2; exit 2; }
 ./kdc-running.sh check >/dev/null 2>&1 && { printf 'collector up; refusing\n' >&2; exit 2; }
 mkdir -p "$(dirname "$EV")"
+THP_FILE=/sys/kernel/mm/transparent_hugepage/enabled
+thp_active() { tr ' ' '\n' < "$THP_FILE" | sed -n 's/^\[\(.*\)\]$/\1/p'; }
+THP_BEFORE=
+restore_thp() { [ -n "$THP_BEFORE" ] && printf '%s\n' "$THP_BEFORE" > "$THP_FILE" 2>/dev/null; }
+trap restore_thp EXIT
+THP_NOTE="thp unchanged"
+if [ "$THP" = 1 ]; then
+  THP_BEFORE=$(thp_active)
+  printf 'never\n' > "$THP_FILE"
+  THP_NOTE="thp before=$THP_BEFORE during=never after=$THP_BEFORE"
+  printf 'thp: %s\n' "$THP_NOTE"
+fi
 LOG=$(mktemp /tmp/opencode/probe-freeze.XXXXXX)
+GL=/tmp/opencode/glkvm-$(basename "$EV" .txt)
+rm -rf /tmp/opencode/chrome-glkvm "$GL.out"
 START=$(date '+%Y-%m-%d %H:%M:%S')
-./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" --verbose-console > "$LOG" 2>&1 &
+./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" --verbose-console "${FLAGS[@]}" > "$LOG" 2>&1 &
 launcher=$!
 sleep 2
 RUN=$(grep -oE 'run directory: .*' "$LOG" | cut -d' ' -f3)
 [ -n "$RUN" ] || { printf 'no run directory\n' >&2; kill "$launcher" 2>/dev/null; exit 1; }
-printf 'run: %s\n' "${RUN##*/}"
+printf 'run: %s   flags: %s\n' "${RUN##*/}" "${FLAGS[*]:-none}"
 python3 read-hw-state.py --out "$RUN/probe-frozen.txt" \
   --freeze-on-log "$RUN/serial.log:PCIE GART.*enabled" \
   --samples 1 --dma --ring --gart --resume > "$RUN/probe-frozen.log" 2>&1
@@ -46,15 +68,59 @@ for _ in $(seq 1 100); do
   sleep 2
 done
 printf 'guest holding: %s\n' "$held"
-python3 read-hw-state.py --out "$RUN/hold.txt" --samples 1 --dma --gart > /dev/null 2>&1
+python3 read-hw-state.py --out "$RUN/hold.txt" --samples 2 --interval 5 --dma > /dev/null 2>&1
+if [ "$held" = 1 ]; then
+  chromium --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/opencode/chrome-glkvm \
+    --no-sandbox --disable-gpu --ignore-certificate-errors --autoplay-policy=no-user-gesture-required \
+    about:blank > /tmp/opencode/chromium-glkvm.log 2>&1 &
+  sleep 4
+  GLKVM_PASS=password timeout 120 python3 glkvm-eyes.py "$GL.png" 10 > "$GL.out" 2>&1
+  printf 'glkvm-eyes exit=%s\n' "$?"
+  ps -C chromium -o pid= 2>/dev/null | xargs -r kill 2>/dev/null
+fi
 wait "$launcher"
 printf 'launcher exit=%s\n' "$?"
+restore_thp
+trap - EXIT
 END=$(date '+%Y-%m-%d %H:%M:%S')
-{
-  printf 'run %s driver %s\nwindow %s | %s\n' "${RUN##*/}" "$DRIVER" "$START" "$END"
-  printf 'sample frozen %s\n' "$RUN/probe-frozen.txt"
-  printf 'sample hold %s\n' "$RUN/hold.txt"
-  journalctl -k --no-pager --since "$START" --until "$END" 2>/dev/null \
-    | grep -E '02:00\.[01]' | grep -E 'DMAR|resetting|reset done' | sed 's/^/journal /'
-} > "$EV"
-./check-iommu-faults.py "$EV"
+/usr/bin/python3 - "$RUN" "$EV" "$GL.out" "$START" "$END" "$THP_NOTE" <<'PY'
+import json, os, re, subprocess, sys
+run, ev, gl, start, end, thp = sys.argv[1:7]
+rep = ''
+p = os.path.join(run, 'report.txt')
+if os.path.exists(p):
+    rep = open(p, 'rb').read().decode('utf-8', 'replace')
+kvm = ''
+try:
+    for line in open(gl):
+        if line.startswith('{"ready"'):
+            d = json.loads(line)
+            t = re.sub(r'\s+', ' ', d.get('text', ''))
+            i = t.find('WebRTC')
+            kvm = t[i:i + 110] if i >= 0 else t[:200]
+            v = d.get('video', {})
+            kvm += ' | video %sx%s readyState %s' % (v.get('w'), v.get('h'), v.get('readyState'))
+except OSError:
+    pass
+journal = subprocess.run(['journalctl', '-k', '--no-pager', '--since', start, '--until', end],
+                         capture_output=True, text=True).stdout
+dev = [l for l in journal.splitlines() if re.search(r'02:00\.[01]', l) and re.search(r'DMAR|resetting|reset done', l)]
+with open(ev, 'w') as f:
+    f.write('run %s\nwindow %s | %s\n%s\n' % (os.path.basename(run), start, end, thp))
+    f.write('sample frozen %s\n' % os.path.join(run, 'probe-frozen.txt'))
+    f.write('sample hold %s\n' % os.path.join(run, 'hold.txt'))
+    f.write(open(os.path.join(run, 'hold.txt'), encoding='utf-8', errors='replace').read())
+    for l in rep.splitlines():
+        if l.startswith('/sys/class/drm/card') and 'status=' in l:
+            f.write('guest %s\n' % l)
+        elif re.search(r'(ring \d+ test failed|ib ring test failed|ring test failed|gfx ring test failed|ring gfx test failed|ring gfx timeout|GPU reset|Fatal error|Initialized (radeon|amdgpu)|GPU not posted|ATOM BIOS)', l):
+            f.write('guest dmesg %s\n' % l)
+    f.write('glkvm %s\n' % (kvm or 'no observation'))
+    for l in dev:
+        f.write('journal %s\n' % l)
+print('report bytes: %d | journal lines: %d | DMAR faults: %d | glkvm: %s' % (
+    len(rep), len(dev), sum('DMAR' in l for l in dev), kvm[:120] or 'no observation'))
+PY
+./check-linux-reference.py "$EV" --expect any; ref=$?
+./check-iommu-faults.py "$EV"; iommu=$?
+[ "$ref" = 0 ] && [ "$iommu" = 0 ]
