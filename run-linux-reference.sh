@@ -27,7 +27,7 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 QEMU_DATA= WITH_AUDIO=0 GPU_ONLY=0 SMC_RESET=0 SMC_LEAVE=0 TOPO=default
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 KARGS=() QEMU_DATA= WITH_AUDIO=0 GPU_ONLY=0 SMC_RESET=0 SMC_LEAVE=0 TOPO=default
 VFIO_PROPS=()
 
 while [ $# -gt 0 ]; do
@@ -50,6 +50,7 @@ while [ $# -gt 0 ]; do
     --smc-reset) SMC_RESET=1; shift;;
     --smc-leave-running) SMC_LEAVE=1; shift;;
     --vfio-prop) VFIO_PROPS+=("${2:?--vfio-prop needs KEY=VAL}"); shift 2;;
+    --karg) KARGS+=("${2:?--karg needs a kernel command line argument}"); shift 2;;
     --trace) TRACE=${2:?--trace needs an event pattern}; shift 2;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
@@ -175,7 +176,7 @@ QEMU=("$QEMU_BIN"
   -serial "file:$RUN/serial.log"
   -kernel "$KERNEL"
   -initrd "$INITRD"
-  -append "console=tty0 console=ttyS0,115200 linuxref.driver=$DRIVER$CONSOLE_EXTRA"
+  -append "console=tty0 console=ttyS0,115200 linuxref.driver=$DRIVER$CONSOLE_EXTRA ${KARGS[*]}"
   -drive "file=$RUN/result.img,format=raw,if=none,id=result,cache=writeback"
   -device virtio-blk-pci,drive=result,addr=0x6
   -device "$VFIO_DEV"

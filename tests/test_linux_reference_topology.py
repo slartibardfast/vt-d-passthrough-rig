@@ -120,3 +120,10 @@ def test_the_q35_comparison_shape_keeps_the_bridge():
     bridge, = [p for name, p in devices if name == "pcie-pci-bridge"]
     assert bridge["bus"] == "pcie.0"
     assert _function(devices, "02:00.0")["bus"] == bridge["id"]
+
+
+def test_karg_reaches_the_kernel_append_line():
+    """--karg appends to -append so a boot can vary one driver parameter (plan/0011)."""
+    argv = _argv("--root-port", "--karg", "amdgpu.rebar=0", "--karg", "amdgpu.dpm=0")
+    i = argv.index("-append")
+    assert "amdgpu.rebar=0" in argv[i + 1] and "amdgpu.dpm=0" in argv[i + 1]
