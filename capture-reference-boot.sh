@@ -89,10 +89,17 @@ with open(ev, 'a') as f:
     for l in rep.splitlines():
         if l.startswith('/sys/class/drm/card') and 'status=' in l:
             f.write('guest %s\n' % l)
-        elif re.search(r'(ring \d+ test failed|ib ring test failed|ring test failed|gfx ring test failed|ring gfx test failed|ring gfx timeout|GPU reset|Fatal error|Initialized (radeon|amdgpu)|GPU not posted|ATOM BIOS)', l):
+        elif re.match(r'^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7] ', l):
+            # The guest's PCI list: each device with its sysfs path, the topology as the guest sees it
+            # (plan/0011).
+            f.write('guest pci %s\n' % l)
+        elif re.search(r'(ring \d+ test failed|ib ring test failed|ring test failed|gfx ring test failed|ring gfx test failed|ring gfx timeout|GPU reset|Fatal error|Initialized (radeon|amdgpu)|GPU not posted|ATOM BIOS|detected ip block|hw_init of IP block|Fetched VBIOS|VFCT|pcieport)', l):
             f.write('guest dmesg %s\n' % l)
     f.write('glkvm %s\n' % (kvm or 'no observation'))
 print('report bytes: %d | journal lines: %d | DMAR faults: %d | glkvm: %s' % (
     len(rep), len(dev), sum('DMAR' in l for l in dev), kvm[:120] or 'no observation'))
 PY
+# The reset trace of the same run belongs in the evidence: a working verdict needs the reset-path
+# trace, and the SMC probe names the card's state when the quirk ran.
+grep -hE 'reset_rung|smc_probe|reset_action|reset_caps' "$RUN"/trace*.log 2>/dev/null | sed 's/^/trace /' >> "$EV"
 ./check-linux-reference.py "$EV" --expect "$EXPECT"

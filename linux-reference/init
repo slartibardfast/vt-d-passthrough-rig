@@ -41,7 +41,9 @@ R=/run/report.txt
   echo "=== pci ==="
   for d in /sys/bus/pci/devices/*; do
     [ -r "$d/vendor" ] || continue
-    echo "${d##*/} $(cat "$d/vendor") $(cat "$d/device") revision=$(cat "$d/revision" 2>/dev/null) class=$(cat "$d/class" 2>/dev/null)"
+    # path is the sysfs chain from the root bus down to the device: the topology as the guest sees it.
+    path=$(readlink -f "$d" | sed -E 's#.*/(pci[0-9a-f]+:.*)$#\1#')
+    echo "${d##*/} $(cat "$d/vendor") $(cat "$d/device") revision=$(cat "$d/revision" 2>/dev/null) class=$(cat "$d/class" 2>/dev/null) driver=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null) path=$path"
     cat "$d/resource" 2>/dev/null
     if [ "$(cat "$d/vendor" 2>/dev/null)" = "0x1002" ]; then
       # The card's 256-byte configuration space as this guest reads it, for the host to diff

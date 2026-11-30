@@ -7,6 +7,13 @@
 # disk. SeaBIOS still runs the card's option ROM at POST, as it does for the Windows boots, so
 # the two guests differ in the driver they load and in nothing else.
 #
+# The card is a PCIe endpoint behind the host's own root port (00:01.1), and that port stays on
+# the host: the port the guest sees is QEMU's. Three shapes give the card a PCIe path (plan/0011).
+# --root-port puts both functions behind one emulated root port with the ROM hidden from firmware,
+# --root-port-posted is the same with the ROM dispatched by SeaBIOS, and --port-chain puts a PCIe
+# switch between the root port and the card. --q35 is plan/0010's comparison shape, a conventional
+# PCI bridge, kept so the bridge and the root port can be read against each other.
+#
 # The guest loads the radeon driver, writes its report to the result disk and the serial log,
 # and holds. The launcher holds the machine for HOLD seconds, quits it through the monitor, and
 # cuts the report out of the result disk.
@@ -20,12 +27,12 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 QEMU_DATA= WITH_AUDIO=0 Q35=0
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 QEMU_DATA= WITH_AUDIO=0 TOPO=default
 VFIO_PROPS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
     --dry-run) DRY=1; shift;;
     --no-mmap) NO_MMAP=1; shift;;
     --no-vga) NO_VGA=1; shift;;
@@ -35,12 +42,15 @@ while [ $# -gt 0 ]; do
     --qemu) QEMU_BIN=${2:?--qemu needs a binary path}; shift 2;;
     --qemu-data) QEMU_DATA=${2:?--qemu-data needs a directory}; shift 2;;
     --with-audio) WITH_AUDIO=1; shift;;
-    --q35) Q35=1; shift;;
+    --q35) TOPO=q35; shift;;
+    --root-port) TOPO=root-port; shift;;
+    --root-port-posted) TOPO=root-port-posted; shift;;
+    --port-chain) TOPO=port-chain; shift;;
     --vfio-prop) VFIO_PROPS+=("${2:?--vfio-prop needs KEY=VAL}"); shift 2;;
     --trace) TRACE=${2:?--trace needs an event pattern}; shift 2;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
-    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
   esac
 done
 
@@ -68,17 +78,37 @@ VGA_OPT=x-vga=on
 CONSOLE_EXTRA=""
 [ "$VERBOSE" = 1 ] && CONSOLE_EXTRA=" loglevel=8"
 [ "$NO_VGA" = 1 ] && VGA_OPT=x-vga=off
-if [ "$Q35" = 1 ]; then
-  MACHINE="q35,accel=kvm,hpet=off"
-  # q35's root bus is PCIe and the card is conventional PCI: the recipe's placement is a PCI bridge.
-  # The ROM is hidden from firmware dispatch (rombar=0); amdgpu reads the VBIOS from the card itself.
-  VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=br0,addr=0x0,rombar=0"
-  BRIDGE=(-device "pcie-pci-bridge,id=br0,bus=pcie.0,addr=0x5")
-else
-  MACHINE="pc,accel=kvm,hpet=off"
-  VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,$VGA_OPT"
-  BRIDGE=()
-fi
+# The ROM is hidden from firmware dispatch with rombar=0; the driver reads the VBIOS from the card.
+# One emulated root port carries the card in whole: the GPU is function 0 and the audio function 1,
+# which is the shape the card has on the host, where both sit alone in IOMMU group 17.
+ROOT_PORT="pcie-root-port,id=rp0,bus=pcie.0,addr=0x1c,chassis=1,slot=1,port=1"
+case "$TOPO" in
+  default)
+    MACHINE="pc,accel=kvm,hpet=off"
+    VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,$VGA_OPT"
+    BRIDGE=(); CARDBUS=pci.0; CARDSLOT=0x4 ;;
+  q35)
+    MACHINE="q35,accel=kvm,hpet=off"
+    # plan/0010's comparison shape: a conventional PCI bridge under q35's PCIe root bus.
+    VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=br0,addr=0x0,rombar=0"
+    BRIDGE=(-device "pcie-pci-bridge,id=br0,bus=pcie.0,addr=0x5"); CARDBUS=br0; CARDSLOT=0x0 ;;
+  root-port)
+    MACHINE="q35,accel=kvm,hpet=off"
+    VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=rp0,addr=0x0,rombar=0"
+    BRIDGE=(-device "$ROOT_PORT"); CARDBUS=rp0; CARDSLOT=0x0 ;;
+  root-port-posted)
+    MACHINE="q35,accel=kvm,hpet=off"
+    VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=rp0,addr=0x0,romfile=$RIG/290x-vbios.rom,$VGA_OPT"
+    BRIDGE=(-device "$ROOT_PORT"); CARDBUS=rp0; CARDSLOT=0x0 ;;
+  port-chain)
+    MACHINE="q35,accel=kvm,hpet=off"
+    VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=dn0,addr=0x0,rombar=0"
+    BRIDGE=(-device "$ROOT_PORT" -device "x3130-upstream,id=up0,bus=rp0,addr=0x0"
+            -device "xio3130-downstream,id=dn0,bus=up0,addr=0x0,chassis=2,slot=2,port=2")
+    CARDBUS=dn0; CARDSLOT=0x0 ;;
+  *) printf 'unknown topology: %s\n' "$TOPO" >&2; exit 2 ;;
+esac
+case "$TOPO" in root-port|root-port-posted|port-chain) WITH_AUDIO=1 ;; esac
 [ "$NO_MMAP" = 1 ] && VFIO_DEV="$VFIO_DEV,x-no-mmap=on"
 # The iommufd backend asks the kernel for a different path to the same translation (plan/0010).
 for prop in "${VFIO_PROPS[@]}"; do VFIO_DEV="$VFIO_DEV,$prop"; done
@@ -87,7 +117,7 @@ if [ "$WITH_AUDIO" = 1 ]; then
   # Both functions must be marked multifunction: vfio presents each alone as a single-function
   # device, and the PCI core refuses a second function in a single-function slot.
   VFIO_DEV="$VFIO_DEV,multifunction=on"
-  AUDIO_DEV=(-device "vfio-pci,host=02:00.1,id=radeon290x-audio,bus=pci.0,addr=0x4.1,multifunction=on")
+  AUDIO_DEV=(-device "vfio-pci,host=02:00.1,id=radeon290x-audio,bus=$CARDBUS,addr=$CARDSLOT.1,multifunction=on")
 fi
 IOMMUFD_ARGS=()
 if [ "$IOMMUFD" = 1 ]; then
