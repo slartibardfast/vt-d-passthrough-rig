@@ -93,6 +93,8 @@ def parse(path):
                 d = DIR.search(line)
                 faults.append((int(m.group(1), 16), int(m.group(2), 16), d.group(1) if d else "?"))
         words_ = line.split()
+        if words_ == ["sample"]:
+            continue          # check-linux-reference.py's own sample marker, not a sample directive
         if words_ and words_[0] in ("sample", "snapshot", "hold"):
             rest = words_[1:]
             label = words_[0]
