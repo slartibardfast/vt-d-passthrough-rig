@@ -5,6 +5,7 @@ hardware run (plan/0010#iommu-fault-decode).
 """
 import subprocess
 import sys
+import struct
 from pathlib import Path
 
 import pytest
@@ -37,16 +38,16 @@ def test_every_fault_owned_is_named(tmp_path):
             + journal(0xAFF8120, "Read") + journal(0x7398000, "Read"))
     assert r.returncode == 0, r.stdout + r.stderr
     assert "outcome: named. 3 fault(s): 3 mapped, 0 unmapped." in r.stdout
-    assert "fault Write 0x081D8000 reason 0x0C: ring0 (gpu page 0xFF00200)" in r.stdout
-    assert "fault Read  0x0AFF8120 reason 0x0C: ih_wptr_writeback (gpu page 0xFF01000)" in r.stdout
-    assert "fault Read  0x07398000 reason 0x0C: gtt entry, no named target (gpu page 0xFF00300)" in r.stdout
+    assert "fault Write 0x081D8000 reason 0x0C: ring0 (gpu page 0xFF00200, inline)" in r.stdout
+    assert "fault Read  0x0AFF8120 reason 0x0C: ih_wptr_writeback (gpu page 0xFF01000, inline)" in r.stdout
+    assert "fault Read  0x07398000 reason 0x0C: gtt entry, no named target (gpu page 0xFF00300, inline)" in r.stdout
 
 
 def test_a_fault_on_an_unmapped_page_is_declared_and_still_exits_zero(tmp_path):
     r = run(tmp_path, "run x driver amdgpu\n" + RING + GART + journal(0x8480000))
     assert r.returncode == 0, r.stdout + r.stderr
     assert "outcome: declared. 1 fault(s): 0 mapped, 1 unmapped." in r.stdout
-    assert "UNMAPPED, no context-0 entry names this system page" in r.stdout
+    assert "UNMAPPED, no sample names this system page" in r.stdout
 
 
 def test_a_boot_without_faults_is_named(tmp_path):
@@ -64,7 +65,41 @@ def test_missing_evidence_fails_instead_of_judging(tmp_path, missing):
         body = "run x driver amdgpu\n" + RING + journal(0x81D8000)
     r = run(tmp_path, body)
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "FAIL no %s" % ("journal window" if missing == "journal" else "GART entries") in r.stdout
+    expected = "no journal window" if missing == "journal" else "no sample carries a readable GART table"
+    assert "FAIL %s" % expected in r.stdout
+
+
+def test_a_probe_snapshot_file_names_a_fault(tmp_path):
+    """The pre-teardown samples are files: a read-hw-state.py transcript and a pmemsave dump. The dump
+    is indexed from the transcript's page-table start register."""
+    txt = tmp_path / "probe-1.txt"
+    binp = tmp_path / "probe-1.gart.bin"
+    txt.write_text("reg VM_CONTEXT0_PAGE_TABLE_START_ADDR 0x155C 0x0FF00000\n"
+                   "reg VM_CONTEXT0_PAGE_TABLE_END_ADDR 0x157C 0x0FF3FFFF\n"
+                   "target ring0 gpu=0xFF00200000 size=0x4000\n")
+    data = bytearray(0x201 * 8)
+    struct.pack_into("<II", data, 0x200 * 8, 0x081D8003, 0)      # entry 0x200 maps system page 0x81d8000
+    binp.write_bytes(bytes(data))
+    ev = tmp_path / "evidence.txt"
+    ev.write_text("run x driver amdgpu\nsnapshot 1 %s %s\n%s" % (txt, binp, journal(0x81D8000)))
+    r = subprocess.run([sys.executable, str(JUDGE), str(ev)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "sample snapshot 1 targets 1, GART entries 1" in r.stdout
+    assert "ring0 (gpu page 0xFF00200, snapshot 1)" in r.stdout
+
+
+def test_the_hold_dummy_fill_names_nothing_and_is_declared(tmp_path):
+    """A dump with no valid entry is a sample, not a failure to judge: the fault is then declared."""
+    txt = tmp_path / "hold.txt"
+    binp = tmp_path / "hold.gart.bin"
+    txt.write_text("reg VM_CONTEXT0_PAGE_TABLE_START_ADDR 0x155C 0x0FF00000\n"
+                   "target ring0 gpu=0xFF00200000 size=0x4000\n")
+    binp.write_bytes(struct.pack("<II", 0x0AC57000, 0))           # the dummy fill: address, flags 0
+    ev = tmp_path / "evidence.txt"
+    ev.write_text("run x driver amdgpu\nsnapshot 1 %s %s\n%s" % (txt, binp, journal(0x81D8000)))
+    r = subprocess.run([sys.executable, str(JUDGE), str(ev)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "outcome: declared. 1 fault(s): 0 mapped, 1 unmapped." in r.stdout
 
 
 def test_the_match_is_by_page_not_by_address(tmp_path):

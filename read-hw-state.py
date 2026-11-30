@@ -185,6 +185,26 @@ def gart_dump(mon, v, bar0, chunk=512):
     return out
 
 
+def gart_region(v):
+    """The GART table's BAR 0 offset and size in bytes, from the context-0 registers, or None."""
+    start, end, base = v[0x155C], v[0x157C], v[0x153C]
+    fb_base = (v[0x2024] & 0xFFFF) << 24
+    if not base or end < start or end - start >= 0x40000:
+        return None
+    return (base << 12) - fb_base, (end - start + 1) * 8
+
+
+def gart_dump_file(mon, v, bar0, path):
+    """Bulk-copy the whole GART table to `path` with one `pmemsave`, for a sampling of the window
+    while the driver has its bindings in place. Returns a `pmem-gart` line for the evidence."""
+    region = gart_region(v)
+    if region is None:
+        return ["pmem-gart unreadable start=0x%X end=0x%X base=0x%X" % (v[0x155C], v[0x157C], v[0x153C])]
+    off, size = region
+    mon.cmd("pmemsave 0x%x 0x%x %s" % (bar0 + off, size, path), 300)
+    return ["pmem-gart 0x%X 0x%X %s" % (off, size, path)]
+
+
 def sample(mon, bar5, bar0, ring, dma=False, ctx=None):
     out = ["sample", "time %s" % datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "bar5 0x%x" % bar5, "bar0 0x%x" % bar0]
@@ -239,7 +259,12 @@ def main():
     ap.add_argument("--ring", action="store_true")
     ap.add_argument("--dma", action="store_true")
     ap.add_argument("--gart", action="store_true")
-    ap.add_argument("--peek", action="append", default, metavar="BAR0_OFFSET:WORDS",
+    ap.add_argument("--gart-file", metavar="PATH",
+                    help="bulk-copy the whole GART table to PATH with one pmemsave (a probe-window sample)")
+    ap.add_argument("--ministate", action="store_true",
+                    help="only the four registers that place the GART, then the --gart-file copy: fast "
+                         "enough to land inside the driver's probe window")
+    ap.add_argument("--peek", action="append", default=[], metavar="BAR0_OFFSET:WORDS",
                     help="raw words at a BAR 0 offset, printed as `peek` lines whatever they hold")
     ap.add_argument("--monitor", default=os.path.join(RIG, "mon.sock"))
     a = ap.parse_args()
@@ -249,12 +274,26 @@ def main():
         raise SystemExit("BAR 0 and BAR 5 not both on the monitor's map")
     lines = []
     ctx = {}
-    for n in range(a.samples):
+    if a.ministate:
+        for name, off in (("VM_CONTEXT0_PAGE_TABLE_BASE_ADDR", 0x153C),
+                          ("VM_CONTEXT0_PAGE_TABLE_START_ADDR", 0x155C),
+                          ("VM_CONTEXT0_PAGE_TABLE_END_ADDR", 0x157C),
+                          ("MC_VM_FB_LOCATION", 0x2024)):
+            got = words(mon, bar5 + off, 1)
+            if not got:
+                raise SystemExit("no answer at BAR 5 + 0x%04X (%s)" % (off, name))
+            ctx[off] = got[0]
+            lines.append("reg %s 0x%04X 0x%08X" % (name, off, got[0]))
+        if a.gart_file:
+            lines += gart_dump_file(mon, ctx, bar0, a.gart_file)
+    for n in range(0 if a.ministate else a.samples):
         if n:
             time.sleep(a.interval)
         lines += sample(mon, bar5, bar0, a.ring, a.dma, ctx) + [""]
     if a.gart:
         lines += gart_dump(mon, ctx, bar0) + [""]
+    if a.gart_file and not a.ministate:
+        lines += gart_dump_file(mon, ctx, bar0, a.gart_file) + [""]
     for spec in a.peek:
         off, count = spec.split(":")
         off, count = int(off, 0), int(count, 0)
@@ -267,7 +306,7 @@ def main():
     gart = [l for l in lines if l.startswith("gart")]
     print("gart entries context 0 maps: %d%s" % (len([l for l in gart if l.startswith("gart 0x")]),
                                                  "" if all(l.startswith("gart 0x") for l in gart) else " (" + "; ".join(l for l in gart if not l.startswith("gart 0x")) + ")"))
-    print("\n".join(l for l in lines if l.startswith(("bar5", "bar0", "reg GRBM_STATUS ", "reg CP_STAT ", "reg CP_RB0_BASE ", "reg VM_CONTEXT0_CNTL ", "reg VM_CONTEXT0_PAGE_TABLE_BASE_ADDR ", "reg MC_VM_FB_LOCATION ", "ring_", "gart_", "pte", "dma ", "target ", "peek"))))
+    print("\n".join(l for l in lines if l.startswith(("bar5", "bar0", "reg GRBM_STATUS ", "reg CP_STAT ", "reg CP_RB0_BASE ", "reg VM_CONTEXT0_CNTL ", "reg VM_CONTEXT0_PAGE_TABLE_BASE_ADDR ", "reg VM_CONTEXT0_PAGE_TABLE_START_ADDR ", "reg MC_VM_FB_LOCATION ", "ring_", "gart_", "gart ", "pmem-gart", "pte", "dma ", "target ", "peek"))))
     return 0
 
 
