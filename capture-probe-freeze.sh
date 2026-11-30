@@ -4,10 +4,11 @@
 #
 # The driver unbinds every GART entry on the probe-failure path, and the unbind writes the dummy page
 # with zero flags, so the hold-time table is that fill (measured 2026-11-30). The bindings exist only
-# between the GART's enable and the teardown, and the console carries no information line to watch
-# (console loglevel four). So this script watches the GART's enable bit in `VM_CONTEXT0_CNTL` through
-# the monitor, sends `stop` the moment it rises, reads the whole table at leisure while the vCPUs are
-# frozen, then `cont`s the guest to its hold and takes the hold state and this boot's journal lines.
+# between the GART's enable and the teardown. The console carries information lines only at loglevel
+# eight on this kernel, so the launcher is asked for that, and this script watches the serial file for
+# the driver's GART line (a cheap file read, unlike a monitor round-trip), sends `stop` the moment it
+# appears, reads the whole table at leisure while the vCPUs are frozen, then `cont`s the guest to its
+# hold and takes the hold state and this boot's journal lines.
 #
 # Usage: capture-probe-freeze.sh [--driver NAME] [--evidence FILE] [--hold SECONDS]
 set -uo pipefail
@@ -28,13 +29,14 @@ done
 mkdir -p "$(dirname "$EV")"
 LOG=$(mktemp /tmp/opencode/probe-freeze.XXXXXX)
 START=$(date '+%Y-%m-%d %H:%M:%S')
-./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" > "$LOG" 2>&1 &
+./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" --verbose-console > "$LOG" 2>&1 &
 launcher=$!
 sleep 2
 RUN=$(grep -oE 'run directory: .*' "$LOG" | cut -d' ' -f3)
 [ -n "$RUN" ] || { printf 'no run directory\n' >&2; kill "$launcher" 2>/dev/null; exit 1; }
 printf 'run: %s\n' "${RUN##*/}"
-python3 read-hw-state.py --out "$RUN/probe-frozen.txt" --freeze-on 0x1410:0x1 \
+python3 read-hw-state.py --out "$RUN/probe-frozen.txt" \
+  --freeze-on-log "$RUN/serial.log:PCIE GART.*enabled" \
   --samples 1 --dma --ring --gart --resume > "$RUN/probe-frozen.log" 2>&1
 printf 'frozen read exit=%s\n' "$?"
 grep -E '^(frozen|resumed|target |gart entries|gart_table)' "$RUN/probe-frozen.log" | head -10

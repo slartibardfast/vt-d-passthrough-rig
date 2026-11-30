@@ -20,19 +20,20 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 DRIVER=amdgpu TRACE=
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 DRIVER=amdgpu TRACE=
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
     --dry-run) DRY=1; shift;;
     --no-mmap) NO_MMAP=1; shift;;
     --no-vga) NO_VGA=1; shift;;
     --ovmf) OVMF=1; shift;;
+    --verbose-console) VERBOSE=1; shift;;
     --trace) TRACE=${2:?--trace needs an event pattern}; shift 2;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
-    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
   esac
 done
 
@@ -84,7 +85,7 @@ QEMU=(qemu-system-x86_64
   -serial "file:$RUN/serial.log"
   -kernel "$KERNEL"
   -initrd "$INITRD"
-  -append "console=tty0 console=ttyS0,115200 linuxref.driver=$DRIVER"
+  -append "console=tty0 console=ttyS0,115200 linuxref.driver=$DRIVER$([ "$VERBOSE" = 1 ] && printf " loglevel=8")"
   -drive "file=$RUN/result.img,format=raw,if=none,id=result,cache=writeback"
   -device virtio-blk-pci,drive=result,addr=0x6
   -device "$VFIO_DEV"

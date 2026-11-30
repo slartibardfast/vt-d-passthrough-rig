@@ -267,6 +267,9 @@ def main():
     ap.add_argument("--freeze-on", metavar="OFFSET[:MASK]",
                     help="poll BAR 5 + OFFSET until (value & MASK) is nonzero after being zero once, then "
                          "send the monitor `stop`: the guest is frozen with whatever the driver had written")
+    ap.add_argument("--freeze-on-log", metavar="PATH:REGEX",
+                    help="poll PATH for REGEX, then send the monitor `stop` (a console line is cheaper to "
+                         "watch than a register and can print at loglevel 8)")
     ap.add_argument("--resume", action="store_true", help="send `cont` at the end after a --freeze-on")
     ap.add_argument("--peek", action="append", default=[], metavar="BAR0_OFFSET:WORDS",
                     help="raw words at a BAR 0 offset, printed as `peek` lines whatever they hold")
@@ -278,6 +281,22 @@ def main():
         raise SystemExit("BAR 0 and BAR 5 not both on the monitor's map")
     lines = []
     ctx = {}
+    if a.freeze_on_log:
+        path, _, pattern = a.freeze_on_log.partition(":")
+        watch = re.compile(pattern)
+        hit, start = False, time.monotonic()
+        while time.monotonic() - start < 120:
+            try:
+                if watch.search(open(path, "rb").read().decode("utf-8", "replace")):
+                    hit = True
+                    break
+            except OSError:
+                pass
+            time.sleep(0.01)
+        if not hit:
+            raise SystemExit("freeze-on-log: %s never matched %r within 120 s" % (path, pattern))
+        mon.cmd("stop", 10)
+        lines.append("frozen-log %s" % pattern)
     if a.freeze_on:
         off, _, mask = a.freeze_on.partition(":")
         off = int(off, 0)
@@ -317,7 +336,7 @@ def main():
         lines += gart_dump(mon, ctx, bar0) + [""]
     if a.gart_file and not a.ministate:
         lines += gart_dump_file(mon, ctx, bar0, a.gart_file) + [""]
-    if a.freeze_on and a.resume:
+    if (a.freeze_on or a.freeze_on_log) and a.resume:
         mon.cmd("cont", 10)
         lines.append("resumed")
     for spec in a.peek:
