@@ -36,16 +36,28 @@ done
 ./kdc-running.sh check >/dev/null 2>&1 && { printf 'collector up; refusing\n' >&2; exit 2; }
 mkdir -p "$(dirname "$EV")"
 THP_FILE=/sys/kernel/mm/transparent_hugepage/enabled
-thp_active() { tr ' ' '\n' < "$THP_FILE" | sed -n 's/^\[\(.*\)\]$/\1/p'; }
+THP_NOTE_FILE=$(mktemp /tmp/opencode/thp-note.XXXXXX)
+thp_active() { sudo cat "$THP_FILE" | tr ' ' '\n' | sed -n 's/^\[\(.*\)\]$/\1/p'; }
+thp_note() { printf '%s\n' "$*" >> "$THP_NOTE_FILE"; }
 THP_BEFORE=
-restore_thp() { [ -n "$THP_BEFORE" ] && printf '%s\n' "$THP_BEFORE" > "$THP_FILE" 2>/dev/null; }
+restore_thp() {
+  [ -n "$THP_BEFORE" ] || return 0
+  printf '%s\n' "$THP_BEFORE" | sudo tee "$THP_FILE" >/dev/null 2>&1
+  thp_note "thp after=$(thp_active) (restore to $THP_BEFORE requested)"
+}
 trap restore_thp EXIT
-THP_NOTE="thp unchanged"
 if [ "$THP" = 1 ]; then
   THP_BEFORE=$(thp_active)
-  printf 'never\n' > "$THP_FILE"
-  THP_NOTE="thp before=$THP_BEFORE during=never after=$THP_BEFORE"
-  printf 'thp: %s\n' "$THP_NOTE"
+  printf 'never\n' | sudo tee "$THP_FILE" >/dev/null 2>&1
+  THP_DURING=$(thp_active)
+  thp_note "thp before=$THP_BEFORE during=$THP_DURING"
+  if [ "$THP_DURING" != never ]; then
+    printf 'thp: the change did not take (before=%s during=%s); refusing to call this the granularity boot\n' "$THP_BEFORE" "$THP_DURING" >&2
+  else
+    printf 'thp: before=%s during=never\n' "$THP_BEFORE"
+  fi
+else
+  thp_note "thp unchanged ($(thp_active))"
 fi
 LOG=$(mktemp /tmp/opencode/probe-freeze.XXXXXX)
 GL=/tmp/opencode/glkvm-$(basename "$EV" .txt)
@@ -83,7 +95,7 @@ printf 'launcher exit=%s\n' "$?"
 restore_thp
 trap - EXIT
 END=$(date '+%Y-%m-%d %H:%M:%S')
-/usr/bin/python3 - "$RUN" "$EV" "$GL.out" "$START" "$END" "$THP_NOTE" <<'PY'
+/usr/bin/python3 - "$RUN" "$EV" "$GL.out" "$START" "$END" "$(cat "$THP_NOTE_FILE")" <<'PY'
 import json, os, re, subprocess, sys
 run, ev, gl, start, end, thp = sys.argv[1:7]
 rep = ''
@@ -109,6 +121,11 @@ with open(ev, 'w') as f:
     f.write('run %s\nwindow %s | %s\n%s\n' % (os.path.basename(run), start, end, thp))
     f.write('sample frozen %s\n' % os.path.join(run, 'probe-frozen.txt'))
     f.write('sample hold %s\n' % os.path.join(run, 'hold.txt'))
+    try:
+        f.write(open(os.path.join(run, 'qemu-binary.txt'), encoding='utf-8',
+                      errors='replace').read())
+    except OSError:
+        f.write('qemu-binary unknown\n')
     f.write(open(os.path.join(run, 'hold.txt'), encoding='utf-8', errors='replace').read())
     for l in rep.splitlines():
         if l.startswith('/sys/class/drm/card') and 'status=' in l:
