@@ -20,17 +20,18 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 DRIVER=amdgpu
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 DRIVER=amdgpu
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--driver NAME] [--hold SECONDS]'; exit 0;;
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--driver NAME] [--hold SECONDS]'; exit 0;;
     --dry-run) DRY=1; shift;;
     --no-mmap) NO_MMAP=1; shift;;
     --no-vga) NO_VGA=1; shift;;
+    --ovmf) OVMF=1; shift;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
-    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
   esac
 done
 
@@ -58,9 +59,20 @@ VGA_OPT=x-vga=on
 [ "$NO_VGA" = 1 ] && VGA_OPT=x-vga=off
 VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,$VGA_OPT"
 [ "$NO_MMAP" = 1 ] && VFIO_DEV="$VFIO_DEV,x-no-mmap=on"
+# OVMF has no CSM, so it never dispatches the card's legacy ATOM option ROM; it does load the ROM's
+# EFI half as a GOP, and the Linux driver still reads the VBIOS from the ROM BAR. This is the
+# unposted path (the state the host control worked in) with UEFI in place of SeaBIOS.
+FLASH=()
+if [ "$OVMF" = 1 ]; then
+  cp -f /usr/share/edk2/x64/OVMF_VARS.4m.fd "$RUN/OVMF_VARS.fd" 2>/dev/null || true
+  FLASH=(-drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd
+         -drive if=pflash,format=raw,unit=1,file=$RUN/OVMF_VARS.fd)
+  [ -f "$RUN/OVMF_VARS.fd" ] || OVMF=0
+fi
 QEMU=(qemu-system-x86_64
   -name linux-reference
   -machine "pc,accel=kvm,hpet=off"
+  "${FLASH[@]}"
   -cpu "host,-x2apic"
   -smp 4
   -m 3072
