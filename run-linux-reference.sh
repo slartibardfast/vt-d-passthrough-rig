@@ -20,12 +20,12 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 QEMU_DATA= WITH_AUDIO=0
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 QEMU_DATA= WITH_AUDIO=0 Q35=0
 VFIO_PROPS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
     --dry-run) DRY=1; shift;;
     --no-mmap) NO_MMAP=1; shift;;
     --no-vga) NO_VGA=1; shift;;
@@ -35,11 +35,12 @@ while [ $# -gt 0 ]; do
     --qemu) QEMU_BIN=${2:?--qemu needs a binary path}; shift 2;;
     --qemu-data) QEMU_DATA=${2:?--qemu-data needs a directory}; shift 2;;
     --with-audio) WITH_AUDIO=1; shift;;
+    --q35) Q35=1; shift;;
     --vfio-prop) VFIO_PROPS+=("${2:?--vfio-prop needs KEY=VAL}"); shift 2;;
     --trace) TRACE=${2:?--trace needs an event pattern}; shift 2;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
-    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
   esac
 done
 
@@ -67,7 +68,17 @@ VGA_OPT=x-vga=on
 CONSOLE_EXTRA=""
 [ "$VERBOSE" = 1 ] && CONSOLE_EXTRA=" loglevel=8"
 [ "$NO_VGA" = 1 ] && VGA_OPT=x-vga=off
-VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,$VGA_OPT"
+if [ "$Q35" = 1 ]; then
+  MACHINE="q35,accel=kvm,hpet=off"
+  # q35's root bus is PCIe and the card is conventional PCI: the recipe's placement is a PCI bridge.
+  # The ROM is hidden from firmware dispatch (rombar=0); amdgpu reads the VBIOS from the card itself.
+  VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=br0,addr=0x0,rombar=0"
+  BRIDGE=(-device "pcie-pci-bridge,id=br0,bus=pcie.0,addr=0x5")
+else
+  MACHINE="pc,accel=kvm,hpet=off"
+  VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,$VGA_OPT"
+  BRIDGE=()
+fi
 [ "$NO_MMAP" = 1 ] && VFIO_DEV="$VFIO_DEV,x-no-mmap=on"
 # The iommufd backend asks the kernel for a different path to the same translation (plan/0010).
 for prop in "${VFIO_PROPS[@]}"; do VFIO_DEV="$VFIO_DEV,$prop"; done
@@ -95,7 +106,8 @@ QEMU=("$QEMU_BIN"
   ${QEMU_DATA:+-L "$QEMU_DATA"}
   "${IOMMUFD_ARGS[@]}"
   -name linux-reference
-  -machine "pc,accel=kvm,hpet=off"
+  -machine "$MACHINE"
+  "${BRIDGE[@]}"
   "${FLASH[@]}"
   -cpu "host,-x2apic"
   -smp 4
