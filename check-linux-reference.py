@@ -18,6 +18,7 @@ fails.
 
 Usage: check-linux-reference.py <evidence.txt>
 """
+import os
 import re
 import sys
 
@@ -36,6 +37,8 @@ FAILURE = re.compile(r"(ring \d+ test failed|ib ring test failed|ring test faile
 def parse(path):
     samples, current = [], None
     guest, glkvm = [], []
+    if not os.path.exists(path):
+        return samples, guest, glkvm
     with open(path, "rb") as handle:
         for raw in handle:
             line = raw.decode("utf-8", "replace").strip()

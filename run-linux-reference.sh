@@ -64,10 +64,8 @@ VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/29
 # unposted path (the state the host control worked in) with UEFI in place of SeaBIOS.
 FLASH=()
 if [ "$OVMF" = 1 ]; then
-  cp -f /usr/share/edk2/x64/OVMF_VARS.4m.fd "$RUN/OVMF_VARS.fd" 2>/dev/null || true
   FLASH=(-drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd
          -drive if=pflash,format=raw,unit=1,file=$RUN/OVMF_VARS.fd)
-  [ -f "$RUN/OVMF_VARS.fd" ] || OVMF=0
 fi
 QEMU=(qemu-system-x86_64
   -name linux-reference
@@ -95,6 +93,9 @@ printf 'run directory: %s\n' "$RUN"
 [ "$DRY" = 1 ] && { printf 'dry run: nothing started\n'; exit 0; }
 
 mkdir -p "$RUN"
+if [ "$OVMF" = 1 ]; then
+  cp -f /usr/share/edk2/x64/OVMF_VARS.4m.fd "$RUN/OVMF_VARS.fd" || { printf 'missing OVMF variable store\n' >&2; exit 1; }
+fi
 truncate -s 8M "$RUN/result.img"
 printf '%s\n' "${QEMU[@]}" > "$RUN/qemu-argv.txt"
 rm -f "$MON"
