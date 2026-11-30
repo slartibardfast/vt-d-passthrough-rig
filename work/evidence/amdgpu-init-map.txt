@@ -1,0 +1,48 @@
+# The amdgpu init map: amdgpu against radeon on this host, and against the guest
+
+plan/0011#map-the-amdgpu-init-on-both-sides, call/0027. Every quoted line is copied from the evidence
+file named for its side, and check-amdgpu-init-map.py re-resolves each one. The host amdgpu run is the
+one controlled boot (call/0025); the host radeon run is the control that passed (call/0020); the guest
+run is the campaign's amdgpu baseline.
+
+The radeon transcript predates the richer capture, so it records the ring tests and the outcome and
+not the earlier points; the guest baseline capture keeps the block order and the failure, not the GART
+line. A point a side did not record says so.
+
+point block-order
+host-amdgpu detected ip block number 3 <gfx_v7_3_0> (gfx_v7_0)
+host-radeon not-recorded
+guest detected ip block number 3 <gfx_v7_3_0> (gfx_v7_0)
+verdict same
+
+point vbios-read
+host-amdgpu Fetched VBIOS from platform
+host-radeon not-recorded
+guest Fetched VBIOS from ROM BAR
+verdict differs
+
+point gart
+host-amdgpu PCIE GART of 1024M enabled
+host-radeon not-recorded
+guest not-recorded
+verdict one-side
+
+point ucode-version
+host-amdgpu reg CP_PFP_UCODE_ADDR 0xC150 0x000000E5
+host-radeon not-recorded
+guest reg CP_PFP_UCODE_ADDR 0xC150 0x000000E5
+verdict same
+
+point ring-test
+host-amdgpu ring gfx test failed (-110)
+host-radeon ib test on ring 1 succeeded in 0 usecs
+guest ring gfx test failed (-110)
+verdict differs
+
+point smc-state
+host-amdgpu smc clk=0x1 pc=0x0
+host-radeon not-recorded
+guest smc_probe 0000:02:00.0 clk=0x1 pc=0x0
+verdict same
+
+first-divergence ring-test: radeon's IB tests pass on the host while amdgpu's GFX ring test times out on the host and in the guest, with the SMC stopped and the same IP block order on both amdgpu runs
