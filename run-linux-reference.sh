@@ -20,15 +20,17 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0
+HOLD=180 DRY=0 NO_MMAP=0
 
-case "${1:-}" in
-  -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh --dry-run | [--hold SECONDS]'; exit 0;;
-  --dry-run) DRY=1; [ -z "${2:-}" ] || { printf 'unknown argument: %s\n' "$2" >&2; exit 2; };;
-  --hold) HOLD=${2:?--hold needs a number}; [ -z "${3:-}" ] || { printf 'unknown argument: %s\n' "$3" >&2; exit 2; };;
-  '') ;;
-  *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh --dry-run | [--hold SECONDS]' >&2; exit 2;;
-esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--hold SECONDS]'; exit 0;;
+    --dry-run) DRY=1; shift;;
+    --no-mmap) NO_MMAP=1; shift;;
+    --hold) HOLD=${2:?--hold needs a number}; shift 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--hold SECONDS]' >&2; exit 2;;
+  esac
+done
 
 for a in "$KERNEL" "$INITRD" "$RIG/290x-vbios.rom" "$REF/manifest.txt"; do
   [ -f "$a" ] || { printf 'missing asset: %s (build it: linux-reference/build.sh)\n' "$a" >&2; exit 1; }
@@ -43,6 +45,11 @@ if "$RIG/kdc-running.sh" check >/dev/null; then
 fi
 
 RUN=${REF_RUN:-$RIG/work/runs/linux-reference-$(date -u +%Y%m%dT%H%M%SZ)}
+# One delta per boot: --no-mmap makes every guest access to the card trap to QEMU and reach it as
+# a single region access, instead of letting KVM map the BAR into the guest. QEMU documents it as
+# "Disable MMAP for device. Allows to trace MMIO accesses".
+VFIO_DEV="vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,x-vga=on"
+[ "$NO_MMAP" = 1 ] && VFIO_DEV="$VFIO_DEV,x-no-mmap=on"
 QEMU=(qemu-system-x86_64
   -name linux-reference
   -machine "pc,accel=kvm,hpet=off"
@@ -61,7 +68,7 @@ QEMU=(qemu-system-x86_64
   -append "console=tty0 console=ttyS0,115200"
   -drive "file=$RUN/result.img,format=raw,if=none,id=result,cache=writeback"
   -device virtio-blk-pci,drive=result,addr=0x6
-  -device "vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,x-vga=on"
+  -device "$VFIO_DEV"
 )
 printf 'qemu-argv: %s\n' "${QEMU[*]}"
 printf 'run directory: %s\n' "$RUN"

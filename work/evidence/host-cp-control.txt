@@ -1,0 +1,62 @@
+=== host control of the 290X CP ===
+time 2026-11-30T09:04:29Z
+kernel 7.3.6-zen1-1-zen
+driver before: vfio-pci
+driver_override: (null)
+=== unbind vfio-pci ===
+unbound
+driver now: 
+=== radeon with cik_support=1 ===
+radeon removed
+radeon loaded with cik_support=1
+cik_support now: 1
+=== bind ===
+./host-cp-control.sh: line 55: printf: write error: Device or resource busy
+bind refused
+=== journal ===
+Nov 30 09:04:29 rope kernel: [drm] ib test on ring 1 succeeded in 0 usecs
+Nov 30 09:04:29 rope kernel: [drm] ib test on ring 2 succeeded in 0 usecs
+Nov 30 09:04:29 rope kernel: [drm] ib test on ring 3 succeeded in 0 usecs
+Nov 30 09:04:29 rope kernel: [drm] ib test on ring 4 succeeded in 0 usecs
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] ib test on ring 5 succeeded
+Nov 30 09:04:30 rope kernel: [drm] ib test on ring 6 succeeded
+Nov 30 09:04:30 rope kernel: [drm] ib test on ring 7 succeeded
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] Radeon Display Connectors
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] Connector 0:
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   DP-2
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   HPD2
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   DDC: 0x6530 0x6530 0x6534 0x6534 0x6538 0x6538 0x653c 0x653c
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   Encoders:
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]     DFP1: INTERNAL_UNIPHY2
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] Connector 1:
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   HDMI-A-4
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   HPD3
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   DDC: 0x6550 0x6550 0x6554 0x6554 0x6558 0x6558 0x655c 0x655c
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   Encoders:
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]     DFP2: INTERNAL_UNIPHY2
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] Connector 2:
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   DVI-D-1
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   HPD1
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   DDC: 0x6560 0x6560 0x6564 0x6564 0x6568 0x6568 0x656c 0x656c
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   Encoders:
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]     DFP3: INTERNAL_UNIPHY1
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] Connector 3:
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   DVI-D-2
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   HPD6
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   DDC: 0x6580 0x6580 0x6584 0x6584 0x6588 0x6588 0x658c 0x658c
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]   Encoders:
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm]     DFP4: INTERNAL_UNIPHY
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] [PLANE:45:plane-0] pixel format with alpha exposed but blend mode not setup. Please fix.
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] [PLANE:47:plane-1] pixel format with alpha exposed but blend mode not setup. Please fix.
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] [PLANE:49:plane-2] pixel format with alpha exposed but blend mode not setup. Please fix.
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] [PLANE:51:plane-3] pixel format with alpha exposed but blend mode not setup. Please fix.
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] [PLANE:53:plane-4] pixel format with alpha exposed but blend mode not setup. Please fix.
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] [PLANE:55:plane-5] pixel format with alpha exposed but blend mode not setup. Please fix.
+Nov 30 09:04:30 rope kernel: [drm] Initialized radeon 2.51.0 for 0000:02:00.0 on minor 2
+Nov 30 09:04:30 rope kernel: radeon 0000:02:00.0: [drm] fb0: radeondrmfb frame buffer device
+driver now: radeon
+=== restore ===
+2026-11-30T09:04:40Z unbinding radeon
+modprobe -r: modprobe: FATAL: Module radeon is in use.
+driver now: vfio-pci
+iommu group: 17
