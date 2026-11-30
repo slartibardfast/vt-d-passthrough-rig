@@ -48,6 +48,15 @@ def test_a_failed_host_init_is_named(tmp_path):
     assert "outcome: failed" in r.stdout
 
 
+def test_a_probe_that_fails_during_load_is_named(tmp_path):
+    probe = "journal amdgpu 0000:02:00.0: initializing kernel modesetting (HAWAII 0x1002:0x67B0 0x174B:0xE285 0x00)."
+    probe_failed = "journal amdgpu 0000:02:00.0: probe with driver amdgpu failed with error -110"
+    head = HEAD.replace("driver now: amdgpu\n", "driver now: \n")
+    r = run(evidence(tmp_path, [head, probe, ORDER, FAILED, probe_failed, SMC, RESTORE]))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "outcome: failed" in r.stdout
+
+
 def test_a_working_host_init_is_named(tmp_path):
     r = run(evidence(tmp_path, [HEAD, ORDER, WORKING, RESTORE]))
     assert r.returncode == 0, r.stdout + r.stderr

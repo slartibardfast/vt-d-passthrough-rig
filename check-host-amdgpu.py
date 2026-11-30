@@ -37,8 +37,11 @@ def main(argv):
     need("amdgpu loaded with cik_support=1", "amdgpu was not loaded with the CIK parameter")
     need("restore: reboot owed", "the transcript does not end with the reboot restore")
 
-    if not re.search(r"^driver now: amdgpu$", text, re.M):
-        print("FAIL amdgpu never held the card")
+    # A probe that fails can leave the card unbound before any state line names the driver, so the
+    # card counts as held when the journal shows amdgpu's own probe of it.
+    probed = re.search(r"^journal .*amdgpu 0000:02:00\.0: initializing kernel modesetting", text, re.M)
+    if not re.search(r"^driver now: amdgpu$", text, re.M) and not probed:
+        print("FAIL the evidence shows neither amdgpu holding the card nor amdgpu probing it")
         ok = False
     if not ok:
         return 1
@@ -70,7 +73,8 @@ def main(argv):
             print("iommu fault: %s" % line[:160])
 
     failed = [l for l in text.splitlines()
-              if "ring gfx test failed" in l or "hw_init of IP block <gfx_v7_0> failed" in l]
+              if "ring gfx test failed" in l or "hw_init of IP block <gfx_v7_0> failed" in l
+              or "probe with driver amdgpu failed with error" in l]
     working = [l for l in text.splitlines() if "Initialized amdgpu" in l]
     if failed:
         print("outcome: failed. amdgpu's GFX init failed on the host where radeon passed it.")

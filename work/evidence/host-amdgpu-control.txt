@@ -1,0 +1,625 @@
+=== host amdgpu control ===
+time 2026-11-30T18:21:23Z
+kernel 7.3.6-zen1-1-zen
+driver before: vfio-pci
+iommu group: 17
+framebuffers: 
+firmware:
+firmware 1e5abd1c38fbf3e575fb80c25d7653d92c47daeab491d8e578e7967c215d0132  /lib/firmware/amdgpu/hawaii_ce.bin.zst
+firmware 5d1b5eb202d01c8778239c9413810c8ace5d9d48b97fa541fbc8af45249df8e1  /lib/firmware/amdgpu/hawaii_k_smc.bin.zst
+firmware bd356f044b4d9af29403bfc491b1461eb508ff94a85bda23973f2e37ceaa3ffe  /lib/firmware/amdgpu/hawaii_mc.bin.zst
+firmware 2508206168c6397133cba80f85cada4a1b30136cd07b01f389cd2cf4c803b130  /lib/firmware/amdgpu/hawaii_me.bin.zst
+firmware e63645fd96ade7c0c946d993cd40cf3ce6be589980ba45ad332c4cad60782936  /lib/firmware/amdgpu/hawaii_mec.bin.zst
+firmware 128f8afa7446385b5458f3696ff1fee589b909dbfb50e5ad56bb5f6c90633577  /lib/firmware/amdgpu/hawaii_pfp.bin.zst
+firmware d1f21ebcfd8a0bffb83778ee43a61a65909a7c1f6a8378015427eb471bfa1b87  /lib/firmware/amdgpu/hawaii_rlc.bin.zst
+firmware fad7bea038941f12ffd50001b3e4ba8ede822db44d12514b043b830e283b629e  /lib/firmware/amdgpu/hawaii_sdma1.bin.zst
+firmware 71760ee85db7c5980f6b0a6ec21472380870b7db0a3bbe543077b9b8defc0810  /lib/firmware/amdgpu/hawaii_sdma.bin.zst
+firmware e1a964a65050a88128326120916daf740848dc243e041d1d0cc14a904d9d3ee0  /lib/firmware/amdgpu/hawaii_smc.bin.zst
+firmware 6b54dd49452c5f96df88f43034a442098f0a9f7de96eb3ca00dee49a74ce8bb6  /lib/firmware/amdgpu/hawaii_uvd.bin.zst
+firmware 8935a18d7a2ca7f682cf883932110582e939fe3649684612c5849cdf219a62b1  /lib/firmware/amdgpu/hawaii_vce.bin.zst
+firmware-smc a281f69e608fe0492458164380729655d86abd34280fe9d1cd35f07f7fb57236  /home/dconnolly/agentic-winxp-x64-r290x/software/vt-d-passthrough-rig/main/work/linux-reference/hawaii_smc.bin
+=== unbind vfio-pci ===
+unbound
+driver now: 
+sample
+time 2026-11-30T18:21:23Z
+reg GRBM_STATUS 0x8010 0xA0003028
+reg SRBM_STATUS 0x0E50 0x20000040
+reg CP_STAT 0x8680 0x94008200
+reg CP_STALLED_STAT2 0x8678 0x00000000
+reg CP_ME_CNTL 0x86D8 0x00000000
+reg CP_CPF_STATUS 0x821C 0x80000223
+reg CP_RB0_BASE 0xC100 0xFF002190
+reg CP_RB0_CNTL 0xC104 0x0000090A
+reg CP_RB0_WPTR 0xC114 0x00000500
+reg CP_RB0_RPTR 0x8700 0x00000000
+reg CP_PFP_UCODE_ADDR 0xC150 0x000000E5
+reg CP_ME_RAM_RADDR 0xC158 0x00000000
+reg CP_ME_RAM_WADDR 0xC15C 0x000000BB
+reg RLC_CNTL 0xC300 0x00000001
+reg MC_VM_FB_LOCATION 0x2024 0xF4FFF400
+smc clk=0x1 pc=0x0 flags=0x1 running=0
+sample
+time 2026-11-30T18:21:23Z
+reg GRBM_STATUS 0x8010 0xA0003028
+reg SRBM_STATUS 0x0E50 0x20000040
+reg CP_STAT 0x8680 0x94008200
+reg CP_STALLED_STAT2 0x8678 0x00000000
+reg CP_ME_CNTL 0x86D8 0x00000000
+reg CP_CPF_STATUS 0x821C 0x80000223
+reg CP_RB0_BASE 0xC100 0xFF002190
+reg CP_RB0_CNTL 0xC104 0x0000090A
+reg CP_RB0_WPTR 0xC114 0x00000500
+reg CP_RB0_RPTR 0x8700 0x00000000
+reg CP_PFP_UCODE_ADDR 0xC150 0x000000E5
+reg CP_ME_RAM_RADDR 0xC158 0x00000000
+reg CP_ME_RAM_WADDR 0xC15C 0x000000BB
+reg RLC_CNTL 0xC300 0x00000001
+reg MC_VM_FB_LOCATION 0x2024 0xF4FFF400
+smc clk=0x1 pc=0x0 flags=0x1 running=0
+=== amdgpu with cik_support=1 ===
+amdgpu removed
+amdgpu loaded with cik_support=1
+cik_support now: 1
+=== bind ===
+driver now: 
+=== journal ===
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#1: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#1: bash/206795
+Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+Nov 30 18:21:28 rope kernel:  gmc_v7_0_hw_fini+0x1f/0xa0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_ip_block_hw_fini+0x39/0x7f [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0x2bd/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: probe with driver amdgpu failed with error -110
+Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0:  ttm finalized
+=== state after init ===
+driver now: 
+post-init read: skipped (the driver initialized; its SMC pair is in use)
+=== restore ===
+no driver was unbound and nothing was rebound: the card is left without a driver.
+restore: reboot owed
+sample
+time 2026-11-30T18:21:57Z
+reg GRBM_STATUS 0x8010 0xA0003028
+reg SRBM_STATUS 0x0E50 0x20000040
+reg CP_STAT 0x8680 0x94008200
+reg CP_STALLED_STAT2 0x8678 0x00000000
+reg CP_ME_CNTL 0x86D8 0x00000000
+reg CP_CPF_STATUS 0x821C 0x80000223
+reg CP_RB0_BASE 0xC100 0xFF002190
+reg CP_RB0_CNTL 0xC104 0x0000090A
+reg CP_RB0_WPTR 0xC114 0x00000500
+reg CP_RB0_RPTR 0x8700 0x00000000
+reg CP_PFP_UCODE_ADDR 0xC150 0x000000E5
+reg CP_ME_RAM_RADDR 0xC158 0x00000000
+reg CP_ME_RAM_WADDR 0xC15C 0x000000BB
+reg RLC_CNTL 0xC300 0x00000001
+reg MC_VM_FB_LOCATION 0x2024 0xF4FFF400
+smc clk=0x1 pc=0x0 flags=0x1 running=0
+
+=== journal, recovered for the same window (the live tail kept the teardown warnings) ===
+journal Nov 30 18:21:27 rope kernel: amdgpu: Virtual CRAT table created for CPU
+journal Nov 30 18:21:27 rope kernel: amdgpu: Topology: Add CPU node
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: CIK support provided by amdgpu.
+journal                              Use radeon.cik_support=1 amdgpu.cik_support=0 to override.
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: initializing kernel modesetting (HAWAII 0x1002:0x67B0 0x174B:0xE285 0x00).
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: register mmio base: 0xEFD00000
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: register mmio size: 262144
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: detected ip block number 0 <common_v1_0_0> (cik_common)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: detected ip block number 1 <gmc_v7_0_0> (gmc_v7_0)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: detected ip block number 2 <ih_v2_0_0> (cik_ih)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: detected ip block number 3 <gfx_v7_3_0> (gfx_v7_0)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: detected ip block number 4 <sdma_v2_0_0> (cik_sdma)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: detected ip block number 5 <smu_v1_0_0> (powerplay)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: detected ip block number 6 <dce_v1_0_0> (dm)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: detected ip block number 7 <uvd_v4_2_0> (uvd_v4_2)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: detected ip block number 8 <vce_v2_0_0> (vce_v2_0)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: Fetched VBIOS from platform
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: [drm] ATOM BIOS: 113-C6710100-OU7, build: 293991  , ver: 015.046.000.000.000000, 2014/05/19
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: Found VCE firmware Version: 50.10 Binary ID: 2
+journal Nov 30 18:21:27 rope kernel: amdgpu: KFD support on Hawaii is experimental. See modparam exp_hw_support
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: Trusted Memory Zone (TMZ) feature not supported
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: [drm] PCIE gen 3 link speeds already enabled
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: vm size is 128 GB, 2 levels, block size is 10-bit, fragment size is 9-bit
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: BAR 0 [mem 0xde0000000-0xdefffffff 64bit pref]: releasing
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: BAR 2 [mem 0xdf0000000-0xdf07fffff 64bit pref]: releasing
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: BAR 0 [mem 0xc00000000-0xcffffffff 64bit pref]: assigned
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: BAR 2 [mem 0xd00000000-0xd007fffff 64bit pref]: assigned
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: VRAM: 4096M 0x000000F400000000 - 0x000000F4FFFFFFFF (4096M used)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: GART: 1024M 0x000000FF00000000 - 0x000000FF3FFFFFFF
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: [drm] Detected VRAM RAM=4096M, BAR=4096M
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: [drm] RAM width 512bits GDDR5
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0:  4096M of VRAM memory ready
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0:  15890M of GTT memory ready.
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: [drm] GART: num cpu pages 262144, num gpu pages 262144
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: [drm] PCIE GART of 1024M enabled (table at 0x000000F400A00000).
+journal Nov 30 18:21:27 rope kernel: amdgpu: hwmgr_sw_init smu backed is ci_smu
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: [drm] Found UVD firmware Version: 1.64 Family ID: 9
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: [drm:amdgpu_ring_test_helper [amdgpu]] *ERROR* ring gfx test failed (-110)
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: hw_init of IP block <gfx_v7_0> failed -110
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: amdgpu_device_ip_init failed
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: Fatal error during GPU init
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: finishing device.
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:27 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#0: modprobe/206831
+journal Nov 30 18:21:27 rope kernel: Modules linked in: amdgpu(+) amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:27 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:27 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:27 rope kernel:  gmc_v7_0_hw_fini+0x1f/0xa0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_ip_block_hw_fini+0x39/0x7f [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_device_fini_hw+0x2bd/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? __pfx_init_module+0x10/0x10 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel:  ? amdgpu_init+0x24/0xff0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0: probe with driver amdgpu failed with error -110
+journal Nov 30 18:21:27 rope kernel: amdgpu 0000:02:00.0:  ttm finalized
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: CIK support provided by amdgpu.
+journal                              Use radeon.cik_support=1 amdgpu.cik_support=0 to override.
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: initializing kernel modesetting (HAWAII 0x1002:0x67B0 0x174B:0xE285 0x00).
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: register mmio base: 0xEFD00000
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: register mmio size: 262144
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: detected ip block number 0 <common_v1_0_0> (cik_common)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: detected ip block number 1 <gmc_v7_0_0> (gmc_v7_0)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: detected ip block number 2 <ih_v2_0_0> (cik_ih)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: detected ip block number 3 <gfx_v7_3_0> (gfx_v7_0)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: detected ip block number 4 <sdma_v2_0_0> (cik_sdma)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: detected ip block number 5 <smu_v1_0_0> (powerplay)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: detected ip block number 6 <dce_v1_0_0> (dm)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: detected ip block number 7 <uvd_v4_2_0> (uvd_v4_2)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: detected ip block number 8 <vce_v2_0_0> (vce_v2_0)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: Fetched VBIOS from platform
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: [drm] ATOM BIOS: 113-C6710100-OU7, build: 293991  , ver: 015.046.000.000.000000, 2014/05/19
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: Found VCE firmware Version: 50.10 Binary ID: 2
+journal Nov 30 18:21:28 rope kernel: amdgpu: KFD support on Hawaii is experimental. See modparam exp_hw_support
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: Trusted Memory Zone (TMZ) feature not supported
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: [drm] PCIE gen 3 link speeds already enabled
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: vm size is 128 GB, 2 levels, block size is 10-bit, fragment size is 9-bit
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: VRAM: 4096M 0x000000F400000000 - 0x000000F4FFFFFFFF (4096M used)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: GART: 1024M 0x000000FF00000000 - 0x000000FF3FFFFFFF
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: [drm] Detected VRAM RAM=4096M, BAR=4096M
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: [drm] RAM width 512bits GDDR5
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0:  4096M of VRAM memory ready
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0:  15890M of GTT memory ready.
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: [drm] GART: num cpu pages 262144, num gpu pages 262144
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: [drm] PCIE GART of 1024M enabled (table at 0x000000F400A00000).
+journal Nov 30 18:21:28 rope kernel: amdgpu: hwmgr_sw_init smu backed is ci_smu
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: [drm] Found UVD firmware Version: 1.64 Family ID: 9
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: [drm:amdgpu_ring_test_helper [amdgpu]] *ERROR* ring gfx test failed (-110)
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: hw_init of IP block <gfx_v7_0> failed -110
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: amdgpu_device_ip_init failed
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: Fatal error during GPU init
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: finishing device.
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#2: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#1: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  ? amdgpu_device_wreg+0x23/0x130 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_fence_driver_hw_fini+0x1e3/0x220 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0xe2/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: !amdgpu_irq_enabled(adev, src, type)
+journal Nov 30 18:21:28 rope kernel: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:670 at amdgpu_irq_put+0x12f/0x140 [amdgpu], CPU#1: bash/206795
+journal Nov 30 18:21:28 rope kernel: Modules linked in: amdgpu amdxcp drm_panel_backlight_quirks gpu_sched tun overlay loop ntfs3 nbd algif_hash algif_skcipher af_alg bnep nvidia_uvm(OE) nvidia_drm(OE) nvidia_modeset(OE) vfat fat nvidia(OE) btusb gcm btmtk intel_rapl_msr intel_rapl_common x86_pkg_temp_thermal intel_powerclamp e1000e btrtl coretemp kvm_intel kvm btbcm mei_pxp mei_hdcp mei_me btintel aesni_intel ptp snd_hda_codec_alc882 snd_hda_codec_nvhdmi snd_hda_codec_realtek_lib snd_hda_codec_generic snd_hda_codec_intelhdmi snd_hda_codec_hdmi snd_hda_intel snd_hda_codec bluetooth snd_hda_core snd_intel_dspcfg mei snd_intel_sdw_acpi gf128mul rapl pps_core intel_smartconnect at24 snd_hwdep intel_oc_wdt iTCO_wdt intel_pmc_bxt intel_cstate intel_uncore r8169 realtek phy_package acpi_pad mdio_devres pcspkr libphy i2c_i801 i2c_smbus i2c_mux mdio_bus snd_soc_rt5640 snd_soc_rl6231 snd_soc_core snd_compress ac97_bus snd_pcm_dmaengine snd_pcm snd_timer snd soundcore cfg80211 rfkill mac_hid ip6t_REJECT nf_reject_ipv6 xt_hl ip6t_rt ipt_REJECT
+journal Nov 30 18:21:28 rope kernel:  nf_reject_ipv4 xt_LOG nf_log_syslog nft_limit xt_limit xt_addrtype xt_tcpudp xt_conntrack nf_conntrack nf_defrag_ipv6 nf_defrag_ipv4 nft_compat x_tables nf_tables crypto_user ntsync zram 842_decompress 842_compress lz4hc_compress xfs i915 radeon nvme intel_gtt drm_ttm_helper drm_buddy nvme_core drm_exec ttm nvme_keyring drm_suballoc_helper i2c_algo_bit nvme_auth lpc_ich drm_display_helper video wmi cec vfio_pci vfio_pci_core irqbypass vfio_iommu_type1 vfio iommufd [last unloaded: amdxcp]
+journal Nov 30 18:21:28 rope kernel: RIP: 0010:amdgpu_irq_put+0x12f/0x140 [amdgpu]
+journal Nov 30 18:21:28 rope kernel:  gmc_v7_0_hw_fini+0x1f/0xa0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_ip_block_hw_fini+0x39/0x7f [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_device_fini_hw+0x2bd/0x407 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_driver_load_kms.cold+0x22/0x44 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel:  amdgpu_pci_probe+0x1fb/0x4e0 [amdgpu cc1aa249184a309b5214a30d25ef261305ef2234]
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0: probe with driver amdgpu failed with error -110
+journal Nov 30 18:21:28 rope kernel: amdgpu 0000:02:00.0:  ttm finalized
+=== judge recovers the outcome above ===
