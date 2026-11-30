@@ -25,6 +25,8 @@ LOAD = "trace vfio_quirk_ati_bonaire_smc_load 0000:02:00.0 start=0x20000 size=0x
 START = "trace vfio_quirk_ati_bonaire_smc_start 0000:02:00.0 clk=0x0 pc=0x20123"
 ACTION = "trace vfio_quirk_ati_bonaire_reset_action 0000:02:00.0 config"
 PROOF = "trace vfio_quirk_ati_bonaire_reset_proof 0000:02:00.0 changed=3 of 8"
+RECOVERED = "trace vfio_quirk_ati_bonaire_reset_recovered 0000:02:00.0 first=0xffffffff usec=1240"
+IGNORED = "trace vfio_quirk_ati_bonaire_reset_recovered 0000:02:00.0 first=0x00000000 usec=0"
 
 
 def evidence(tmp_path, traces, name="evidence.txt"):
@@ -48,38 +50,51 @@ def run(path):
 
 
 def test_the_full_reset_boot_passes(tmp_path):
-    r = run(evidence(tmp_path, [PROBE, LOAD, START, ACTION, PROOF]))
+    r = run(evidence(tmp_path, [PROBE, LOAD, START, ACTION, RECOVERED, PROOF]))
     assert r.returncode == 0, r.stdout + r.stderr
     assert "smc after: clk=0x0 pc=0x20123 (running)" in r.stdout
-    assert "reset proof: 3 of 8" in r.stdout
-    assert r.stdout.strip().endswith("ok: the card was reset with the SMC running, and the reset moved registers")
+    assert "recovered in 1240 usec" in r.stdout
+    assert "registers changed across the reset: 3 of 8" in r.stdout
+    assert r.stdout.strip().endswith("ok: the card was reset with the SMC running, and the card acted on the write")
 
 
 def test_a_stopped_smc_after_the_start_fails(tmp_path):
     stopped = "trace vfio_quirk_ati_bonaire_smc_start 0000:02:00.0 clk=0x1 pc=0x20010"
-    r = run(evidence(tmp_path, [PROBE, LOAD, stopped, ACTION, PROOF]))
+    r = run(evidence(tmp_path, [PROBE, LOAD, stopped, ACTION, RECOVERED]))
     assert r.returncode == 1
     assert "not running after the start" in r.stdout
 
 
 def test_a_missing_image_load_fails(tmp_path):
-    r = run(evidence(tmp_path, [PROBE, START, ACTION, PROOF]))
+    r = run(evidence(tmp_path, [PROBE, START, ACTION, RECOVERED]))
     assert r.returncode == 1
     assert "x-radeon-smc-firmware" in r.stdout
 
 
 def test_a_skipped_reset_fails(tmp_path):
     skipped = "trace vfio_quirk_ati_bonaire_reset_action 0000:02:00.0 no-smc"
-    r = run(evidence(tmp_path, [PROBE, LOAD, START, skipped, PROOF]))
+    r = run(evidence(tmp_path, [PROBE, LOAD, START, skipped, RECOVERED]))
     assert r.returncode == 1
     assert "config was required" in r.stdout
 
 
-def test_a_reset_that_moved_nothing_fails(tmp_path):
-    still = "trace vfio_quirk_ati_bonaire_reset_proof 0000:02:00.0 changed=0 of 8"
-    r = run(evidence(tmp_path, [PROBE, LOAD, START, ACTION, still]))
+def test_an_ignored_magic_write_fails(tmp_path):
+    r = run(evidence(tmp_path, [PROBE, LOAD, START, ACTION, IGNORED, PROOF]))
     assert r.returncode == 1
-    assert "changed 0 of 8" in r.stdout
+    assert "did not put the card into reset" in r.stdout
+
+
+def test_an_idle_card_may_keep_its_registers(tmp_path):
+    still = "trace vfio_quirk_ati_bonaire_reset_proof 0000:02:00.0 changed=0 of 8"
+    r = run(evidence(tmp_path, [PROBE, LOAD, START, ACTION, RECOVERED, still]))
+    assert r.returncode == 0, r.stdout
+    assert "registers changed across the reset: 0 of 8" in r.stdout
+
+
+def test_a_missing_recovery_line_fails(tmp_path):
+    r = run(evidence(tmp_path, [PROBE, LOAD, START, ACTION, PROOF]))
+    assert r.returncode == 1
+    assert "completion poll did not report" in r.stdout
 
 
 def test_a_missing_file_fails(tmp_path):

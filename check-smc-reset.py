@@ -10,9 +10,11 @@ top of that this check requires, in order:
 - the image load, with the SMC RAM address and the byte range the header named,
 - a second probe after the start that reports the SMC running,
 - the `config` reset action,
-- a proof line with at least one probed register moved by the reset.
+- a recovery line whose first read, taken straight after the magic write, is 0xffffffff: the card
+  entered config reset, so the write was acted on. The register diff is reported beside it; an idle
+  card may keep every register.
 
-A boot where the SMC never started, or where the config reset changed no probed register, fails
+A boot where the SMC never started, or where the first read after the magic was a valid value, fails
 here even though the reference judge is self-consistent: that boot did not test the reset.
 
 Usage: check-smc-reset.py <evidence.txt>
@@ -30,6 +32,7 @@ LOAD = re.compile(r"^trace vfio_quirk_ati_bonaire_smc_load (\S+) start=0x([0-9a-
 START = re.compile(r"^trace vfio_quirk_ati_bonaire_smc_start (\S+) clk=0x([0-9a-fA-F]+) pc=0x([0-9a-fA-F]+)$")
 ACTION = re.compile(r"^trace vfio_quirk_ati_bonaire_reset_action (\S+) (\S+)$")
 PROOF = re.compile(r"^trace vfio_quirk_ati_bonaire_reset_proof (\S+) changed=(\d+) of (\d+)$")
+RECOVERED = re.compile(r"^trace vfio_quirk_ati_bonaire_reset_recovered (\S+) first=0x([0-9a-fA-F]+) usec=(\d+)$")
 
 
 def smc_running(clk, pc):
@@ -64,6 +67,7 @@ def main(argv):
     starts = [m.groups() for m in (START.match(l) for l in lines) if m]
     actions = [m.groups() for m in (ACTION.match(l) for l in lines) if m]
     proofs = [m.groups() for m in (PROOF.match(l) for l in lines) if m]
+    recovered = [m.groups() for m in (RECOVERED.match(l) for l in lines) if m]
 
     if not probes:
         print("FAIL no SMC probe in the trace: the quirk did not run")
@@ -95,16 +99,18 @@ def main(argv):
         return 1
     print("reset action: config")
 
-    if not proofs:
-        print("FAIL no reset proof: the before and after snapshot is missing")
+    if not recovered:
+        print("FAIL no reset recovery line: the completion poll did not report")
         return 1
-    changed, total = int(proofs[0][1]), int(proofs[0][2])
-    if changed == 0 or total == 0:
-        print("FAIL the config reset changed %d of %d probed registers" % (changed, total))
+    first, usec = int(recovered[0][1], 16), int(recovered[0][2])
+    if first != 0xffffffff:
+        print("FAIL the magic write did not put the card into reset: the first read after it was 0x%x" % first)
         return 1
-    print("reset proof: %d of %d probed registers changed" % (changed, total))
+    print("reset proof: the card read 0xffffffff after the magic and recovered in %d usec" % usec)
+    if proofs:
+        print("registers changed across the reset: %s of %s" % (proofs[0][1], proofs[0][2]))
 
-    print("ok: the card was reset with the SMC running, and the reset moved registers")
+    print("ok: the card was reset with the SMC running, and the card acted on the write")
     return 0
 
 

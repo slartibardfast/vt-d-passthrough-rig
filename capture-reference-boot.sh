@@ -104,5 +104,5 @@ PY
 cat "$RUN/qemu-binary.txt" >> "$EV"
 # The reset trace of the same run belongs in the evidence: a working verdict needs the reset-path
 # trace, and the SMC probe names the card's state when the quirk ran.
-grep -hE 'reset_rung|smc_probe|reset_action|reset_caps' "$RUN"/trace*.log 2>/dev/null | sed 's/^/trace /' >> "$EV"
+grep -hE 'reset_rung|reset_caps|smc_probe|smc_load|smc_start|reset_action|reset_proof' "$RUN"/trace*.log 2>/dev/null | sed 's/^/trace /' >> "$EV"
 ./check-linux-reference.py "$EV" --expect "$EXPECT"
