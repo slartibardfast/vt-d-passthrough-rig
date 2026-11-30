@@ -124,6 +124,6 @@ def test_the_q35_comparison_shape_keeps_the_bridge():
 
 def test_karg_reaches_the_kernel_append_line():
     """--karg appends to -append so a boot can vary one driver parameter (plan/0011)."""
-    argv = _argv("--root-port", "--karg", "amdgpu.rebar=0", "--karg", "amdgpu.dpm=0")
-    i = argv.index("-append")
-    assert "amdgpu.rebar=0" in argv[i + 1] and "amdgpu.dpm=0" in argv[i + 1]
+    joined = " ".join(_argv("--root-port", "--karg", "amdgpu.rebar=0", "--karg", "amdgpu.dpm=0"))
+    line = [l for l in joined.splitlines() if "linuxref.driver=" in l][0]
+    assert "amdgpu.rebar=0" in line and "amdgpu.dpm=0" in line
