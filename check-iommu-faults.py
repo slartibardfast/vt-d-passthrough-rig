@@ -26,7 +26,7 @@ import sys
 JOURNAL = re.compile(r"fault addr 0x([0-9a-f]+) \[fault reason 0x([0-9a-f]+)\]")
 DIR = re.compile(r"\[DMA (Read|Write)")
 TARGET = re.compile(r"^target (\S+) gpu=0x([0-9A-F]+) size=0x([0-9A-F]+)$")
-GART = re.compile(r"^gart 0x([0-9a-f]+) ([0-9a-f]{8}) ([0-9a-f]{8})$")
+GART = re.compile(r"^gart 0x([0-9a-f]+) ([0-9a-f]{8}) ([0-9a-f]{8})$", re.I)
 REG = re.compile(r"^reg (\S+) 0x[0-9A-Fa-f]{4} 0x([0-9A-Fa-f]{8})$")
 PTE_ADDR = 0x000FFFFFFFFFF000
 

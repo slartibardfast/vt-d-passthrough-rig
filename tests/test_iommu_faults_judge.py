@@ -99,6 +99,14 @@ def test_a_single_transcript_sample_is_a_table(tmp_path):
     assert "ring0 (gpu page 0xFF00200, frozen)" in r.stdout
 
 
+def test_uppercase_hex_in_the_table_is_read(tmp_path):
+    """read-hw-state.py prints the table words with %08X, so the parser must accept uppercase."""
+    body = "run x driver amdgpu\n" + RING + "gart 0xff00200 00000000 081D8003\n" + journal(0x81D8000)
+    r = run(tmp_path, body)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "ring0 (gpu page 0xFF00200, inline)" in r.stdout
+
+
 def test_the_hold_dummy_fill_names_nothing_and_is_declared(tmp_path):
     """A dump with no valid entry is a sample, not a failure to judge: the fault is then declared."""
     txt = tmp_path / "hold.txt"
