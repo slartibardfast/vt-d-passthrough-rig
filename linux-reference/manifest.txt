@@ -1,6 +1,6 @@
 kernel 7.3.6-zen1-1-zen
 3e44f1abeff11cfc08aa9b8748f42a98881c1b7abaeeefae40187cf7daeb68bc  /boot/vmlinuz-linux-zen
-fc6494c0b53b1182c4f396f565a830c8c2165317dc5a29cb750235c688a5bff4  /home/dconnolly/agentic-winxp-x64-r290x/software/vt-d-passthrough-rig/main/work/linux-reference/initramfs-radeon.img
+28c6164887b9a9083e61c01b2800de264b3ae1ad35bdeaf2935b1f81912ceeed  /home/dconnolly/agentic-winxp-x64-r290x/software/vt-d-passthrough-rig/main/work/linux-reference/initramfs-radeon.img
 e185ed8722af6d47920ce35dab47d7ecf661141a2e6ec02ea9908bf8ea586440  /home/dconnolly/agentic-winxp-x64-r290x/software/vt-d-passthrough-rig/main/290x-vbios.rom
 f18e43f36d2c80be116b8aa38fdf846b385e7e53d0b57be35cc90fe1ed3679e6  /usr/lib/firmware/radeon/hawaii_ce.bin.zst
 5d1b5eb202d01c8778239c9413810c8ace5d9d48b97fa541fbc8af45249df8e1  /usr/lib/firmware/radeon/hawaii_k_smc.bin.zst

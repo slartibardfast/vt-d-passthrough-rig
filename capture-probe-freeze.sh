@@ -81,6 +81,7 @@ for _ in $(seq 1 100); do
 done
 printf 'guest holding: %s\n' "$held"
 python3 read-hw-state.py --out "$RUN/hold.txt" --samples 2 --interval 5 --dma > /dev/null 2>&1
+sudo xxd -p -c 32 /sys/bus/pci/devices/0000:02:00.0/config 2>/dev/null | head -8 | sed 's/^/hostcfg /' > "$RUN/hostcfg.txt"
 if [ "$held" = 1 ]; then
   chromium --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/opencode/chrome-glkvm \
     --no-sandbox --disable-gpu --ignore-certificate-errors --autoplay-policy=no-user-gesture-required \
@@ -132,7 +133,14 @@ with open(ev, 'w') as f:
             f.write('guest %s\n' % l)
         elif re.search(r'(ring \d+ test failed|ib ring test failed|ring test failed|gfx ring test failed|ring gfx test failed|ring gfx timeout|GPU reset|Fatal error|Initialized (radeon|amdgpu)|GPU not posted|ATOM BIOS)', l):
             f.write('guest dmesg %s\n' % l)
+        elif l.startswith('guestcfg '):
+            f.write(l + '\n')
     f.write('glkvm %s\n' % (kvm or 'no observation'))
+    try:
+        for l in open(os.path.join(run, 'hostcfg.txt'), encoding='utf-8', errors='replace'):
+            f.write(l if l.startswith('hostcfg ') else 'hostcfg ' + l)
+    except OSError:
+        pass
     for l in dev:
         f.write('journal %s\n' % l)
 print('report bytes: %d | journal lines: %d | DMAR faults: %d | glkvm: %s' % (

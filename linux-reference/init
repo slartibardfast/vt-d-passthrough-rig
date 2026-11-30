@@ -43,6 +43,11 @@ R=/run/report.txt
     [ -r "$d/vendor" ] || continue
     echo "${d##*/} $(cat "$d/vendor") $(cat "$d/device") revision=$(cat "$d/revision" 2>/dev/null) class=$(cat "$d/class" 2>/dev/null)"
     cat "$d/resource" 2>/dev/null
+    if [ "$(cat "$d/vendor" 2>/dev/null)" = "0x1002" ]; then
+      # The card's 256-byte configuration space as this guest reads it, for the host to diff
+      # (plan/0010#config-space-diff).
+      xxd -p -c 32 "$d/config" 2>/dev/null | head -8 | sed 's/^/guestcfg /'
+    fi
   done
   echo "=== drm connectors ==="
   for c in /sys/class/drm/card*-*; do
