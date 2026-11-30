@@ -24,8 +24,8 @@ if not all(p.exists() for p in ASSETS):
     pytest.skip("the reference's assets exist on the build host only", allow_module_level=True)
 
 
-def _argv(topology):
-    args = ["/bin/bash", str(LAUNCHER), "--dry-run"] + ([topology] if topology else [])
+def _argv(*flags):
+    args = ["/bin/bash", str(LAUNCHER), "--dry-run", *flags]
     r = subprocess.run(args, capture_output=True, text=True, cwd=str(ROOT))
     assert r.returncode == 0, r.stdout + r.stderr
     lines = [l for l in r.stdout.splitlines() if l.startswith("qemu-argv: ")]
@@ -55,7 +55,7 @@ BRIDGES = ("pcie-root-port", "pcie-pci-bridge", "x3130-upstream", "xio3130-downs
 
 
 def test_the_default_shape_is_unchanged():
-    devices = _devices(_argv(None))
+    devices = _devices(_argv())
     assert ("machine", {"": "pc,accel=kvm,hpet=off"}) in devices
     gpu = _function(devices, "02:00.0")
     assert gpu["bus"] == "pci.0" and gpu["addr"] == "0x4"
@@ -95,6 +95,15 @@ def test_the_port_chain_puts_a_switch_in_the_path():
     assert by_id["up0"]["bus"] == "rp0" and by_id["dn0"]["bus"] == "up0"
     assert _function(devices, "02:00.0")["bus"] == "dn0"
     assert _function(devices, "02:00.1")["bus"] == "dn0"
+
+
+def test_the_gpu_only_root_port_leaves_the_audio_function_out():
+    # Attaching both functions to one QEMU changes the reset at start, so the port is read on its
+    # own with the GPU as the only function.
+    devices = _devices(_argv("--root-port", "--gpu-only"))
+    gpu = _function(devices, "02:00.0")
+    assert gpu["bus"] == "rp0" and gpu["addr"] == "0x0"
+    assert not [p for name, p in devices if name == "vfio-pci" and p.get("host") == "02:00.1"]
 
 
 def test_the_q35_comparison_shape_keeps_the_bridge():

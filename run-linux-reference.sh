@@ -27,12 +27,12 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 QEMU_DATA= WITH_AUDIO=0 TOPO=default
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 QEMU_DATA= WITH_AUDIO=0 GPU_ONLY=0 TOPO=default
 VFIO_PROPS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--gpu-only] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
     --dry-run) DRY=1; shift;;
     --no-mmap) NO_MMAP=1; shift;;
     --no-vga) NO_VGA=1; shift;;
@@ -46,11 +46,12 @@ while [ $# -gt 0 ]; do
     --root-port) TOPO=root-port; shift;;
     --root-port-posted) TOPO=root-port-posted; shift;;
     --port-chain) TOPO=port-chain; shift;;
+    --gpu-only) GPU_ONLY=1; shift;;
     --vfio-prop) VFIO_PROPS+=("${2:?--vfio-prop needs KEY=VAL}"); shift 2;;
     --trace) TRACE=${2:?--trace needs an event pattern}; shift 2;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
-    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--gpu-only] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
   esac
 done
 
@@ -109,6 +110,10 @@ case "$TOPO" in
   *) printf 'unknown topology: %s\n' "$TOPO" >&2; exit 2 ;;
 esac
 case "$TOPO" in root-port|root-port-posted|port-chain) WITH_AUDIO=1 ;; esac
+# --gpu-only leaves the audio function out of any shape. Attaching both functions to one QEMU
+# changes the reset at start: the bus reset no longer runs (reset_rung none, where the GPU alone
+# reaches bus), so the port is read on its own with this flag (measured 2026-11-30).
+[ "$GPU_ONLY" = 1 ] && WITH_AUDIO=0
 [ "$NO_MMAP" = 1 ] && VFIO_DEV="$VFIO_DEV,x-no-mmap=on"
 # The iommufd backend asks the kernel for a different path to the same translation (plan/0010).
 for prop in "${VFIO_PROPS[@]}"; do VFIO_DEV="$VFIO_DEV,$prop"; done
