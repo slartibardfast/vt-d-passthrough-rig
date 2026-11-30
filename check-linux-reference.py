@@ -16,7 +16,7 @@ self-consistent and names one of two outcomes:
 Every outcome requires the GLKVM line to be present and to report a live signal. Anything else
 fails.
 
-Usage: check-linux-reference.py <evidence.txt> [--expect any|working|wedge]
+Usage: check-linux-reference.py <evidence.txt> [--expect any|working|wedge|stalled|not-working]
 
 `--expect` turns the judge into a gate for one named outcome: the run fails when the evidence names
 another (plan/0010). Without it any self-consistent outcome passes.
@@ -68,7 +68,7 @@ def main(argv):
             skip = True
         else:
             args.append(a)
-    if len(args) != 1 or expect not in ("any", "working", "wedge"):
+    if len(args) != 1 or expect not in ("any", "working", "wedge", "stalled", "not-working"):
         print("usage: check-linux-reference.py <evidence.txt> [--expect any|working|wedge]", file=sys.stderr)
         return 2
     path = args[0]
@@ -110,6 +110,12 @@ def main(argv):
     elif not any(busy) and not any(faults) and not failed:
         outcome = "working"
         print("outcome: working. The driver's CP is started, idle and fault-free.")
+    elif armed and all(busy) and not any(faults) and failed:
+        outcome = "stalled"
+        print("outcome: stalled. The CP accepted the ring and did not retire it before the "
+              "driver's test gave up; no scratch write landed.")
+        print("  WPTR 0x%x RPTR 0x%x CP_STAT 0x%08x" % (
+            samples[-1]["CP_RB0_WPTR"][1], samples[-1]["CP_RB0_RPTR"][1], samples[-1]["CP_STAT"][1]))
     else:
         print("FAIL the evidence is not self-consistent: busy=%s equal=%s CP_STAT=%s faults=%s failure=%s" % (
             busy, equal, ["0x%08x" % v for v in stat], ["0x%08x" % v for v in faults], bool(failed)))
@@ -125,7 +131,10 @@ def main(argv):
         print("FAIL the GLKVM observation is missing or reports no HDMI signal")
         return 1
     print("ok: the reference evidence is self-consistent and names its outcome")
-    if expect != "any" and not outcome.startswith(expect):
+    wanted = {"not-working": ("wedge reproduced", "stalled")}
+    ok = (outcome.startswith(expect) if expect not in wanted
+          else outcome in wanted[expect])
+    if expect != "any" and not ok:
         print("FAIL the outcome is %s; %s was expected" % (outcome, expect))
         return 1
     return 0
