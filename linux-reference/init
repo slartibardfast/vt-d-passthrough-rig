@@ -13,13 +13,21 @@ mkdir -p /dev/pts /run
 mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /run
 echo "linux-reference: init $(uname -r)"
+driver=radeon
+for arg in $(cat /proc/cmdline); do
+  case "$arg" in linuxref.driver=*) driver=${arg#linuxref.driver=} ;; esac
+done
+echo "linux-reference: driver $driver"
 modprobe virtio_pci
 modprobe virtio_blk
 # On this kernel line radeon refuses Sea Islands by default whenever amdgpu is built with CIK
 # support (radeon_support_enabled returns false and the probe returns -ENODEV before it prints
 # anything), so the module parameter is named here. Measured on 7.3.6-zen1-1-zen: without it the
 # driver loads and never attaches.
-modprobe radeon cik_support=1
+case "$driver" in
+  amdgpu) modprobe amdgpu cik_support=1 ;;
+  *) modprobe radeon cik_support=1 ;;
+esac
 sleep 8
 R=/run/report.txt
 {

@@ -76,9 +76,10 @@ def main(argv):
     if not armed:
         print("FAIL CP_RB0_BASE is zero, the CP ring was never armed")
         return 1
-    failed = [g for g in guest if "ring 0 test failed" in g]
+    failed = [g for g in guest if re.search(
+        r"(ring \d+ test failed|ib ring test failed|ring test failed|gfx ring test failed|ring gfx timeout|GPU reset)", g, re.I)]
     if all(busy) and equal and all(v == WEDGE_CP_STAT for v in stat) and failed:
-        print("outcome: wedge reproduced. The radeon driver's CP consumed its ring, never performed the test's register write, and reports busy with the Catalyst hang's signature.")
+        print("outcome: wedge reproduced. The driver's CP consumed its ring, never performed the test's register write, and reports busy with the Catalyst hang's signature.")
     elif not any(busy) and not any(faults) and not failed:
         print("outcome: working. The radeon driver's CP is started, idle and fault-free.")
     else:
