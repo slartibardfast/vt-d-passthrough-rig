@@ -34,6 +34,19 @@ M() { /usr/bin/pci-mmio $G/resource5 "$@"; }
     for r in 0xC150 0xC154 0xC158 0xC160 0xC168 0x86D8 0x8680; do
       echo "cpctl-pre $r $(M r $r)"
     done
+    # Ring-write canaries: registers the CIK clear state writes only through the ring
+    # (SET_CONTEXT_REG space; gfx_v7_0.c writes none of them by MMIO), snapshotted before the
+    # driver loads so the comparison carries POST and S3 state. Expected values are the CSB
+    # entries in clearstate_ci.h. GRBM_GFX_INDEX is recorded and never written
+    # (plan/0011#test-the-cp-s-register-write-path).
+    echo "=== canaries-pre ==="
+    for spec in "PA_SC_SCREEN_SCISSOR_BR:0x28034:0x40004000" "PA_SC_EDGERULE:0x28230:0xaa99aaaa" \
+                "CB_TARGET_MASK:0x28238:0xffffffff" "CB_SHADER_MASK:0x2823c:0xffffffff" \
+                "VGT_MAX_VTX_INDX:0x28400:0xffffffff"; do
+      name=${spec%%:*}; rest=${spec#*:}; off=${rest%%:*}; want=${rest##*:}
+      echo "canary $name 0x$off $(M r $off) expect_0x$want"
+    done
+    echo "canary GRBM_GFX_INDEX 0x30800 $(M r 0x30800)"
     echo "=== meram-pre ==="
     M dump 0xC158 0xC160 meram-pre 16
     echo "=== pfp-pre ==="
@@ -53,6 +66,17 @@ esac
 sleep 8
 {
   if [ -n "$G" ] && [ -x /usr/bin/pci-mmio ]; then
+    # The canaries again, read before any halt or probe perturbs anything: the driver's ring
+    # submission has happened by now, so a canary moved to its CSB value means a ring-originated
+    # context-register write landed (plan/0011#test-the-cp-s-register-write-path).
+    echo "=== canaries-post ==="
+    for spec in "PA_SC_SCREEN_SCISSOR_BR:0x28034:0x40004000" "PA_SC_EDGERULE:0x28230:0xaa99aaaa" \
+                "CB_TARGET_MASK:0x28238:0xffffffff" "CB_SHADER_MASK:0x2823c:0xffffffff" \
+                "VGT_MAX_VTX_INDX:0x28400:0xffffffff"; do
+      name=${spec%%:*}; rest=${spec#*:}; off=${rest%%:*}; want=${rest##*:}
+      echo "canary $name 0x$off $(M r $off) expect_0x$want"
+    done
+    echo "canary GRBM_GFX_INDEX 0x30800 $(M r 0x30800)"
     echo "=== meram ==="
     M meram 512
     echo "=== pfp ==="
@@ -100,15 +124,6 @@ sleep 8
     M dump 0xC150 0xC154 pfp-unhalt 16
     echo "=== ce-unhalt ==="
     M dump 0xC168 0xC16C ce-unhalt 16
-    # Replay into the driver's own ring now that its ucode is loaded and its ring is consumed: a
-    # lone ring-test write, the SI driver's ME_INITIALIZE block plus the test, and the same block
-    # with a corrected header count. The CIK driver never sends ME_INITIALIZE; the SI and
-    # evergreen guides require it right after the microcode load
-    # (plan/0011/research/cp-microcode).
-    if [ -x /usr/bin/ring-probe ]; then
-      echo "=== ring ==="
-      /usr/bin/ring-probe "$(dirname "$G/resource5")"
-    fi
   fi
   echo "=== uname ==="
   uname -a
