@@ -30,8 +30,22 @@ case "$driver" in
   *) modprobe radeon cik_support=1 ;;
 esac
 sleep 8
+# The CP's instruction RAM as the card holds it, to compare with the firmware the driver loaded:
+# every wedged boot shows the prefetcher fetching while the microcode engine never executes, and
+# nobody has yet read the engine's code back (plan/0011).
 R=/run/report.txt
+G=$(for d in /sys/bus/pci/devices/*; do [ "$(cat $d/vendor 2>/dev/null)" = 0x1002 ] && echo $d; done | head -1)
 {
+  if [ -n "$G" ] && [ -x /usr/bin/pci-mmio ]; then
+    echo "=== meram ==="
+    /usr/bin/pci-mmio $G/resource5 meram 512
+    echo "=== pfp ==="
+    /usr/bin/pci-mmio $G/resource5 pfp 512
+    echo "=== cpctl ==="
+    for r in 0xC150 0xC154 0xC158 0xC160 0x86D8 0x8680 0x8684 0x8210 0x821C 0x8234 0xC104 0xC110 0xC114; do
+      echo "cpctl $r $(/usr/bin/pci-mmio $G/resource5 r $r)"
+    done
+  fi
   echo "=== uname ==="
   uname -a
   echo "=== cmdline ==="

@@ -10,7 +10,8 @@ reference's entry and one trailer, and writes a single uncompressed archive. The
 is six magic bytes, thirteen 8-digit hex fields, the name, and the data, with the name and the
 data each padded to four bytes.
 
-Usage: replace-init.py <base.img> <file> <name-in-archive>   (writes the archive to stdout)
+Usage: replace-init.py <base.img> <file> <name-in-archive> [<file> <name-in-archive> ...]
+       (writes the archive to stdout; each later pair adds a file under its guest name, plan/0011)
 """
 import os
 import subprocess
@@ -70,10 +71,11 @@ def early_end(blob):
 
 
 def main(argv):
-    if len(argv) != 4:
-        print("usage: replace-init.py <base.img> <file> <name-in-archive>", file=sys.stderr)
+    if len(argv) < 4 or len(argv) % 2:
+        print("usage: replace-init.py <base.img> <file> <name-in-archive> [<file> <name> ...]", file=sys.stderr)
         return 2
     base, data, name = open(argv[1], "rb").read(), open(argv[2], "rb").read(), argv[3]
+    extra = [(open(argv[i], "rb").read(), argv[i + 1]) for i in range(4, len(argv), 2)]
     # The zstd magic occurs inside every .zst firmware file the early archive carries, so the
     # compressed archive is found by walking the early archive's headers, not by searching.
     at = early_end(base)
@@ -93,12 +95,14 @@ def main(argv):
     for other, start, end in entries(bytes(whole)):
         if other == "TRAILER!!!":
             continue
-        if other == name:
+        if other == name or other in [n for _, n in extra]:
             replaced += 1
             continue
         out += whole[start:end]
         kept += 1
     out += entry(name, data, 0o100755)
+    for more, guest_name in extra:
+        out += entry(guest_name, more, 0o100755)
     out += entry("TRAILER!!!", b"", 0)
     out += b"\0" * (-len(out) % 512)
     sys.stdout.buffer.write(out)

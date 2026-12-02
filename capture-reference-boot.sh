@@ -34,6 +34,7 @@ mkdir -p "$(dirname "$EV")"
 LOG=$(mktemp /tmp/opencode/reference-launch.XXXXXX)
 GL=/tmp/opencode/glkvm-$(basename "$EV" .txt)
 rm -rf /tmp/opencode/chrome-glkvm "$GL.out"
+./host-mark.sh launching "driver=$DRIVER ${FLAGS[*]:-no flags}"
 START=$(date '+%Y-%m-%d %H:%M:%S')
 ./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" "${FLAGS[@]}" > "$LOG" 2>&1 &
 launcher=$!
@@ -47,6 +48,7 @@ for _ in $(seq 1 100); do
   sleep 2
 done
 printf 'guest holding: %s\n' "$held"
+[ "$held" = 1 ] && ./host-mark.sh guest-held "$RUN"
 if [ "$held" = 1 ]; then
   python3 read-hw-state.py --out "$EV" --samples 2 --interval 5 --dma > /dev/null
   chromium --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/opencode/chrome-glkvm \
@@ -59,6 +61,7 @@ if [ "$held" = 1 ]; then
 fi
 wait "$launcher"
 printf 'launcher exit=%s\n' "$?"
+./host-mark.sh qemu-exited "$RUN"
 END=$(date '+%Y-%m-%d %H:%M:%S')
 /usr/bin/python3 - "$RUN" "$EV" "$GL.out" "$START" "$END" <<'PY'
 import json, os, re, subprocess, sys
@@ -104,5 +107,9 @@ PY
 cat "$RUN/qemu-binary.txt" >> "$EV"
 # The reset trace of the same run belongs in the evidence: a working verdict needs the reset-path
 # trace, and the SMC probe names the card's state when the quirk ran.
-grep -hE 'reset_rung|reset_caps|smc_probe|smc_load|smc_start|smc_left|reset_action|reset_proof|reset_recovered' "$RUN"/trace*.log 2>/dev/null | sed 's/^/trace /' >> "$EV"
+grep -hE 'reset_rung|reset_caps|smc_probe|smc_load|smc_start|smc_left|reset_action|reset_proof|reset_recovered|reset_write|reset_timeout|reset_skipped|reset_regs' "$RUN"/trace*.log 2>/dev/null | sed 's/^/trace /' >> "$EV"
+# The evidence reaches the disk before the judge runs: the host has halted within a minute of a
+# guest's exit, and an unsynced transcript would be lost (plan/0011).
+sync
+./host-mark.sh evidence-on-disk "$(basename "$EV")"
 ./check-linux-reference.py "$EV" --expect "$EXPECT"
