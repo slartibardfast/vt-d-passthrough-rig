@@ -96,6 +96,24 @@ static int dumpro(volatile uint8_t *bar, uint32_t addr_reg, uint32_t data_reg, c
 #define SEM_RPTR      0x8700u  /* si: mmCP_RB0_RPTR 0x21c0 */
 #define SEM_WPTR      0xC114u  /* si: mmCP_RB0_WP */
 
+/* The gap registers and their neighbours, through the validated transform
+ * BAR = 0x30000 + 4*index, index = mm - 0xc000 (addendum six): the CP-internal boot state the
+ * engines' parking waits are armed by, and the named registers the ME's region-609 semaphore
+ * cycle writes. BAR visibility of CP-internal state is unestablished: zeros stay ambiguous
+ * (unimplemented, unprogrammed, or internal-only), and that caveat prints with the values. */
+#define GAP_3E4       0x30F90u /* engine idx 0x3e4: ME boot, header gap */
+#define GAP_3E5       0x30F94u /* idx 0x3e5: ME boot, gap */
+#define GAP_3E6       0x30F98u /* idx 0x3e6: ME boot, gap, just before the parking pair */
+#define GAP_3EA       0x30FA8u /* idx 0x3ea: PFP boot, gap */
+#define GAP_3EB       0x30FACu /* idx 0x3eb: PFP boot, gap, just before the parking pair */
+#define GAP_3F7       0x30FDCu /* idx 0x3f7: ME handler writes, gap */
+#define NP_WSEM_LO    0x301D4u /* idx 0x075: CP_WAIT_SEM_ADDR_LO (gfx_7_2_d.h: mm 0xc075) */
+#define NP_WSEM_HI    0x301D8u /* idx 0x076: CP_WAIT_SEM_ADDR_HI */
+#define NP_EOP_A_LO   0x30000u /* idx 0x000: CP_EOP_DONE_ADDR_LO */
+#define NP_EOP_A_HI   0x30004u /* idx 0x001: CP_EOP_DONE_ADDR_HI */
+#define NP_EOP_D_LO   0x30008u /* idx 0x002: CP_EOP_DONE_DATA_LO */
+#define NP_EOP_D_HI   0x3000Cu /* idx 0x003: CP_EOP_DONE_DATA_HI */
+
 static volatile uint8_t *vbar;
 static size_t vlast;
 
@@ -138,6 +156,11 @@ static void sem_snapshot(volatile uint8_t *bar, const char *name, int vram_ok)
         { "sig_sem_lo_legacy", SEM_SIG_LO },
         { "sig_sem_hi_legacy", SEM_SIG_HI },
         { "wait_reg_mem_to_legacy", SEM_WTM_TO },
+        { "gap_3e4", GAP_3E4 }, { "gap_3e5", GAP_3E5 }, { "gap_3e6", GAP_3E6 },
+        { "gap_3ea", GAP_3EA }, { "gap_3eb", GAP_3EB }, { "gap_3f7", GAP_3F7 },
+        { "np_waitsem_lo", NP_WSEM_LO }, { "np_waitsem_hi", NP_WSEM_HI },
+        { "np_eop_addr_lo", NP_EOP_A_LO }, { "np_eop_addr_hi", NP_EOP_A_HI },
+        { "np_eop_data_lo", NP_EOP_D_LO }, { "np_eop_data_hi", NP_EOP_D_HI },
         { "rb_cntl", SEM_CNTL },
         { "rb_rptr", SEM_RPTR },
         { "rb_wptr", SEM_WPTR },
@@ -148,6 +171,7 @@ static void sem_snapshot(volatile uint8_t *bar, const char *name, int vram_ok)
 
     for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)
         printf("%s %s 0x%08x\n", name, regs[i].nm, rd(bar, regs[i].off));
+    printf("%s gap_caveat bar_visibility_of_cp_internal_state_unestablished\n", name);
     if (vram_ok && vbar && gpu + 0x10 < vlast)
         for (uint32_t i = 0; i < 4; i++)
             printf("%s vram_%08x 0x%08x\n", name, gpu + i * 4, vrd(gpu + i * 4));
@@ -167,6 +191,11 @@ static int sem_wait(volatile uint8_t *bar, long ms)
         { SEM_WAIT_TM, "sem_wait_timer_si" }, { SEM_INCOMP, "sem_incomp_si" },
         { SEM_CNTL, "rb_cntl" }, { SEM_RPTR, "rb_rptr" }, { SEM_WPTR, "rb_wptr" },
         { 0x30100, "scratch0" }, { 0x30104, "scratch1" }, { 0x30108, "scratch2" },
+        { GAP_3E4, "gap_3e4" }, { GAP_3E5, "gap_3e5" }, { GAP_3E6, "gap_3e6" },
+        { GAP_3EA, "gap_3ea" }, { GAP_3EB, "gap_3eb" }, { GAP_3F7, "gap_3f7" },
+        { NP_WSEM_LO, "np_waitsem_lo" }, { NP_WSEM_HI, "np_waitsem_hi" },
+        { NP_EOP_A_LO, "np_eop_addr_lo" }, { NP_EOP_A_HI, "np_eop_addr_hi" },
+        { NP_EOP_D_LO, "np_eop_data_lo" }, { NP_EOP_D_HI, "np_eop_data_hi" },
     };
     uint32_t cur[sizeof(watch) / sizeof(watch[0])];
     struct timespec ts = { 0, 100000 }; /* 100 us between rounds */
