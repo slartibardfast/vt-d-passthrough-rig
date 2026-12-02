@@ -89,7 +89,10 @@ def main(argv):
         print("FAIL cannot read %s: %s" % (args.report, e))
         return 2
     verdicts = []
-    for name, path in (("meram", args.me), ("pfp", args.pfp)):
+    for name, path in (("meram", args.me), ("pfp", args.pfp),
+                       ("meram-pre", args.me), ("pfp-pre", args.pfp),
+                       ("meram-ro", args.me), ("pfp-ro", args.pfp),
+                       ("meram-halt", args.me), ("pfp-halt", args.pfp)):
         dump = section(lines, name)
         if dump is None:
             continue

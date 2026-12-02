@@ -21,6 +21,27 @@ done
 echo "linux-reference: driver $driver"
 modprobe virtio_pci
 modprobe virtio_blk
+# The CP's instruction RAM probes (plan/0011#read-the-cp-s-instruction-ram). The card is read
+# before the graphics driver loads (what SeaBIOS's POST left in the engines) and again after it
+# wedges, with the CP halted and through a reads-only pass, so one boot splits driver-load from
+# POST and the fixed window from the whole RAM.
+R=/run/report.txt
+G=$(for d in /sys/bus/pci/devices/*; do [ "$(cat $d/vendor 2>/dev/null)" = 0x1002 ] && echo $d; done | head -1)
+M() { /usr/bin/pci-mmio $G/resource5 "$@"; }
+{
+  if [ -n "$G" ] && [ -x /usr/bin/pci-mmio ]; then
+    echo "=== pre ==="
+    for r in 0xC150 0xC154 0xC158 0xC160 0xC168 0x86D8 0x8680; do
+      echo "cpctl-pre $r $(M r $r)"
+    done
+    echo "=== meram-pre ==="
+    M dump 0xC158 0xC160 meram-pre 16
+    echo "=== pfp-pre ==="
+    M dump 0xC150 0xC154 pfp-pre 16
+    echo "=== ce-pre ==="
+    M dump 0xC168 0xC16C ce-pre 16
+  fi
+} > "$R" 2>&1
 # On this kernel line radeon refuses Sea Islands by default whenever amdgpu is built with CIK
 # support (radeon_support_enabled returns false and the probe returns -ENODEV before it prints
 # anything), so the module parameter is named here. Measured on 7.3.6-zen1-1-zen: without it the
@@ -30,21 +51,37 @@ case "$driver" in
   *) modprobe radeon cik_support=1 ;;
 esac
 sleep 8
-# The CP's instruction RAM as the card holds it, to compare with the firmware the driver loaded:
-# every wedged boot shows the prefetcher fetching while the microcode engine never executes, and
-# nobody has yet read the engine's code back (plan/0011).
-R=/run/report.txt
-G=$(for d in /sys/bus/pci/devices/*; do [ "$(cat $d/vendor 2>/dev/null)" = 0x1002 ] && echo $d; done | head -1)
 {
   if [ -n "$G" ] && [ -x /usr/bin/pci-mmio ]; then
     echo "=== meram ==="
-    /usr/bin/pci-mmio $G/resource5 meram 512
+    M meram 512
     echo "=== pfp ==="
-    /usr/bin/pci-mmio $G/resource5 pfp 512
+    M pfp 512
     echo "=== cpctl ==="
     for r in 0xC150 0xC154 0xC158 0xC160 0x86D8 0x8680 0x8684 0x8210 0x821C 0x8234 0xC104 0xC110 0xC114; do
-      echo "cpctl $r $(/usr/bin/pci-mmio $G/resource5 r $r)"
+      echo "cpctl $r $(M r $r)"
     done
+    # Reads-only: the index written once, then bare DATA reads on the auto-increment the wedged
+    # boot measured. If this serves sequential content, the whole ucode is readable as loaded.
+    echo "=== meram-ro ==="
+    M dumpro 0xC158 0xC160 meram-ro 512
+    echo "=== pfp-ro ==="
+    M dumpro 0xC150 0xC154 pfp-ro 512
+    echo "=== cpctl-ro ==="
+    for r in 0xC158 0xC150; do echo "cpctl-ro $r $(M r $r)"; done
+    # Halt the CP the way gfx_v7_0_cp_gfx_enable(false) does (ME|PFP|CE halt, gfx_7_2_sh_mask.h)
+    # and read the RAM again: addressing that works only when idle puts the lead on the wedged
+    # state itself rather than on the load.
+    M w 0x86D8 0x1C000000
+    sleep 1
+    echo "=== cpctl-halt ==="
+    for r in 0x86D8 0x8680 0xC158 0xC150 0xC154 0xC160; do echo "cpctl-halt $r $(M r $r)"; done
+    echo "=== meram-halt ==="
+    M dump 0xC158 0xC160 meram-halt 16
+    echo "=== pfp-halt ==="
+    M dump 0xC150 0xC154 pfp-halt 16
+    echo "=== ce-halt ==="
+    M dump 0xC168 0xC16C ce-halt 16
   fi
   echo "=== uname ==="
   uname -a
@@ -120,7 +157,7 @@ G=$(for d in /sys/bus/pci/devices/*; do [ "$(cat $d/vendor 2>/dev/null)" = 0x100
     cat "$f"
   done
   echo "=== end of report ==="
-} > "$R" 2>&1
+} >> "$R" 2>&1
 sync
 if [ -b /dev/vda ]; then
   if dd if="$R" of=/dev/vda bs=4096 conv=fsync 2>/dev/null; then
