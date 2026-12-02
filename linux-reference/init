@@ -100,6 +100,15 @@ sleep 8
     M dump 0xC150 0xC154 pfp-unhalt 16
     echo "=== ce-unhalt ==="
     M dump 0xC168 0xC16C ce-unhalt 16
+    # Replay into the driver's own ring now that its ucode is loaded and its ring is consumed: a
+    # lone ring-test write, the SI driver's ME_INITIALIZE block plus the test, and the same block
+    # with a corrected header count. The CIK driver never sends ME_INITIALIZE; the SI and
+    # evergreen guides require it right after the microcode load
+    # (plan/0011/research/cp-microcode).
+    if [ -x /usr/bin/ring-probe ]; then
+      echo "=== ring ==="
+      /usr/bin/ring-probe "$(dirname "$G/resource5")"
+    fi
   fi
   echo "=== uname ==="
   uname -a
