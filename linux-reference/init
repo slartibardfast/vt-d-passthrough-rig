@@ -124,6 +124,33 @@ sleep 8
     M dump 0xC150 0xC154 pfp-unhalt 16
     echo "=== ce-unhalt ==="
     M dump 0xC168 0xC16C ce-unhalt 16
+    # Single-step the ME with the CIK controls (gfx_7_2_sh_mask.h: ME_HALT bit 28, ME_STEP
+    # bit 29; no public code writes them). The engine is unhalted here and its window sits at
+    # the entry block, so each STEP pulse is followed by a running-mode readback read: the
+    # window is the execution-position observable the whole-RAM and canary launches validated
+    # in two states. Then the halt-mode pulse protocol, unhalt, and the window again. ME_CNTL
+    # writes preserve all other bits because the driver leaves the register at zero
+    # (plan/0011#test-the-cp-s-register-write-path).
+    echo "=== me-step ==="
+    echo "cpctl-step-pre ME_CNTL 0x$(M r 0x86D8) STAT 0x$(M r 0x8680) S1 0x$(M r 0x8674) S2 0x$(M r 0x8678) S3 0x$(M r 0x8670) CPF 0x$(M r 0x821C) SCRATCH 0x$(M r 0x30100)"
+    k=1
+    while [ $k -le 8 ]; do
+      M w 0x86D8 0x20000000
+      M w 0x86D8 0x00000000
+      M dump 0xC158 0xC160 mestep$k 4
+      echo "cpctl-step$k ME_CNTL 0x$(M r 0x86D8) STAT 0x$(M r 0x8680) S1 0x$(M r 0x8674) S2 0x$(M r 0x8678) S3 0x$(M r 0x8670) CPF 0x$(M r 0x821C)"
+      k=$((k + 1))
+    done
+    M w 0x86D8 0x10000000
+    k=1
+    while [ $k -le 4 ]; do
+      M w 0x86D8 0x30000000
+      M w 0x86D8 0x10000000
+      k=$((k + 1))
+    done
+    M w 0x86D8 0x00000000
+    M dump 0xC158 0xC160 mestep-halt-unhalt 8
+    echo "cpctl-step-post ME_CNTL 0x$(M r 0x86D8) STAT 0x$(M r 0x8680) S1 0x$(M r 0x8674) S2 0x$(M r 0x8678) S3 0x$(M r 0x8670) CPF 0x$(M r 0x821C)"
   fi
   echo "=== uname ==="
   uname -a
