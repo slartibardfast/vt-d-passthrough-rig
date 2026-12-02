@@ -142,6 +142,10 @@ sleep 8
       k=$((k + 1))
     done
     M w 0x86D8 0x10000000
+    # gfx_v7_0_cp_gfx_enable uses udelay(50) around every ME_CNTL transition; the shell spawn
+    # gap already exceeds that, but the settle is kept explicit so the HALT transition is
+    # separated from the first STEP pulse (plan/0011#test-the-cp-s-register-write-path).
+    M r 0x8680 >/dev/null
     k=1
     while [ $k -le 4 ]; do
       M w 0x86D8 0x30000000
