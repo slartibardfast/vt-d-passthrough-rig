@@ -65,6 +65,16 @@ def test_partial_coverage_is_reported_not_failed(tmp_path):
     assert "the first 4 of the file's 10 ucode dwords" in out.stdout
 
 
+def test_hyphenated_section_names_parse(tmp_path):
+    words = [0x3000 + i for i in range(4)]
+    r, f = tmp_path / "report.txt", tmp_path / "me.bin"
+    report(r, [("meram-ro", words)])
+    firmware(f, words)
+    out = run(r, "--me", f, "--pfp", tmp_path / "absent.bin", "--ce", tmp_path / "absent.bin")
+    assert out.returncode == 0, out.stdout
+    assert "MATCH meram-ro" in out.stdout
+
+
 def test_absent_dump_is_unusable(tmp_path):
     r = tmp_path / "report.txt"
     r.write_text("=== uname ===\nLinux\n")

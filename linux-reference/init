@@ -58,7 +58,7 @@ sleep 8
     echo "=== pfp ==="
     M pfp 512
     echo "=== cpctl ==="
-    for r in 0xC150 0xC154 0xC158 0xC160 0x86D8 0x8680 0x8684 0x8210 0x821C 0x8234 0xC104 0xC110 0xC114; do
+    for r in 0xC150 0xC154 0xC158 0xC160 0xC168 0x86D8 0x8680 0x8684 0x8210 0x821C 0x8234 0xC104 0xC110 0xC114; do
       echo "cpctl $r $(M r $r)"
     done
     # Reads-only: the index written once, then bare DATA reads on the auto-increment the wedged
@@ -69,19 +69,37 @@ sleep 8
     M dumpro 0xC150 0xC154 pfp-ro 512
     echo "=== cpctl-ro ==="
     for r in 0xC158 0xC150; do echo "cpctl-ro $r $(M r $r)"; done
-    # Halt the CP the way gfx_v7_0_cp_gfx_enable(false) does (ME|PFP|CE halt, gfx_7_2_sh_mask.h)
-    # and read the RAM again: addressing that works only when idle puts the lead on the wedged
-    # state itself rather than on the load.
+    # A plain indexed dump with no halt write: whether the reads-only pass itself unstuck the
+    # read path, or only the halt does (plan/0011#read-the-cp-s-instruction-ram).
+    echo "=== meram-postro ==="
+    M dump 0xC158 0xC160 meram-postro 16
+    echo "=== pfp-postro ==="
+    M dump 0xC150 0xC154 pfp-postro 16
+    # Halt the CP the way gfx_v7_0_cp_gfx_enable(false) does (ME|PFP|CE halt, gfx_7_2_sh_mask.h).
+    # The wedged launch's 16-dword halt dump matched the files' first 16 dwords in order, so this
+    # launch reads the WHOLE of each RAM: the load-completeness verdict.
     M w 0x86D8 0x1C000000
     sleep 1
     echo "=== cpctl-halt ==="
-    for r in 0x86D8 0x8680 0xC158 0xC150 0xC154 0xC160; do echo "cpctl-halt $r $(M r $r)"; done
+    for r in 0x86D8 0x8680 0xC158 0xC150 0xC154 0xC160 0xC168 0xC16C; do echo "cpctl-halt $r $(M r $r)"; done
     echo "=== meram-halt ==="
-    M dump 0xC158 0xC160 meram-halt 16
+    M dump 0xC158 0xC160 meram-halt 2144
     echo "=== pfp-halt ==="
-    M dump 0xC150 0xC154 pfp-halt 16
+    M dump 0xC150 0xC154 pfp-halt 2144
     echo "=== ce-halt ==="
-    M dump 0xC168 0xC16C ce-halt 16
+    M dump 0xC168 0xC16C ce-halt 2144
+    # Unhalt and read again: if the fixed window returns, it is what the read path serves while
+    # the engines run, not a property of the RAM.
+    M w 0x86D8 0
+    sleep 1
+    echo "=== cpctl-unhalt ==="
+    for r in 0x86D8 0x8680; do echo "cpctl-unhalt $r $(M r $r)"; done
+    echo "=== meram-unhalt ==="
+    M dump 0xC158 0xC160 meram-unhalt 16
+    echo "=== pfp-unhalt ==="
+    M dump 0xC150 0xC154 pfp-unhalt 16
+    echo "=== ce-unhalt ==="
+    M dump 0xC168 0xC16C ce-unhalt 16
   fi
   echo "=== uname ==="
   uname -a

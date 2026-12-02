@@ -21,7 +21,7 @@ import struct
 import subprocess
 import sys
 
-LINE = re.compile(r"^(\w+) (\d+) 0x([0-9a-fA-F]{8})$")
+LINE = re.compile(r"^([A-Za-z0-9_-]+) (\d+) 0x([0-9a-fA-F]{8})$")
 
 
 def section(lines, name):
@@ -72,8 +72,12 @@ def compare(name, dump, path):
             print("MATCH %s: all %d ucode dwords are in the card's RAM as loaded"
                   % (name, len(words)))
         return True
-    print("MISMATCH %s: dwords agree through %d, differs at %d: file 0x%08x, card 0x%08x"
-          % (name, diff, diff, words[diff], dump[diff]))
+    if diff == 0:
+        print("MISMATCH %s: differs at dword 0: file 0x%08x, card 0x%08x"
+              % (name, words[0], dump[0]))
+    else:
+        print("MISMATCH %s: the first %d dwords agree, differs at %d: file 0x%08x, card 0x%08x"
+              % (name, diff, diff, words[diff], dump[diff]))
     return False
 
 
@@ -82,6 +86,7 @@ def main(argv):
     ap.add_argument("report")
     ap.add_argument("--me", default="/usr/lib/firmware/amdgpu/hawaii_me.bin.zst")
     ap.add_argument("--pfp", default="/usr/lib/firmware/amdgpu/hawaii_pfp.bin.zst")
+    ap.add_argument("--ce", default="/usr/lib/firmware/amdgpu/hawaii_ce.bin.zst")
     args = ap.parse_args(argv)
     try:
         lines = open(args.report, errors="replace").read().splitlines()
@@ -89,10 +94,13 @@ def main(argv):
         print("FAIL cannot read %s: %s" % (args.report, e))
         return 2
     verdicts = []
-    for name, path in (("meram", args.me), ("pfp", args.pfp),
-                       ("meram-pre", args.me), ("pfp-pre", args.pfp),
+    for name, path in (("meram", args.me), ("pfp", args.pfp), ("ce", args.ce),
+                       ("meram-pre", args.me), ("pfp-pre", args.pfp), ("ce-pre", args.ce),
                        ("meram-ro", args.me), ("pfp-ro", args.pfp),
-                       ("meram-halt", args.me), ("pfp-halt", args.pfp)):
+                       ("meram-postro", args.me), ("pfp-postro", args.pfp),
+                       ("meram-halt", args.me), ("pfp-halt", args.pfp), ("ce-halt", args.ce),
+                       ("meram-unhalt", args.me), ("pfp-unhalt", args.pfp),
+                       ("ce-unhalt", args.ce)):
         dump = section(lines, name)
         if dump is None:
             continue
