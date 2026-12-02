@@ -21,7 +21,7 @@ echo "kernel $ver"
 # The MMIO helper is built static and added under its guest name by a second replace-init pass:
 # mkinitcpio keeps any FILES entry under its host path.
 cc -static -O2 -Wall -Werror -o "$OUT/pci-mmio" "$REF/pci-mmio.c"
-cc -static -O2 -Wall -Werror -o "$OUT/ring-probe" "$REF/ring-probe.c"
+cc -static -O2 -Wall -Werror -o "$OUT/ssync-probe" "$REF/ssync-probe.c"
 mkinitcpio -c "$REF/mkinitcpio.conf" -k "$ver" -g "$OUT/base.img"
 
 # The reference's /init replaces the base hook's inside one archive. Appending a second archive
@@ -29,7 +29,7 @@ mkinitcpio -c "$REF/mkinitcpio.conf" -k "$ver" -g "$OUT/base.img"
 # compressed archive"), and mkinitcpio's image is itself an early cpio plus a zstd frame, so
 # replace-init.py reads it as the kernel does and writes one uncompressed archive.
 python3 "$REF/replace-init.py" "$OUT/base.img" "$REF/init" init "$OUT/pci-mmio" usr/bin/pci-mmio \
-  "$OUT/ring-probe" usr/bin/ring-probe \
+  "$OUT/ssync-probe" usr/bin/ssync-probe \
   > "$OUT/initramfs-radeon.img"
 
 # The tactical quirk loads the SMC image from the host side: QEMU reads a plain file, so the

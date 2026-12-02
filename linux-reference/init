@@ -77,6 +77,16 @@ sleep 8
       echo "canary $name 0x$off $(M r $off) expect_0x$want"
     done
     echo "canary GRBM_GFX_INDEX 0x30800 $(M r 0x30800)"
+    # The PFP-path SURFACE_SYNC experiment: the canaries are controls here (this packet writes
+    # none of them, so their silence is expected); the discriminators are the six CP_COHER
+    # registers, polled tightly around one verbatim gfx_v7_0_emit_mem_sync packet injected at
+    # the ring's read pointer, with the GPU-visible ring placement verified before the write
+    # pointer is published. The probe never writes ME_CNTL
+    # (plan/0011/research/cp-microcode/handler-report.md).
+    if [ -x /usr/bin/ssync-probe ]; then
+      echo "=== ssync ==="
+      /usr/bin/ssync-probe "$(dirname "$G/resource5")"
+    fi
     echo "=== meram ==="
     M meram 512
     echo "=== pfp ==="
