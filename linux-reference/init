@@ -53,8 +53,21 @@ M() { /usr/bin/pci-mmio $G/resource5 "$@"; }
     M dump 0xC150 0xC154 pfp-pre 16
     echo "=== ce-pre ==="
     M dump 0xC168 0xC16C ce-pre 16
+    # The semaphore family before the driver loads (addendum four's probe). The VRAM words
+    # cannot be read at this moment: CP_RB0_BASE names the ring only after the driver sets
+    # it, so the pre snapshot is registers alone, recorded as a coverage gap, not a pass.
+    echo "=== sem-pre ==="
+    M sem sem-pre -
   fi
 } > "$R" 2>&1
+# The transient catch runs across the driver load at 100 us: a semaphore that moves and
+# re-takes during boot separates "released then lost" from "never released"
+# (plan/0011/research/cp-microcode/handler-report.md addendum four).
+WPID=""
+if [ -n "$G" ] && [ -x /usr/bin/pci-mmio ]; then
+  M waitsem 9000 - > /run/sem-changes.txt 2>&1 &
+  WPID=$!
+fi
 # On this kernel line radeon refuses Sea Islands by default whenever amdgpu is built with CIK
 # support (radeon_support_enabled returns false and the probe returns -ENODEV before it prints
 # anything), so the module parameter is named here. Measured on 7.3.6-zen1-1-zen: without it the
@@ -77,16 +90,35 @@ sleep 8
       echo "canary $name 0x$off $(M r $off) expect_0x$want"
     done
     echo "canary GRBM_GFX_INDEX 0x30800 $(M r 0x30800)"
-    # The PFP-path SURFACE_SYNC experiment: the canaries are controls here (this packet writes
+    # Stop the transient catch and read the family at the wedge. With the driver loaded,
+    # CP_RB0_BASE names the ring, so the VRAM words the semaphore family lives in are read
+    # for the first time at this moment.
+    if [ -n "$WPID" ]; then
+      kill "$WPID" 2>/dev/null
+      wait "$WPID" 2>/dev/null
+      echo "=== sem-changes ==="
+      cat /run/sem-changes.txt
+    fi
+    echo "=== sem-wedge ==="
+    M sem sem-wedge "$G"
+    # The PFP-path SURFACE_SYNC experiment runs only when the kernel line asks for injection
+    # (linuxref.inject=1): a reads-only launch, per the operator's restriction, never writes
+    # the ring. The canaries are controls for the injection case (this packet writes
     # none of them, so their silence is expected); the discriminators are the six CP_COHER
     # registers, polled tightly around one verbatim gfx_v7_0_emit_mem_sync packet injected at
     # the ring's read pointer, with the GPU-visible ring placement verified before the write
     # pointer is published. The probe never writes ME_CNTL
     # (plan/0011/research/cp-microcode/handler-report.md).
-    if [ -x /usr/bin/ssync-probe ]; then
+    INJECT=0
+    for arg in $(cat /proc/cmdline); do
+      case "$arg" in linuxref.inject=1) INJECT=1 ;; esac
+    done
+    if [ "$INJECT" = 1 ] && [ -x /usr/bin/ssync-probe ]; then
       echo "=== ssync ==="
       /usr/bin/ssync-probe "$(dirname "$G/resource5")"
     fi
+    echo "=== sem-late ==="
+    M sem sem-late "$G"
     echo "=== meram ==="
     M meram 512
     echo "=== pfp ==="
