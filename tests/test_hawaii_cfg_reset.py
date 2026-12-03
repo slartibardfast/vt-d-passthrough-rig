@@ -322,6 +322,33 @@ def test_softreset_refuses_a_dead_card(tmp_path):
     assert code == 2 and "MMIO only" in report["refused"]
 
 
+def test_softreset_srbm_extra_pulses_one_added_named_bit(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["softreset", "--srbm-extra", "0x800"])
+    assert code == 0
+    assert report["srbm_extra"] == "0x00000800"
+    assert report["srbm_bits"] == "0x00100840"
+    writes = mmio_writes(log)
+    assert (0xE60, 0x00100840) in writes and (0xE60, 0) in writes
+    assert any("one added SRBM_SOFT_RESET bit: MC (0x800)" in s for s in report["steps"])
+    assert "SRBM_SOFT_RESET pulsed over bits 0x00100840" in " | ".join(report["steps"])
+
+
+def test_softreset_srbm_extra_default_changes_nothing(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root, ["softreset"])
+    assert code == 0 and "srbm_extra" not in report and "srbm_bits" not in report
+    assert (0xE60, SRBM_BITS) in mmio_writes(log)
+
+
+def test_softreset_refuses_an_unnamed_srbm_bit(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["softreset", "--srbm-extra", "0x1"])
+    assert code == 2 and "unnamed SRBM_SOFT_RESET bits" in report["refused"]
+
+
 # ---------------------------------------------------------------- the config mirror
 
 def inprocess_mirror(hcr, monkeypatch, capsys, root, argv, narrow=False):

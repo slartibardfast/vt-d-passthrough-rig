@@ -17,6 +17,8 @@
     {"name": "GRBM_STATUS",      "domain": "gfx",  "off": "0x8010", "src": "cikd.h:1034 GRBM_STATUS byte address = gfx_7_2_d.h:787 mmGRBM_STATUS 0x2004 x4"},
     {"name": "SRBM_STATUS",      "domain": "srbm", "off": "0xE50", "src": "cikd.h:453 and sid.h:332 SRBM_STATUS byte address"},
     {"name": "SDMA0_GFX_RB_CNTL","domain": "sdma", "off": "0xD200", "src": "cikd.h:1980 SDMA0_GFX_RB_CNTL byte address = oss_2_0_d.h:246 mmSDMA0_GFX_RB_CNTL 0x3480 x4"},
+    {"name": "MC_SEQ_SUP_CNTL",  "domain": "mc",   "off": "0x28C8", "src": "gmc_7_1_d.h mmMC_SEQ_SUP_CNTL 0xa32 x4; RUN is bit 0 (gmc_7_1_sh_mask.h); read only, added 2026-12-03 so every snap carries the MC sequencer's state"},
+    {"name": "MC_SEQ_TRAIN_WAKEUP_CNTL", "domain": "mc", "off": "0x28E8", "src": "gmc_7_1_d.h mmMC_SEQ_TRAIN_WAKEUP_CNTL 0xa3a x4; TRAIN_DONE_D0/D1 are bits 30/31; read only, added 2026-12-03"},
     {"name": "MC_VM_FB_LOCATION","domain": "mc",   "off": "0x2024", "src": "cikd.h:591 MC_VM_FB_LOCATION byte address"},
     {"name": "VM_CONTEXT0_CNTL", "domain": "mc",   "off": "0x1410", "src": "cikd.h:510 VM_CONTEXT0_CNTL byte address"},
     {"name": "IH_RB_CNTL",       "domain": "ih",   "off": "0x3E00", "src": "cikd.h:801 IH_RB_CNTL byte address"},

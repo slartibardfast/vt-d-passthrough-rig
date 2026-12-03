@@ -23,7 +23,10 @@ Hardware modes (touch the card):
            GRBM soft reset over the CP family (CP, RLC, GFX, CPF, CPC, CPG at
            0x8020) and its SRBM soft reset over the DMA engines (bits 20 and
            6 at 0xE60), then the SMC halt. This is what a firmware hook could
-           run. The wedge signature (CP_STAT, CPF_STATUS and the three
+           run. --srbm-extra ORs one added named SRBM_SOFT_RESET bit over the
+           DMA pair (the rescue ladder of 2026-12-03: MC 0x800, HDP 0x200,
+           ROM 0x4000, SMU 0x10000, BIF 0x2; one per trial; an unnamed bit is
+           refused). The wedge signature (CP_STAT, CPF_STATUS and the three
            STALLED_STAT registers) is read before and after.
   baco     the kernel's own BACO reset for Hawaii (ci_baco.c), replayed from
            the host: enter runs the gpio, fb_req_rej, use_bclk, turn_off_plls
@@ -150,6 +153,26 @@ S_GRBM_BITS = ((1 << 0) |     # all CP blocks
                (1 << 19))     # CPG, PFP, ME and CE
 S_SRBM_SOFT_RESET = 0xE60
 S_SRBM_BITS = (1 << 20) | (1 << 6)     # DMA and DMA1
+# The named SRBM_SOFT_RESET bits (radeon cikd.h:466, plus SMU bit 16, which
+# only the amdgpu oss headers name). --srbm-extra refuses anything outside
+# this set, so a typo cannot pulse an unnamed bit.
+NAMED_SRBM_BITS = ((1 << 1) |   # BIF
+                   (1 << 4) |   # R0PLL
+                   (1 << 5) |   # DC
+                   (1 << 8) |   # GRBM
+                   (1 << 9) |   # HDP
+                   (1 << 10) |  # IH
+                   (1 << 11) |  # MC
+                   (1 << 14) |  # ROM
+                   (1 << 15) |  # SEM
+                   (1 << 16) |  # SMU, amdgpu headers only
+                   (1 << 17) |  # VMC
+                   (1 << 21) |  # TST
+                   (1 << 22) |  # REGBB
+                   (1 << 23) |  # ORB
+                   (1 << 24))   # VCE
+SRBM_EXTRA_NAMES = {1 << 1: "BIF", 1 << 9: "HDP", 1 << 11: "MC",
+                    1 << 14: "ROM", 1 << 16: "SMU"}
 
 # the wedge signature, byte addresses
 S_CP_STAT = 0x8680
@@ -737,11 +760,25 @@ def mode_softreset(a, rep):
     def body(dev, bar):
         if not rep["mmio_live"]:
             raise Refused("BAR5 not live: the soft reset is MMIO only")
+        extra = ival(a.srbm_extra)
+        unnamed = extra & ~NAMED_SRBM_BITS
+        if unnamed:
+            raise Refused("--srbm-extra 0x%x holds unnamed SRBM_SOFT_RESET bits "
+                          "(the named set is BIF 0x2, R0PLL 0x10, DC 0x20, GRBM 0x100, "
+                          "HDP 0x200, IH 0x400, MC 0x800, ROM 0x4000, SEM 0x8000, "
+                          "SMU 0x10000, VMC 0x20000, TST 0x200000, REGBB 0x400000, "
+                          "ORB 0x800000, VCE 0x1000000, over the DMA pair 0x00100040)"
+                          % unnamed)
+        if extra:
+            rep["srbm_bits"] = hx(S_SRBM_BITS | extra)
+            rep["srbm_extra"] = hx(extra)
+            step(rep, "one added SRBM_SOFT_RESET bit: %s (0x%x)" % (
+                SRBM_EXTRA_NAMES.get(extra, "0x%x" % extra), extra))
         rep["smc_before"] = smc_state(bar)
         rep["witness_before"] = wedge_witness(bar)
         quiesce(bar, rep)
         pulse(bar, S_GRBM_SOFT_RESET, S_GRBM_BITS, rep, "GRBM_SOFT_RESET")
-        pulse(bar, S_SRBM_SOFT_RESET, S_SRBM_BITS, rep, "SRBM_SOFT_RESET")
+        pulse(bar, S_SRBM_SOFT_RESET, S_SRBM_BITS | extra, rep, "SRBM_SOFT_RESET")
         smc_halt(bar)
         step(rep, "SMC reset and clock disable (MMIO only, no config write)")
         time.sleep(0.05)
@@ -2175,6 +2212,10 @@ def main():
     ap.add_argument("--smc-halt", action="store_true",
                     help="reset, full scope: add the SMC reset and clock disable, which amdgpu's sequence does not do")
     ap.add_argument("--baco-action", choices=["cycle", "enter", "exit"], default="cycle")
+    ap.add_argument("--srbm-extra", default="0x0",
+                    help="softreset: one added named SRBM_SOFT_RESET bit (hex), ORed over "
+                         "the DMA pair 0x00100040 (MC 0x800, HDP 0x200, ROM 0x4000, "
+                         "SMU 0x10000, BIF 0x2); unnamed bits refused")
     ap.add_argument("--poll-ms", type=int, default=250)
     ap.add_argument("--fresh")
     ap.add_argument("--dirty")
@@ -2183,7 +2224,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--sysfs-root", default="/", help=argparse.SUPPRESS)
     a = ap.parse_args()
-    rep = {"tool": "hawaii_cfg_reset.py v2.3", "mode": a.mode, "bdf": a.bdf, "label": a.label,
+    rep = {"tool": "hawaii_cfg_reset.py v2.4", "mode": a.mode, "bdf": a.bdf, "label": a.label,
            "time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "kernel": os.uname().release, "steps": []}
     code = 0
