@@ -321,6 +321,120 @@ def test_softreset_refuses_a_dead_card(tmp_path):
     assert code == 2 and "MMIO only" in report["refused"]
 
 
+# ---------------------------------------------------------------- the config mirror
+
+def inprocess_mirror(hcr, monkeypatch, capsys, root, argv):
+    """Run main() in-process with the mirror simulated: reads in MMIO 0x4000-0x40ff
+    return config 0x00-0xff, and writes there land in config space only while
+    MM_WR_TO_CFG_EN (resource5 0x544c bit 3) is set. Every write is logged."""
+    log = []
+    orig_wr, orig_rd, orig_cfg_write = hcr.Bar.wr, hcr.Bar.rd, hcr.Dev.cfg_write
+    cfg_path = dev_path(root) / "config"
+
+    def rd(bar_self, off):
+        if 0x4000 <= off < 0x4100:                      # the read side, unconditional
+            return struct.unpack_from("<I", cfg_path.read_bytes(), off - 0x4000)[0]
+        return orig_rd(bar_self, off)
+
+    def wr(bar_self, off, val):
+        log.append(("mmio", off, val & 0xFFFFFFFF))
+        orig_wr(bar_self, off, val)
+        if 0x4000 <= off < 0x4100 and orig_rd(bar_self, hcr.MM_CFGREGS_CNTL) & hcr.MM_WR_TO_CFG_EN:
+            data = bytearray(cfg_path.read_bytes())
+            struct.pack_into("<I", data, off - 0x4000, val & 0xFFFFFFFF)
+            cfg_path.write_bytes(bytes(data))
+
+    def cfg_write(dev_self, off, size, val):
+        log.append(("config", off, val))
+        return orig_cfg_write(dev_self, off, size, val)
+
+    clock = FakeTime()
+    monkeypatch.setattr(hcr.Bar, "rd", rd)
+    monkeypatch.setattr(hcr.Bar, "wr", wr)
+    monkeypatch.setattr(hcr.Dev, "cfg_write", cfg_write)
+    monkeypatch.setattr(hcr, "time", clock)
+    monkeypatch.setattr(sys, "argv", [str(TOOL), *argv, "--sysfs-root", str(root)])
+    with pytest.raises(SystemExit) as caught:
+        hcr.main()
+    report = json.loads(capsys.readouterr().out)
+    return caught.value.code, report, log, clock
+
+
+def test_mirror_probe_sees_no_mirror_on_the_flat_fake_and_restores(tmp_path):
+    root = build(tmp_path)
+    res = dev_path(root) / "resource5"
+    config = dev_path(root) / "config"
+    il_before = dword(config, 0x3C)
+    code, report = tool(root, tmp_path / "o.json", "mirror-probe")
+    m = report["mirror"]
+    assert code == 0
+    assert m["mirror_exists_read"] is False                          # the flat fake cannot alias
+    assert m["il_test"]["delivered"] is False
+    assert m["il_test"]["config_after"] == m["il_test"]["config_before"] == "0x%08x" % il_before
+    assert m["verdict"] == "no mirror on reads or writes"
+    assert dword(res, 0x544C) == 0                                   # the enable bit is cleared again
+    assert dword(res, 0x403C) == 0                                   # the fake's window is restored
+    assert dword(config, 0x3C) == il_before                          # config space untouched
+    assert_command_restored(config)
+
+
+def test_mirror_probe_delivers_through_a_simulated_mirror(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, _ = inprocess_mirror(load_tool(), monkeypatch, capsys, root,
+                                            ["mirror-probe"])
+    m = report["mirror"]
+    assert code == 0
+    assert m["mirror_exists_read"] is True
+    assert m["witness"]["0x00"]["mmio"] == m["witness"]["0x00"]["config"] == "0x67b01002"
+    assert m["il_test"]["delivered"] is True and m["il_test"]["other_bytes_kept"] is True
+    assert m["il_restored"] is True and m["enable_cleared"] is True
+    assert m["verdict"] == "MMIO writes reach config space"
+    writes = [(off, val) for kind, off, val in log if kind == "mmio"]
+    assert writes[0] == (0x544C, 8)                                   # the enable bit, everything else kept
+    assert writes[1] == (0x403C, 0x5A)                                # the test write: IL byte 0x5A
+    assert writes[2] == (0x403C, 0)                                   # the restore, the fake's original 0
+    assert writes[-1] == (0x544C, 0)                                  # cleared again
+    assert_command_restored(dev_path(root) / "config")
+
+
+def test_mirror_probe_refuses_a_dead_card(tmp_path):
+    root = build(tmp_path, "--mmio-dead")
+    code, report = tool(root, tmp_path / "o.json", "mirror-probe")
+    assert code == 2 and "mirror test is MMIO" in report["refused"]
+
+
+def test_mirror_reset_writes_the_magic_through_the_simulated_mirror(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    config = dev_path(root) / "config"
+    code, report, log, _ = inprocess_mirror(load_tool(), monkeypatch, capsys, root,
+                                            ["mirror-reset"])
+    assert code == 0 and report["scope"] == "mirror"
+    writes = [(off, val) for kind, off, val in log if kind == "mmio"]
+    enables = [w for w in writes if w[0] == 0x544C]
+    assert enables == [(0x544C, 8), (0x544C, 0)]                      # enable, then cleared again
+    assert (0x407C, MAGIC) in writes
+    assert dword(config, 0x7C) == MAGIC                              # the mirror delivered it
+    assert report["verdict"]["magic_at_config_0x7c"] is True
+    assert report["verdict"]["mmio_live_after"] is True
+    assert report["poll"]["reads"] > 0 and report["poll"]["ffffffff_reads"] == 0
+    assert_command_restored(config)
+
+
+def test_mirror_reset_skips_when_the_smc_is_stopped(tmp_path):
+    root = build(tmp_path, "--smc-stopped")
+    config = dev_path(root) / "config"
+    res = dev_path(root) / "resource5"
+    code, report = tool(root, tmp_path / "o.json", "mirror-reset")
+    assert code == 0 and "SMC not running" in report["skipped"]
+    assert dword(config, 0x7C) == 0 and dword(res, 0x407C) == 0      # nothing was written
+
+
+def test_mirror_reset_refuses_a_dead_card(tmp_path):
+    root = build(tmp_path, "--mmio-dead")
+    code, report = tool(root, tmp_path / "o.json", "mirror-reset")
+    assert code == 2 and "mirror reset writes through MMIO" in report["refused"]
+
+
 # ---------------------------------------------------------------- baco
 
 class DictBar:

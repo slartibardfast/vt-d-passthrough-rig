@@ -39,6 +39,21 @@ Hardware modes (touch the card):
   unmark   for every register marked in --pre: if it still holds its
            sentinel, write the original value back. ALWAYS run after the
            post-reset snap, so leftover sentinels never reach the next boot.
+  mirror-probe  the advisor's item 7 (notes of 2026-12-03): does an MMIO write
+           reach config space through the card's config mirror? Reads the
+           mirror witness (MMIO 0x4000/0x4058/0x407C against config
+           0x00/0x58/0x7c), sets MM_WR_TO_CFG_EN (MM_CFGREGS_CNTL bit 3),
+           writes a harmless dword through MMIO 0x403C with only the
+           Interrupt Line byte changed, reads config 0x3c back, restores the
+           dword through the same path and clears the enable bit. Reads only
+           otherwise; the write is one byte of Interrupt Line, a field the
+           assigned guest sets itself.
+  mirror-reset  only meaningful when the probe delivered: sets
+           MM_WR_TO_CFG_EN, writes 0x39d5e86b through MMIO 0x407C (config
+           0x7c), polls CONFIG_MEMSIZE as the reset does, reads config 0x7c
+           back and clears the enable bit. The SMC guard is the gfx scope's:
+           it skips when the SMC is not running unless --force. Depth is
+           judged by snap/diff around the trial, as for every rung.
 
 Offline mode (no hardware):
   diff     --fresh F --dirty D --after A: per-register and per-domain verdict
@@ -75,6 +90,12 @@ SMC_IND_DATA = 0x204
 FUSESTRAP0 = 0x535C        # mmCC_BIF_BX_FUSESTRAP0 0x14d7 x4
 BACO_CNTL = 0x5394         # mmBACO_CNTL 0x14e5 x4
 BACO_MODE = 0x40           # mmBACO_CNTL bit 6, smu7_baco_get_state's test
+
+# the config-space mirror (the advisor's notes of 2026-12-03, item 7)
+MM_CFGREGS_CNTL = 0x544C   # mmMM_CFGREGS_CNTL 0x1513 x4: MM_CFG_FUNC_SEL bits 2:0,
+                           # MM_WR_TO_CFG_EN bit 3
+MM_WR_TO_CFG_EN = 1 << 3
+MM_MIRROR_BASE = 0x4000    # MMIO 0x4000+n maps config offset n while the mirror exists
 
 # SMC indirect indices, as QEMU uses them
 SMC_SYSCON_RESET_CNTL = 0x80000000
@@ -491,6 +512,113 @@ def mode_reset(a, rep):
                 rep["smc_halt_skipped"] = "MMIO not live after the poll"
         rep["verdict"] = {"magic_accepted_by_raw_path": rep["cfg_write_ret"] == 4,
                           "ffffffff_window_seen": ffc > 0,
+                          "mmio_live_after": live_after,
+                          "note": "depth is judged by snap/diff, not by this window"}
+    run_hw(a, rep, body)
+
+
+def mirror_enable(bar, rep):
+    """MM_WR_TO_CFG_EN on; returns the original MM_CFGREGS_CNTL value to restore."""
+    cntl = bar.rd(MM_CFGREGS_CNTL) & 0xFFFFFFFF
+    rep["mm_cfgregs_cntl_before"] = hx(cntl)
+    bar.wr(MM_CFGREGS_CNTL, (cntl | MM_WR_TO_CFG_EN) & 0xFFFFFFFF)
+    return cntl
+
+
+def mirror_clear(bar, rep, cntl):
+    bar.wr(MM_CFGREGS_CNTL, cntl)
+    rep["enable_cleared"] = bool((bar.rd(MM_CFGREGS_CNTL) & 0xFFFFFFFF) == cntl)
+
+
+def poll_memsize(bar, ms, t0):
+    """The reset's poll, for the mirror modes; mode_reset keeps its own inline copy."""
+    first, ffc, ff_ns, ok_ns, n = None, 0, None, None, 0
+    deadline = t0 + ms * 1_000_000
+    while True:
+        v = bar.rd(CONFIG_MEMSIZE)
+        t = time.perf_counter_ns()
+        n += 1
+        if first is None:
+            first = v
+        if v == 0xFFFFFFFF:
+            ffc += 1
+            if ff_ns is None:
+                ff_ns = t - t0
+        elif ff_ns is not None:
+            ok_ns = t - t0
+            break
+        if t > deadline:
+            break
+    return {"reads": n, "first_value": hx(first), "ffffffff_reads": ffc,
+            "first_ff_ns": ff_ns, "recovered_ns": ok_ns,
+            "timed_out_in_ff": ff_ns is not None and ok_ns is None}
+
+
+def mode_mirror_probe(a, rep):
+    def body(dev, bar):
+        if not rep["mmio_live"]:
+            raise Refused("BAR5 not live: the mirror test is MMIO")
+        m = rep["mirror"] = {}
+        cfg00, mir00 = dev.cfg(0x00, 4), bar.rd(MM_MIRROR_BASE)
+        m["mirror_exists_read"] = bool(mir00 == cfg00)
+        m["witness"] = {
+            "0x00": {"config": hx(cfg00), "mmio": hx(mir00)},
+            "0x58": {"config": hx(dev.cfg(0x58, 4)),
+                     "mmio": hx(bar.rd(MM_MIRROR_BASE + 0x58))},
+            "0x7c": {"config": hx(dev.cfg(0x7C, 4)),
+                     "mmio": hx(bar.rd(MM_MIRROR_BASE + 0x7C))},
+        }
+        cntl = mirror_enable(bar, m)
+        step(rep, "MM_WR_TO_CFG_EN set")
+        before = dev.cfg(0x3C, 4)
+        m["il_test"] = {"config_before": hx(before)}
+        bar.wr(MM_MIRROR_BASE + 0x3C, ((before & ~0xFF) | 0x5A) & 0xFFFFFFFF)
+        step(rep, "wrote the IL byte 0x5A through MMIO 0x403C")
+        after = dev.cfg(0x3C, 4)
+        m["il_test"].update({
+            "config_after": hx(after),
+            "delivered": bool((after & 0xFF) == 0x5A),
+            "other_bytes_kept": bool((after >> 8) == (before >> 8))})
+        bar.wr(MM_MIRROR_BASE + 0x3C, before & 0xFFFFFFFF)
+        m["il_restored"] = bool(dev.cfg(0x3C, 4) == before)
+        step(rep, "IL dword restored through the mirror")
+        mirror_clear(bar, m, cntl)
+        step(rep, "MM_WR_TO_CFG_EN cleared")
+        m["verdict"] = ("MMIO writes reach config space"
+                        if m["il_test"]["delivered"] else
+                        "MMIO writes do not reach config space"
+                        if m["mirror_exists_read"] else
+                        "no mirror on reads or writes")
+    run_hw(a, rep, body)
+
+
+def mode_mirror_reset(a, rep):
+    def body(dev, bar):
+        if not rep["mmio_live"]:
+            raise Refused("BAR5 not live: the mirror reset writes through MMIO")
+        rep["scope"] = "mirror"
+        before = smc_state(bar)
+        rep["before"] = before
+        if not before["smc_running"] and not a.force:
+            rep["skipped"] = ("SMC not running; the config reset acts only then "
+                              "(--force to test anyway).")
+            return
+        rep["cfg7c_before"] = hx(dev.cfg(0x7C, 4))
+        cntl = mirror_enable(bar, rep)
+        step(rep, "MM_WR_TO_CFG_EN set")
+        t0 = time.perf_counter_ns()
+        bar.wr(MM_MIRROR_BASE + CFG_RESET_OFF, RESET_MAGIC)
+        step(rep, "wrote 0x39d5e86b through MMIO 0x407C")
+        rep["poll"] = poll_memsize(bar, a.poll_ms, t0)
+        rep["cfg7c_after"] = hx(dev.cfg(0x7C, 4))
+        live_after = bar.rd(CONFIG_MEMSIZE) not in (0xFFFFFFFF, 0)
+        rep["mmio_live_after"] = live_after
+        if live_after:
+            rep["after_mirror_reset"] = smc_state(bar)
+        mirror_clear(bar, rep, cntl)
+        step(rep, "MM_WR_TO_CFG_EN cleared")
+        rep["verdict"] = {"magic_at_config_0x7c": rep["cfg7c_after"] == hx(RESET_MAGIC),
+                          "ffffffff_window_seen": rep["poll"]["ffffffff_reads"] > 0,
                           "mmio_live_after": live_after,
                           "note": "depth is judged by snap/diff, not by this window"}
     run_hw(a, rep, body)
@@ -1920,7 +2048,8 @@ def mode_diff(a, rep):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=["probe", "reset", "softreset", "baco", "snap", "unmark", "diff"])
+    ap.add_argument("mode", choices=["probe", "reset", "softreset", "baco", "snap", "unmark",
+                                     "diff", "mirror-probe", "mirror-reset"])
     ap.add_argument("--bdf", default="0000:02:00.0")
     ap.add_argument("--regs", help="register list JSON (snap, unmark)")
     ap.add_argument("--mark", action="store_true", help="snap: write sentinels after reading")
@@ -1944,7 +2073,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--sysfs-root", default="/", help=argparse.SUPPRESS)
     a = ap.parse_args()
-    rep = {"tool": "hawaii_cfg_reset.py v2.1", "mode": a.mode, "bdf": a.bdf, "label": a.label,
+    rep = {"tool": "hawaii_cfg_reset.py v2.2", "mode": a.mode, "bdf": a.bdf, "label": a.label,
            "time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "kernel": os.uname().release, "steps": []}
     code = 0
@@ -1957,7 +2086,8 @@ def main():
             raise Refused("--fresh, --dirty and --after are required")
         {"probe": mode_probe, "reset": mode_reset, "softreset": mode_softreset,
          "baco": mode_baco, "snap": mode_snap, "unmark": mode_unmark,
-         "diff": mode_diff}[a.mode](a, rep)
+         "diff": mode_diff, "mirror-probe": mode_mirror_probe,
+         "mirror-reset": mode_mirror_reset}[a.mode](a, rep)
         if "STOP" in rep:
             code = 3
     except Refused as e:

@@ -37,6 +37,10 @@ run stopped reset-gfx-forced  reset --force
 run live reset-full           reset --scope full
 run live reset-full-quiesce   reset --scope full --quiesce
 run live reset-full-smc-halt  reset --scope full --smc-halt
+run live mirror-probe         mirror-probe
+run live mirror-reset         mirror-reset
+run stopped mirror-reset-skipped mirror-reset
+run dead mirror-probe-dead    mirror-probe
 run live softreset            softreset
 run live baco                 baco
 run live baco-exit            baco --baco-action exit
