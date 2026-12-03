@@ -92,7 +92,11 @@ static int dumpro(volatile uint8_t *bar, uint32_t addr_reg, uint32_t data_reg, c
 #define SEM_SIG_LO    0x85C0u  /* legacy: mmCP_SIG_SEM_ADDR_LO 0x2170 */
 #define SEM_SIG_HI    0x85C4u  /* legacy: mmCP_SIG_SEM_ADDR_HI 0x2171 */
 #define SEM_WTM_TO    0x85D0u  /* legacy: mmCP_WAIT_REG_MEM_TIMEOUT 0x2174 */
-#define SEM_CNTL      0x8704u  /* si: mmCP_RB0_CNTL */
+#define SEM_CNTL      0xC104u  /* the ring's control register: where the driver writes it (the
+                                  host-amdgpu evidence reads CP_RB0_CNTL 0xC104 = 0x90A healthy;
+                                  0x8704, used in earlier snapshots, is CP_RB_WPTR_DELAY, whose
+                                  driver value is 0, so those zeros measured the wrong window) */
+#define SEM_WPDLY     0x8704u  /* CP_RB_WPTR_DELAY: driver writes 0; kept as a landing probe */
 #define SEM_RPTR      0x8700u  /* si: mmCP_RB0_RPTR 0x21c0 */
 #define SEM_WPTR      0xC114u  /* si: mmCP_RB0_WP */
 
@@ -162,6 +166,7 @@ static void sem_snapshot(volatile uint8_t *bar, const char *name, int vram_ok)
         { "np_eop_addr_lo", NP_EOP_A_LO }, { "np_eop_addr_hi", NP_EOP_A_HI },
         { "np_eop_data_lo", NP_EOP_D_LO }, { "np_eop_data_hi", NP_EOP_D_HI },
         { "rb_cntl", SEM_CNTL },
+        { "rb_wptr_delay", SEM_WPDLY },
         { "rb_rptr", SEM_RPTR },
         { "rb_wptr", SEM_WPTR },
         { "scratch0", 0x30100 }, { "scratch1", 0x30104 }, { "scratch2", 0x30108 },
@@ -190,7 +195,8 @@ static int sem_wait(volatile uint8_t *bar, long ms)
 {
     static const struct { uint32_t off; const char *nm; } watch[] = {
         { SEM_WAIT_TM, "sem_wait_timer_si" }, { SEM_INCOMP, "sem_incomp_si" },
-        { SEM_CNTL, "rb_cntl" }, { SEM_RPTR, "rb_rptr" }, { SEM_WPTR, "rb_wptr" },
+        { SEM_CNTL, "rb_cntl" }, { SEM_WPDLY, "rb_wptr_delay" },
+        { SEM_RPTR, "rb_rptr" }, { SEM_WPTR, "rb_wptr" },
         { 0x30100, "scratch0" }, { 0x30104, "scratch1" }, { 0x30108, "scratch2" },
         { GAP_3E4, "gap_3e4" }, { GAP_3E5, "gap_3e5" }, { GAP_3E6, "gap_3e6" },
         { GAP_3EA, "gap_3ea" }, { GAP_3EB, "gap_3eb" }, { GAP_3F7, "gap_3f7" },
