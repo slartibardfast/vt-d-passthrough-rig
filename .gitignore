@@ -52,3 +52,5 @@ tools/
 # dumps and samples. Evidence for a run belongs in MEMORY.md, not here, and the
 # targets are 20 GiB sparse reflinks.
 probe/
+__pycache__/
+*.pyc
