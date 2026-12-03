@@ -279,6 +279,46 @@ static int sem_wait(volatile uint8_t *bar, long ms)
     return 0;
 }
 
+/* The PCI config-space command register, watched across the driver load. The bus-master bit
+ * (0x0004 word, bit 2) gates every CP-initiated memory transaction while leaving CPU MMIO
+ * untouched, the one property that fits the campaign's split (placement and MMIO work, CP
+ * memory traffic silent). The 8 s config dump cannot answer this: the driver's failure path
+ * (amdgpu_device.c:5196) clears the bit at ~4 s, before any snapshot. Reads only. */
+static int cfg_watch(const char *resfile, long ms)
+{
+    char path[512];
+    struct timespec ts = { 0, 1000000 }; /* 1 ms */
+    long t0;
+    uint16_t cur;
+
+    snprintf(path, sizeof(path), "%s", resfile);
+    char *slash = strrchr(path, '/');
+    if (slash) strcpy(slash + 1, "config");
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) { perror(path); return 1; }
+    unsigned char b[2] = { 0xff, 0xff };
+    if (pread(fd, b, 2, 4) != 2) { perror("pread config 4"); close(fd); return 1; }
+    cur = b[0] | (b[1] << 8);
+    printf("cmdchg 0 cmd 0x%04x\n", cur);
+    fflush(stdout);
+    signal(SIGTERM, onterm);
+    signal(SIGINT, onterm);
+    t0 = now_us();
+    while (!stop_seen && (now_us() - t0) < ms * 1000L) {
+        if (pread(fd, b, 2, 4) == 2) {
+            uint16_t v = b[0] | (b[1] << 8);
+            if (v != cur) {
+                printf("cmdchg %ld cmd 0x%04x\n", now_us() - t0, v);
+                fflush(stdout);
+                cur = v;
+            }
+        }
+        nanosleep(&ts, NULL);
+    }
+    close(fd);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     volatile uint8_t *bar;
@@ -317,10 +357,12 @@ int main(int argc, char **argv)
     } else if (!strcmp(argv[2], "waitsem") && argc == 5) {
         if (strcmp(argv[4], "-")) vmap(argv[4]);
         sem_wait(bar, strtol(argv[3], NULL, 0));
+    } else if (!strcmp(argv[2], "cfgwatch") && argc == 4) {
+        return cfg_watch(argv[1], strtol(argv[3], NULL, 0));
     } else {
         fprintf(stderr, "usage: pci-mmio RESOURCE r OFF | w OFF VAL | meram N | pfp N"
                         " | dump ADDR DATA NAME N | dumpro ADDR DATA NAME N"
-                        " | sem NAME VRAMDIR | waitsem MS VRAMDIR\n");
+                        " | sem NAME VRAMDIR | waitsem MS VRAMDIR | cfgwatch MS\n");
         return 2;
     }
     return 0;

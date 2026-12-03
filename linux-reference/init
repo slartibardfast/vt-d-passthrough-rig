@@ -64,9 +64,14 @@ M() { /usr/bin/pci-mmio $G/resource5 "$@"; }
 # re-takes during boot separates "released then lost" from "never released"
 # (plan/0011/research/cp-microcode/handler-report.md addendum four).
 WPID=""
+CPID=""
 if [ -n "$G" ] && [ -x /usr/bin/pci-mmio ]; then
   M waitsem 9000 "$G" > /run/sem-changes.txt 2>&1 &
   WPID=$!
+  # The command-register watch spans the load: the driver's enable, the failure-path
+  # clear (~4 s, amdgpu_device.c:5196) and anything between, timestamped (launch F row).
+  /usr/bin/pci-mmio $G/resource5 cfgwatch 9000 > /run/cmd-changes.txt 2>&1 &
+  CPID=$!
 fi
 # On this kernel line radeon refuses Sea Islands by default whenever amdgpu is built with CIK
 # support (radeon_support_enabled returns false and the probe returns -ENODEV before it prints
@@ -98,6 +103,12 @@ sleep 8
       wait "$WPID" 2>/dev/null
       echo "=== sem-changes ==="
       cat /run/sem-changes.txt
+    fi
+    if [ -n "$CPID" ]; then
+      kill "$CPID" 2>/dev/null
+      wait "$CPID" 2>/dev/null
+      echo "=== cmd-changes ==="
+      cat /run/cmd-changes.txt
     fi
     echo "=== sem-wedge ==="
     M sem sem-wedge "$G"
