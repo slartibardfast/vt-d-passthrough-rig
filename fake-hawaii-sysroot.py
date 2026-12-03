@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""
+fake-hawaii-sysroot.py - build a fake sysfs tree for dry-running
+hawaii_cfg_reset.py through its --sysfs-root switch, so that no mode is first
+exercised on the card.
+
+Usage: fake-hawaii-sysroot.py DEST [options]
+
+The tree holds one Hawaii at 0000:02:00.0 the way the live card presents after
+a cold boot: config identity 1002:67b0, COMMAND 0x0140, reset_method bus, the
+vfio-pci driver link, IOMMU group 17, an empty vfio-dev directory, an empty
+proc directory, and a 256 KB resource5 file. Power control reads on and the
+power state D0, because a static file cannot model the D3hot to D0 transition
+the tool asks for; that gate is therefore never exercised here.
+
+resource5 is a flat file, so it has no indirect registers: every SMC index
+returns the one dword at 0x204, which starts at 0x00020102. The tool reads
+that as a running SMC (clock bit 0 clear, program counter 0x20102) and as a
+satisfied SPLL change wait (bit 1 set). Fuse bit 6 and misc bit 1 then
+compare unequal and the gfx scope does not toggle. Nothing else is pre-set:
+every BACO wait on a bit the chip itself sets (BACO_MODE, PWRGOOD,
+RCU_BIF_CONFIG_DONE) stays unsatisfied, so a dry-run of the baco cycle stops,
+bounded, at the first such wait and names the row. That bound is the property
+worth seeing offline.
+
+Options:
+  --smc-stopped     0x204 reads 0x00020103 (clock bit set): the gfx scope skips
+  --toggle          0x204 reads 0x00020142: fuse bit 6 equals misc bit 1
+  --mmio-dead       CONFIG_MEMSIZE and every register read 0xffffffff
+  --card-gone       the config identity reads ffff:ffff
+  --holder PID      a fake process PID holding /dev/vfio/17 (repeatable)
+"""
+import argparse
+import importlib.util
+import struct
+from pathlib import Path
+
+BAR5_SIZE = 0x40000
+BDF = "0000:02:00.0"
+
+
+def tool():
+    spec = importlib.util.spec_from_file_location(
+        "hcr", Path(__file__).with_name("hawaii_cfg_reset.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def put(mem, off, val):
+    struct.pack_into("<I", mem, off, val)
+
+
+def build(dest, smc_stopped=False, toggle=False, mmio_dead=False, card_gone=False, holders=()):
+    hcr = tool()
+    dev = Path(dest) / "sys/bus/pci/devices" / BDF
+    dev.mkdir(parents=True)
+    cfg = bytearray(256)
+    ident = b"\xff\xff" if card_gone else b"\x02\x10"
+    cfg[0:2] = ident
+    cfg[2:4] = ident if card_gone else b"\xb0\x67"
+    struct.pack_into("<H", cfg, hcr.PCI_COMMAND, 0x0140)
+    (dev / "config").write_bytes(bytes(cfg))
+    (dev / "power").mkdir()
+    (dev / "power/control").write_text("on\n")
+    (dev / "power_state").write_text("D0\n")
+    (dev / "reset_method").write_text("bus\n")
+    (dev / "driver").symlink_to("../../../../bus/pci/drivers/vfio-pci")
+    (Path(dest) / "kernel/iommu_groups/17").mkdir(parents=True)
+    (dev / "iommu_group").symlink_to("../../../../kernel/iommu_groups/17")
+    (dev / "vfio-dev").mkdir()
+    mem = bytearray([0xFF] * BAR5_SIZE) if mmio_dead else bytearray(BAR5_SIZE)
+    if not mmio_dead:
+        put(mem, hcr.CONFIG_MEMSIZE, 0x40000000)
+        put(mem, hcr.SMC_IND_DATA,
+            0x00020142 if toggle else 0x00020103 if smc_stopped else 0x00020102)
+    (dev / "resource5").write_bytes(bytes(mem))
+    proc = Path(dest) / "proc"
+    proc.mkdir()
+    for pid in holders:
+        fd = proc / str(pid) / "fd"
+        fd.mkdir(parents=True)
+        (fd / "3").symlink_to("/dev/vfio/17")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("dest")
+    ap.add_argument("--smc-stopped", action="store_true")
+    ap.add_argument("--toggle", action="store_true")
+    ap.add_argument("--mmio-dead", action="store_true")
+    ap.add_argument("--card-gone", action="store_true")
+    ap.add_argument("--holder", action="append", default=[])
+    a = ap.parse_args()
+    build(a.dest, a.smc_stopped, a.toggle, a.mmio_dead, a.card_gone, a.holder)
+    print(a.dest)
+
+
+if __name__ == "__main__":
+    main()

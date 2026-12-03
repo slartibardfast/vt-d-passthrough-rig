@@ -1,0 +1,445 @@
+"""hawaii_cfg_reset.py on a fake sysfs tree: every mode's write sequence, and every refusal.
+
+This is the dry-run the reset-depth runbook asks for before any mode meets the card
+(plan/0011). The tree comes from fake-hawaii-sysroot.py, so the runs go through the
+tool's own --sysfs-root switch. Order-sensitive cases run the tool in-process with
+every MMIO write and config write logged, because a soft-reset pulse leaves the file
+as it found it and only the log shows it happened.
+"""
+import importlib.util
+import json
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+RIG = Path(__file__).resolve().parent.parent
+TOOL = RIG / "hawaii_cfg_reset.py"
+FAKE = RIG / "fake-hawaii-sysroot.py"
+REGS = RIG / "regs-hawaii.json"
+BDF = "0000:02:00.0"
+MAGIC = 0x39D5E86B
+GRBM_BITS = 0x000F0005     # CP, RLC, GFX, CPF, CPC, CPG
+SRBM_BITS = 0x00100040     # DMA, DMA1
+
+
+def dev_path(root):
+    return root / "sys/bus/pci/devices" / BDF
+
+
+def build(tmp_path, *options):
+    root = tmp_path / "root"
+    subprocess.run([sys.executable, str(FAKE), str(root), *options], check=True,
+                   stdout=subprocess.DEVNULL)
+    return root
+
+
+def tool(root, out, *args):
+    """Run the tool as the runbook does (python3 -I) and return (exit code, report)."""
+    proc = subprocess.run([sys.executable, "-I", str(TOOL), *args,
+                           "--sysfs-root", str(root), "--out", str(out)],
+                          capture_output=True, text=True)
+    return proc.returncode, json.loads(Path(out).read_text())
+
+
+def dword(path, off):
+    return struct.unpack_from("<I", Path(path).read_bytes(), off)[0]
+
+
+def put(path, off, val):
+    data = bytearray(Path(path).read_bytes())
+    struct.pack_into("<I", data, off, val)
+    Path(path).write_bytes(bytes(data))
+
+
+def assert_command_restored(config):
+    """The tool leaves COMMAND as it found it: 0x0140 in the fake tree."""
+    assert struct.unpack_from("<H", config.read_bytes(), 4)[0] == 0x0140
+
+
+class FakeTime:
+    """The tool's clock, made instant: sleeps are recorded and monotonic advances
+    a second a call, so a five-second wait is five reads."""
+
+    def __init__(self):
+        self.slept = []
+        self._mono = 0.0
+        self._ns = 0
+
+    def monotonic(self):
+        self._mono += 1
+        return self._mono
+
+    def perf_counter_ns(self):
+        self._ns += 1_000_000
+        return self._ns
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+
+    def strftime(self, *a):
+        return time.strftime(*a)
+
+    def gmtime(self, *a):
+        return time.gmtime(*a)
+
+
+def load_tool():
+    spec = importlib.util.spec_from_file_location("hcr", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def inprocess(hcr, monkeypatch, capsys, root, argv):
+    """Run main() in-process with every write logged in order:
+    ("mmio", offset, value) and ("config", offset, value)."""
+    log = []
+    orig_wr, orig_cfg_write = hcr.Bar.wr, hcr.Dev.cfg_write
+
+    def wr(bar_self, off, val):
+        log.append(("mmio", off, val & 0xFFFFFFFF))
+        orig_wr(bar_self, off, val)
+
+    def cfg_write(dev_self, off, size, val):
+        log.append(("config", off, val))
+        return orig_cfg_write(dev_self, off, size, val)
+
+    clock = FakeTime()
+    monkeypatch.setattr(hcr.Bar, "wr", wr)
+    monkeypatch.setattr(hcr.Dev, "cfg_write", cfg_write)
+    monkeypatch.setattr(hcr, "time", clock)
+    monkeypatch.setattr(sys, "argv", [str(TOOL), *argv, "--sysfs-root", str(root)])
+    with pytest.raises(SystemExit) as caught:
+        hcr.main()
+    report = json.loads(capsys.readouterr().out)
+    return caught.value.code, report, log, clock
+
+
+def magic_index(log):
+    return [i for i, entry in enumerate(log) if entry == ("config", 0x7C, MAGIC)]
+
+
+def mmio_writes(log):
+    return [(off, val) for kind, off, val in log if kind == "mmio"]
+
+
+# ---------------------------------------------------------------- the regs file
+
+def test_the_regs_file_is_complete_and_inside_bar5():
+    hcr = load_tool()
+    regs = hcr.load_regs(str(REGS))
+    names = {r["name"] for r in regs}
+    for r in json.loads(REGS.read_text())["regs"]:
+        assert ("off" in r) != ("smc" in r) and "TODO" not in (r.get("off"), r.get("smc")), r
+    for r in regs:
+        if "off" in r:
+            assert r["off"] % 4 == 0 and r["off"] < 0x40000, r
+    assert {"SCRATCH_REG0", "SCRATCH_REG1", "BIF_SCRATCH0"} <= names
+    domains = {r["domain"] for r in regs}
+    assert {"gfx", "sdma", "smc", "mc", "ih", "display", "srbm", "bios_scratch", "bif"} <= domains
+
+
+def test_snap_refuses_a_regs_file_with_a_todo(tmp_path):
+    root = build(tmp_path)
+    broken = tmp_path / "broken.json"
+    broken.write_text(json.dumps({"regs": [{"name": "X", "domain": "gfx", "off": "TODO"}]}))
+    code, report = tool(root, tmp_path / "o.json", "snap", "--regs", str(broken))
+    assert code == 2 and "no byte offset yet" in report["refused"]
+
+
+# ---------------------------------------------------------------- probe
+
+def test_probe_reads_a_live_card_and_touches_only_the_smc_index(tmp_path):
+    root = build(tmp_path)
+    res = dev_path(root) / "resource5"
+    before = res.read_bytes()
+    code, report = tool(root, tmp_path / "o.json", "probe")
+    assert code == 0
+    assert report["mmio_live"] is True and report["smc_running"] is True
+    assert report["fusestrap_px_capable"] is False and report["config_id_after"] == "1002:67b0"
+    assert report["driver"] == "vfio-pci" and report["reset_method"] == "bus"
+    changed = [i for i in range(0, len(before), 4) if before[i:i + 4] != res.read_bytes()[i:i + 4]]
+    assert changed == [0x200]           # the SMC index register, left at the last index read
+    assert_command_restored(dev_path(root) / "config")
+
+
+def test_probe_skips_smc_reads_on_a_dead_card(tmp_path):
+    root = build(tmp_path, "--mmio-dead")
+    res = dev_path(root) / "resource5"
+    code, report = tool(root, tmp_path / "o.json", "probe")
+    assert code == 0 and report["mmio_live"] is False
+    assert "smc_running" not in report and "skipped" in report["note"]
+    assert set(res.read_bytes()) == {0xFF}
+    assert_command_restored(dev_path(root) / "config")
+
+
+# ---------------------------------------------------------------- the envelope's refusals
+
+def test_card_gone_is_exit_3_and_writes_nothing(tmp_path):
+    root = build(tmp_path, "--card-gone")
+    config = dev_path(root) / "config"
+    pristine = config.read_bytes()
+    code, report = tool(root, tmp_path / "o.json", "probe")
+    assert code == 3 and report["STOP"]
+    assert config.read_bytes() == pristine
+
+
+def test_an_open_vfio_device_refuses(tmp_path):
+    root = build(tmp_path, "--holder", "4242")
+    config = dev_path(root) / "config"
+    pristine = config.read_bytes()
+    code, report = tool(root, tmp_path / "o.json", "reset")
+    assert code == 2 and "4242" in report["refused"]
+    assert config.read_bytes() == pristine
+
+
+# ---------------------------------------------------------------- reset, gfx scope
+
+def test_gfx_scope_runs_qemus_sequence_in_order(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root, ["reset"])
+    assert code == 0 and report["scope"] == "gfx"
+    (magic_at,) = magic_index(log)
+    before_magic = mmio_writes(log[:magic_at])
+    after_magic = mmio_writes(log[magic_at + 1:])
+    assert before_magic == [(0x200, 0x80000004), (0x200, 0x80000370),     # SMC running?
+                            (0x200, 0xC00C0000), (0x200, 0xC0000010)]     # fuse, misc: no toggle
+    assert after_magic == [(0x200, 0x80000004), (0x200, 0x80000370),     # state after the magic
+                           (0x200, 0x80000000), (0x204, 0x00020103),    # SMC reset
+                           (0x200, 0x80000004), (0x204, 0x00020103),    # clock disable
+                           (0x200, 0x80000004), (0x200, 0x80000370)]    # state after the halt
+    assert report.get("gfx_only_toggled", False) is False and report["gfx_only_a_b"] == [True, False]
+    assert report["verdict"]["magic_accepted_by_raw_path"] is True
+    assert report["after_smc_halt"]["smc_running"] is False
+    assert dword(dev_path(root) / "config", 0x7C) == MAGIC
+    assert_command_restored(dev_path(root) / "config")
+
+
+def test_gfx_scope_toggles_when_the_bits_compare_equal(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path, "--toggle")
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root, ["reset"])
+    assert code == 0 and report["gfx_only_a_b"] == [True, True]
+    assert report["gfx_only_toggled"] is True
+    assert mmio_writes(log)[4] == (0x204, 0x00020140)   # misc ^ 2, written through the index left at misc
+    assert dword(dev_path(root) / "config", 0x7C) == MAGIC
+
+
+def test_gfx_scope_skips_when_the_smc_is_stopped_unless_forced(tmp_path):
+    root = build(tmp_path, "--smc-stopped")
+    config = dev_path(root) / "config"
+    code, report = tool(root, tmp_path / "a.json", "reset")
+    assert code == 0 and "no_smc" in report["skipped"] and dword(config, 0x7C) == 0
+    code, report = tool(root, tmp_path / "b.json", "reset", "--force")
+    assert code == 0 and "skipped" not in report and dword(config, 0x7C) == MAGIC
+
+
+def test_gfx_scope_refuses_a_dead_card(tmp_path):
+    root = build(tmp_path, "--mmio-dead")
+    code, report = tool(root, tmp_path / "o.json", "reset")
+    assert code == 2 and "BAR5 not live" in report["refused"]
+    assert dword(dev_path(root) / "config", 0x7C) == 0
+
+
+# ---------------------------------------------------------------- reset, full scope
+
+def test_full_scope_delivers_the_magic_to_a_dead_card_with_no_mmio_write(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path, "--mmio-dead")
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["reset", "--scope", "full"])
+    assert code == 0 and report["scope"] == "full"
+    assert mmio_writes(log) == []
+    assert [e for e in log if e[0] == "config"] == [("config", 4, 0x0002), ("config", 0x7C, MAGIC),
+                                                    ("config", 4, 0x0140)]
+    assert report["poll"]["timed_out_in_ff"] is True and report["poll"]["reads"] > 100
+    assert report["verdict"] == {"magic_accepted_by_raw_path": True, "ffffffff_window_seen": True,
+                                 "mmio_live_after": False,
+                                 "note": "depth is judged by snap/diff, not by this window"}
+    assert report["smc_halt_planned"] is False and "after_smc_halt" not in report
+
+    root = build(tmp_path / "second", "--mmio-dead")
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["reset", "--scope", "full", "--smc-halt"])
+    assert code == 0 and mmio_writes(log) == []                    # the halt needs MMIO, so it is skipped
+    assert report["smc_halt_skipped"] and "after_smc_halt" not in report
+
+
+def test_full_scope_leaves_the_smc_alone_on_a_live_card(tmp_path, monkeypatch, capsys):
+    hcr = load_tool()
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(hcr, monkeypatch, capsys, root, ["reset", "--scope", "full"])
+    (magic_at,) = magic_index(log)
+    assert code == 0 and mmio_writes(log[:magic_at]) == []          # no SMC check, no flip
+    assert all(off == 0x200 for off, _ in mmio_writes(log[magic_at + 1:]))   # only the state read
+    assert "after_smc_halt" not in report and report["smc_halt_planned"] is False
+
+    root = build(tmp_path / "second")
+    code, report, log, _ = inprocess(hcr, monkeypatch, capsys, root, ["reset", "--scope", "full", "--smc-halt"])
+    assert report["smc_halt_planned"] is True and report["after_smc_halt"]["smc_running"] is False
+
+
+def test_quiesce_runs_the_engine_halts_before_the_magic(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["reset", "--scope", "full", "--quiesce"])
+    (magic_at,) = magic_index(log)
+    head = mmio_writes(log[:magic_at])
+    assert head[:6] == [(0x86D8, 0x15000000), (0x8234, 0x50000000), (0xD048, 0x00000001),
+                        (0xD848, 0x00000001), (0xC300, 0x00000000), (0xC1A8, 0x00000000)]
+    assert 0x30800 in {off for off, _ in head[6:]}                 # the serdes index sweep
+    assert "MC idle" in report["steps"]
+
+
+# ---------------------------------------------------------------- softreset
+
+def test_softreset_is_mmio_only_and_pulses_grbm_then_srbm(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    config = dev_path(root) / "config"
+    pristine = config.read_bytes()
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root, ["softreset"])
+    assert code == 0
+    assert config.read_bytes() == pristine                           # no config write anywhere
+    writes = mmio_writes(log)
+    grbm = writes.index((0x8020, GRBM_BITS))
+    srbm = writes.index((0xE60, SRBM_BITS))
+    halt = writes.index((0x200, 0x80000000))
+    assert grbm < srbm < halt
+    assert writes[grbm + 1] == (0x8020, 0) and writes[srbm + 1] == (0xE60, 0)
+    assert writes[2] == (0x86D8, 0x15000000)                          # after the SMC state read, the quiesce
+    assert report["verdict"]["smc_running_after"] is False
+    assert report["witness_before"] == report["witness_after"] == {
+        "cp_stat": "0x00000000", "cpf_status": "0x00000000", "stalled1": "0x00000000",
+        "stalled2": "0x00000000", "stalled3": "0x00000000"}
+
+
+def test_softreset_refuses_a_dead_card(tmp_path):
+    root = build(tmp_path, "--mmio-dead")
+    code, report = tool(root, tmp_path / "o.json", "softreset")
+    assert code == 2 and "MMIO only" in report["refused"]
+
+
+# ---------------------------------------------------------------- baco
+
+class DictBar:
+    def __init__(self, values=None):
+        self.mem = dict(values or {})
+        self.writes = []
+
+    def rd(self, off):
+        return self.mem.get(off, 0)
+
+    def wr(self, off, val):
+        self.writes.append((off, val))
+        self.mem[off] = val
+
+
+def test_baco_engine_applies_each_command_and_names_a_failing_row():
+    hcr = load_tool()
+    row = lambda cmd, **kw: {"cmd": cmd, "mm": 0x80, "mm_name": "mmX", "mask": 0, "shift": 0,
+                             "timeout": 0, "val": 0, "mask_name": "m", **kw}   # noqa: E731
+    bar = DictBar({0x200: 0x18})                 # mm 0x80 is BAR5 byte 0x200
+    ok, info = hcr.baco_engine(bar, [
+        row("CMD_READMODIFYWRITE", mask=0xF0, val=0x5),     # (0x18 & ~0xF0) | 0x5 = 0x0D
+        row("CMD_WRITE", val=0x3, shift=4),                 # 0x30
+        row("CMD_WAITFOR", mask=0x30, val=0x30),            # satisfied at once
+        row("CMD_DELAY_MS", timeout=20),
+    ])
+    assert ok is True and info == {}
+    assert bar.writes == [(0x200, 0x0D), (0x200, 0x30)]
+    bar = DictBar({0x200: 0x18})
+    ok, info = hcr.baco_engine(bar, [row("CMD_WAITFOR", mask=0x40, val=0x40)])
+    assert ok is False and info["row"] == 0 and info["reg"] == "mmX"
+    assert info["expected"] == "0x40" and info["last_read"] == "0x00000018"
+    ok, info = hcr.baco_engine(bar, [row("CMD_BOGUS")])
+    assert ok is False and info["error"] == "unknown command"
+
+
+def test_baco_cycle_stops_bounded_at_the_bit_only_the_chip_sets(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, clock = inprocess(load_tool(), monkeypatch, capsys, root, ["baco"])
+    assert code == 0
+    assert report["in_baco_before"] is False and report["caps_before"]["fusestrap_px_capable"] is False
+    stages = report["stages"]
+    assert [(s["kind"], s["table"], s["ok"]) for s in stages] == [
+        ("enter", "gpio_tbl", True), ("enter", "enable_fb_req_rej_tbl", True),
+        ("enter", "use_bclk_tbl", True), ("enter", "turn_off_plls_tbl", True),
+        ("enter", "enter_baco_tbl", False)]
+    refusal = stages[-1]
+    assert refusal["row"] == 9 and refusal["reg"] == "mmBACO_CNTL"
+    assert "BACO_MODE" in refusal["mask_name"] and refusal["expected"] == "0x40"
+    assert report["verdict"]["baco_refused"] is True and report["verdict"]["failed_stage"] == "enter"
+    assert report["mmio_live_after"] is True and report["in_baco_after"] is False
+    assert dword(dev_path(root) / "resource5", 0x5394) == 0x0B      # rows 0 to 8: bits 0, 1, 3
+    assert dword(dev_path(root) / "config", 0x7C) == 0
+    assert all(round(s * 1000) in (1, 20, 50) for s in clock.slept)     # only the waits and gaps the tables carry
+    assert_command_restored(dev_path(root) / "config")
+
+
+def test_baco_exit_is_bounded_too(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, clock = inprocess(load_tool(), monkeypatch, capsys, root,
+                                         ["baco", "--baco-action", "exit"])
+    refusal = report["stages"][-1]
+    assert refusal["table"] == "exit_baco_tbl" and refusal["row"] == 4 and refusal["kind"] == "exit"
+    assert "PWRGOOD_BF" in refusal["mask_name"]
+    assert clock.slept.count(0.02) == 2                    # the regulator gap and the table's 20 ms
+    assert "left_baco" not in report["verdict"]
+    assert dword(dev_path(root) / "resource5", 0x5394) == 0x10
+
+
+def test_baco_refuses_a_dead_card(tmp_path):
+    root = build(tmp_path, "--mmio-dead")
+    code, report = tool(root, tmp_path / "o.json", "baco")
+    assert code == 2 and "BACO drives" in report["refused"]
+
+
+# ---------------------------------------------------------------- snap, unmark, diff
+
+def test_snap_mark_unmark_and_diff_judge_a_cleared_sentinel(tmp_path):
+    root = build(tmp_path)
+    res = dev_path(root) / "resource5"
+    ev = tmp_path / "ev"
+    ev.mkdir()
+    code, fresh = tool(root, ev / "fresh.json", "snap", "--regs", str(REGS), "--label", "fresh")
+    assert code == 0 and fresh["mmio_live"] is True and fresh["regs"]["SCRATCH_REG0"]["value"] == "0x00000000"
+    code, dirty = tool(root, ev / "pre.json", "snap", "--regs", str(REGS), "--mark", "--label", "pre")
+    assert code == 0 and dirty["regs"]["SCRATCH_REG0"]["marked"] is True
+    assert dirty["regs"]["BIOS_SCRATCH_7"].get("marked") is None       # read only, never marked
+    assert dword(res, 0x30100) == 0x5EED6F00 and dword(res, 0x5438) == 0x5EED0B1F
+    for off in (0x30100, 0x30104, 0x5438):                              # a reset that cleared them
+        put(res, off, 0)
+    code, after = tool(root, ev / "post.json", "snap", "--regs", str(REGS), "--label", "post")
+    assert code == 0 and after["regs"]["SCRATCH_REG0"]["value"] == "0x00000000"
+    code, unmark = tool(root, ev / "unmark.json", "unmark", "--regs", str(REGS), "--pre", str(ev / "pre.json"))
+    assert code == 0 and set(unmark["unmark"].values()) == {"not needed (now 0x00000000)"}
+    code, diff = tool(root, ev / "diff.json", "diff", "--fresh", str(ev / "fresh.json"),
+                      "--dirty", str(ev / "pre.json"), "--after", str(ev / "post.json"))
+    assert code == 0
+    assert diff["registers"]["SCRATCH_REG0"]["class"] == "cleared"
+    assert diff["registers"]["CP_RB0_WPTR"]["class"] == "no-signal"
+    assert diff["domains"]["gfx"] == "cleared" and diff["domains"]["bios_scratch"] == "no-evidence"
+
+
+def test_unmark_restores_a_sentinel_that_survived(tmp_path):
+    """The runbook's order: marked snap, the rung, the post snap, then unmark."""
+    root = build(tmp_path)
+    ev = tmp_path / "ev"
+    ev.mkdir()
+    code, _ = tool(root, ev / "pre.json", "snap", "--regs", str(REGS), "--mark")
+    assert dword(dev_path(root) / "resource5", 0x30100) == 0x5EED6F00
+    code, _ = tool(root, ev / "post.json", "snap", "--regs", str(REGS))          # no rung ran
+    code, unmark = tool(root, ev / "unmark.json", "unmark", "--regs", str(REGS), "--pre", str(ev / "pre.json"))
+    assert code == 0 and unmark["unmark"]["SCRATCH_REG0"] == "restored 0x00000000"
+    assert dword(dev_path(root) / "resource5", 0x30100) == 0
+    code, diff = tool(root, ev / "diff.json", "diff", "--fresh", str(ev / "pre.json"),
+                      "--dirty", str(ev / "pre.json"), "--after", str(ev / "post.json"))
+    assert diff["registers"]["SCRATCH_REG0"]["class"] == "kept" and diff["domains"]["gfx"] == "untouched"
+
+
+def test_snap_refuses_to_mark_a_dead_card(tmp_path):
+    root = build(tmp_path, "--mmio-dead")
+    code, report = tool(root, tmp_path / "o.json", "snap", "--regs", str(REGS), "--mark")
+    assert code == 2 and "--mark refused" in report["refused"]

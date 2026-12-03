@@ -1,0 +1,25 @@
+{
+  "_readme": "Byte offsets into BAR5. amdgpu headers give dword indices: multiply by 4. radeon cikd.h and sid.h give byte offsets: use as is. Every entry cites its header under src, and the same set is written up with each conversion shown in the host's plan/0011-amdgpu-vm-path/research/reset-gate/register-map.md. Sentinels ONLY on scratch-class registers with no hardware effect. snap refuses while any offset or SMC index is TODO.",
+  "regs": [
+    {"name": "CONFIG_MEMSIZE",   "domain": "bif",  "off": "0x5428", "src": "gfx_7_2_d.h mmCONFIG_MEMSIZE 0x150a x4"},
+    {"name": "BACO_CNTL",        "domain": "bif",  "off": "0x5394", "src": "bif_4_1_d.h mmBACO_CNTL 0x14e5 x4"},
+    {"name": "CC_BIF_BX_FUSESTRAP0", "domain": "bif",  "off": "0x535C", "src": "bif_4_1_d.h mmCC_BIF_BX_FUSESTRAP0 0x14d7 x4"},
+    {"name": "BIF_SCRATCH0",     "domain": "bif",  "off": "0x5438", "sentinel": "0x5EED0B1F", "src": "bif_4_1_d.h:37 mmBIF_SCRATCH0 0x150e x4"},
+    {"name": "BIOS_SCRATCH_7",   "domain": "bios_scratch", "off": "0x1740", "src": "bif_4_1_d.h:150 mmBIOS_SCRATCH_7 0x5d0 x4; read only, the VBIOS uses these (clean_baco_tbl zeroes it)"},
+    {"name": "BIOS_SCRATCH_3",   "domain": "bios_scratch", "off": "0x1730", "src": "bif_4_1_d.h:147 mmBIOS_SCRATCH_3 0x5cc x4; read only"},
+    {"name": "SMC_SYSCON_CLOCK_CNTL_0", "domain": "smc", "smc": "0x80000004", "src": "QEMU vfio_radeon_smc_is_running index, pci-quirks.c at pristine 11.1.3"},
+    {"name": "SMC_PC_C",         "domain": "smc",  "smc": "0x80000370", "src": "QEMU vfio_radeon_smc_is_running index"},
+    {"name": "SCRATCH_REG0",     "domain": "gfx",  "off": "0x30100", "sentinel": "0x5EED6F00", "src": "gfx_7_2_d.h mmSCRATCH_REG0 0xc040 x4"},
+    {"name": "SCRATCH_REG1",     "domain": "gfx",  "off": "0x30104", "sentinel": "0x5EED6F01", "src": "gfx_7_2_d.h:417 mmSCRATCH_REG1 0xc041 x4"},
+    {"name": "CP_ME_CNTL",       "domain": "gfx",  "off": "0x86D8", "src": "cikd.h byte address = gfx_7_2_d.h mmCP_ME_CNTL 0x21b6 x4; live-verified (the whole-RAM launch's halt)"},
+    {"name": "RLC_CNTL",         "domain": "gfx",  "off": "0xC300", "src": "cikd.h:1393 RLC_CNTL byte address"},
+    {"name": "CP_RB0_WPTR",      "domain": "gfx",  "off": "0xC114", "src": "gfx_7_2_d.h:214 mmCP_RB0_WPTR 0x3045 x4 = cikd.h:1312 CP_RB0_WPTR 0xC114"},
+    {"name": "GRBM_STATUS",      "domain": "gfx",  "off": "0x8010", "src": "cikd.h:1034 GRBM_STATUS byte address = gfx_7_2_d.h:787 mmGRBM_STATUS 0x2004 x4"},
+    {"name": "SRBM_STATUS",      "domain": "srbm", "off": "0xE50", "src": "cikd.h:453 and sid.h:332 SRBM_STATUS byte address"},
+    {"name": "SDMA0_GFX_RB_CNTL","domain": "sdma", "off": "0xD200", "src": "cikd.h:1980 SDMA0_GFX_RB_CNTL byte address = oss_2_0_d.h:246 mmSDMA0_GFX_RB_CNTL 0x3480 x4"},
+    {"name": "MC_VM_FB_LOCATION","domain": "mc",   "off": "0x2024", "src": "cikd.h:591 MC_VM_FB_LOCATION byte address"},
+    {"name": "VM_CONTEXT0_CNTL", "domain": "mc",   "off": "0x1410", "src": "cikd.h:510 VM_CONTEXT0_CNTL byte address"},
+    {"name": "IH_RB_CNTL",       "domain": "ih",   "off": "0x3E00", "src": "cikd.h:801 IH_RB_CNTL byte address"},
+    {"name": "CRTC_CONTROL",     "domain": "display", "off": "0x6E70", "src": "dce_8_0_d.h:333 mmCRTC_CONTROL 0x1b9c x4 at instance 0 (CRTC0_REGISTER_OFFSET is 0, amdgpu cikd.h:39) = evergreen_reg.h:233 EVERGREEN_CRTC_CONTROL 0x6e70; bit 0 is CRTC_MASTER_EN"}
+  ]
+}
