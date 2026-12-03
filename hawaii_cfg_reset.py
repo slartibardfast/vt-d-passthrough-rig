@@ -38,6 +38,15 @@ Modes
          display and MC-arbitration steps are replaced by the idle poll
          alone, on the argument that the quiesce runs under a guest driver
          that has already quiesced the display path. Not yet run.
+  softreset the reviewer's C1: the quiesce preamble, then radeon's GRBM
+         soft reset over the CP family bits (CP, RLC, GFX, CPF, CPC, CPG
+         at GRBM_SOFT_RESET 0x8020, a BAR5 byte address the campaign's own
+         host sample has read live), then the SMC halt, and no config write
+         anywhere. This is the MMIO-only reset a firmware hook could run,
+         and the question it answers is whether SeaBIOS needs BACO at all.
+         Witnesses: the wedge signature registers (CP_STAT, CPF_STATUS,
+         STALLED_STAT1/2/3) before and after, CONFIG_MEMSIZE, identity.
+         Not yet run on hardware.
 
 Sequence and index values follow QEMU hw/vfio/pci-quirks.c (vfio_radeon_reset,
 vfio_radeon_smc_is_running, vfio_radeon_set_gfx_only_reset).
@@ -1615,10 +1624,123 @@ def quiesce(bar, step):
     time.sleep(0.00005)   # the driver's udelay(50)
 
 
+
+# C1: the GRBM/SRBM soft-reset registers, radeon legacy byte addresses
+# (GRBM_SOFT_RESET 0x8020 is the exact address the campaign's host sample
+# read live). Bits from cikd.h:1076.
+S_GRBM_SOFT_RESET = 0x8020
+S_SOFT_RESET_CP = 1 << 0     # all CP blocks
+S_SOFT_RESET_RLC = 1 << 2
+S_SOFT_RESET_GFX = 1 << 16
+S_SOFT_RESET_CPF = 1 << 17   # the fetcher shared by gfx and compute
+S_SOFT_RESET_CPC = 1 << 18   # MEC1/2
+S_SOFT_RESET_CPG = 1 << 19   # PFP, ME, CE
+S_CP_STAT = 0x8680
+S_CP_CPF_STATUS = 0x821C
+S_STALLED1 = 0x8674
+S_STALLED2 = 0x8678
+S_STALLED3 = 0x8670
+
+
+def softreset_witness(bar, tag, rep):
+    w = {"cp_stat": "0x%08x" % bar.rd(S_CP_STAT),
+         "cpf_status": "0x%08x" % bar.rd(S_CP_CPF_STATUS),
+         "stalled1": "0x%08x" % bar.rd(S_STALLED1),
+         "stalled2": "0x%08x" % bar.rd(S_STALLED2),
+         "stalled3": "0x%08x" % bar.rd(S_STALLED3)}
+    rep[tag] = w
+    return w
+
+
+def softreset_mode(dev, a, rep, step):
+    """C1: quiesce, GRBM soft reset over the CP family, SMC halt, and no
+    config write. Restores COMMAND and power. The wedge signature clearing
+    is the pre-registered witness."""
+    old_ctl = dev.attr("power/control")
+    old_cmd = dev.cfg_read(PCI_COMMAND, 2)
+    rep["command_before"] = "0x%04x" % old_cmd
+    bar = None
+    code = 0
+    try:
+        if old_ctl != "on":
+            dev.set_attr("power/control", "on")
+            step("power/control set to on")
+            time.sleep(0.05)
+        rep["power_state_active"] = dev.attr("power_state")
+        if rep["power_state_active"] not in (None, "D0"):
+            rep["refused"] = "device not in D0 after power/control=on"
+            return 2
+        dev.cfg_write(PCI_COMMAND, 2, PCI_COMMAND_MEMORY)
+        step("COMMAND = MEMORY (bus master off)")
+        bar = Bar(os.path.join(dev.path, "resource5"))
+        memsize = bar.rd(CONFIG_MEMSIZE)
+        rep["config_memsize_before"] = "0x%08x" % memsize
+        if memsize in (0x00000000, 0xFFFFFFFF):
+            rep["refused"] = ("MMIO window not live (CONFIG_MEMSIZE 0x%08x); the "
+                              "soft reset needs a working chip, expected on a "
+                              "guest-initialised card." % memsize)
+            return 2
+
+        softreset_witness(bar, "before", rep)
+        quiesce(bar, step)
+
+        bits = (S_SOFT_RESET_CP | S_SOFT_RESET_RLC | S_SOFT_RESET_GFX |
+                S_SOFT_RESET_CPF | S_SOFT_RESET_CPC | S_SOFT_RESET_CPG)
+        tmp = bar.rd(S_GRBM_SOFT_RESET)
+        rep["grbm_soft_reset_before"] = "0x%08x" % tmp
+        bar.wr(S_GRBM_SOFT_RESET, tmp | bits)
+        (void_read,) = (bar.rd(S_GRBM_SOFT_RESET),)   # the driver's read-back
+        time.sleep(0.00005)                            # udelay(50)
+        tmp = bar.rd(S_GRBM_SOFT_RESET)
+        bar.wr(S_GRBM_SOFT_RESET, tmp & ~bits)
+        rep["grbm_soft_reset_after"] = "0x%08x" % bar.rd(S_GRBM_SOFT_RESET)
+        step("GRBM soft reset pulsed over the CP family (bits 0x%08x)" % bits)
+
+        # the SMC halt the quirk's tail runs after its own reset
+        bar.wr(SMC_IND_INDEX, SMC_SYSCON_RESET_CNTL)
+        bar.wr(SMC_IND_DATA, bar.rd(SMC_IND_DATA) | 1)
+        bar.wr(SMC_IND_INDEX, SMC_SYSCON_CLOCK_CNTL_0)
+        bar.wr(SMC_IND_DATA, bar.rd(SMC_IND_DATA) | 1)
+        step("SMC reset and clock disable (MMIO only, no config write)")
+
+        time.sleep(0.05)
+        after = softreset_witness(bar, "after", rep)
+        after_mem = bar.rd(CONFIG_MEMSIZE)
+        rep["config_memsize_after"] = "0x%08x" % after
+        rep["verdict"] = {
+            "memsize_live_after": after not in (0x00000000, 0xFFFFFFFF),
+            "cp_stat_cleared": after["cp_stat"] == "0x00000000",
+            "cpf_busy_cleared": (int(after["cpf_status"], 16) & 0x3) == 0,
+            "stalled_cleared": all(int(after["stalled%d" % i], 16) == 0
+                                   for i in (1, 2, 3)),
+        }
+        return code
+    except Exception as e:
+        rep["error"] = "%s: %s" % (type(e).__name__, e)
+        return 1
+    finally:
+        if bar is not None:
+            try:
+                bar.close()
+            except Exception as e:
+                rep["bar_close_error"] = str(e)
+        try:
+            dev.cfg_write(PCI_COMMAND, 2, old_cmd)
+            step("COMMAND restored to 0x%04x" % old_cmd)
+        except OSError as e:
+            rep["command_restore_error"] = str(e)
+        if old_ctl is not None and old_ctl != "on":
+            try:
+                dev.set_attr("power/control", old_ctl)
+                step("power/control restored to " + old_ctl)
+            except OSError as e:
+                rep["power_restore_error"] = str(e)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=["probe", "reset", "baco"])
+    ap.add_argument("mode", choices=["probe", "reset", "baco", "softreset"])
     ap.add_argument("--bdf", default="0000:02:00.0")
     ap.add_argument("--scratch0", type=lambda x: int(x, 0), default=0x30100,
                     help="byte offset of SCRATCH_REG0 in BAR5 (mmSCRATCH_REG0 dword "
@@ -1714,6 +1836,11 @@ def main():
         if a.mode == "probe":
             return
 
+        if a.mode == "softreset":
+            scode = softreset_mode(dev, a, rep, step)
+            rep["softreset_note"] = ("C1 draft: quiesce + GRBM soft reset + SMC halt, "
+                                     "no config write; unrun")
+            finish(scode)
         if a.mode == "baco":
             bcode = baco_mode(dev, a, rep, step)
             rep["baco_mode_note"] = ("engine port of common_baco.c; tables "
