@@ -27,6 +27,17 @@ Modes
          the ffff hard stop, and a live MMIO window requirement
          (CONFIG_MEMSIZE nonzero and not ffffffff), because BACO drives the
          chip's clock and power state machines. Not yet run on hardware.
+  quiesce the engine-halt preamble radeon's cik_gpu_pci_config_reset runs
+         before its config reset (cik.c:5136): CP ME, PFP and CE halt,
+         MEC ME1 and ME2 halt, both SDMA engines halted, RLC stopped with
+         its GUI idle interrupts off and the SERDES busy waits bounded,
+         then an MC-idle poll on SRBM_STATUS. With --quiesce the reset mode
+         runs this preamble before the sentinel and the 0x7c write.
+         Recorded deltas from radeon: cik_fini_cg and cik_fini_pg (clock and
+         power gating teardown) are not ported, and evergreen_mc_stop's
+         display and MC-arbitration steps are replaced by the idle poll
+         alone, on the argument that the quiesce runs under a guest driver
+         that has already quiesced the display path. Not yet run.
 
 Sequence and index values follow QEMU hw/vfio/pci-quirks.c (vfio_radeon_reset,
 vfio_radeon_smc_is_running, vfio_radeon_set_gfx_only_reset).
@@ -1537,6 +1548,73 @@ def baco_mode(dev, a, rep, step):
                 rep["power_restore_error"] = str(e)
 
 
+
+# radeon's cik_gpu_pci_config_reset preamble (cik.c:5136), in the radeon
+# legacy byte-address convention, which this campaign has live-verified as
+# the BAR5 byte offset (CP_ME_CNTL 0x86D8 halted the ME in the whole-RAM
+# launch; CP_RB0_BASE 0xC100 reads the ring base).
+Q_CP_ME_CNTL = 0x86D8
+Q_CP_ME_HALT = (1 << 28) | (1 << 26) | (1 << 24)   # ME, PFP, CE
+Q_CP_MEC_CNTL = 0x8234
+Q_MEC_HALTS = (1 << 30) | (1 << 28)                # ME1, ME2
+Q_SDMA0_ME_CNTL = 0xD048
+Q_SDMA1_ME_CNTL = 0xD848                           # + SDMA1_REGISTER_OFFSET 0x800
+Q_SDMA_HALT = 1 << 0
+Q_RLC_CNTL = 0xC300
+Q_CP_INT_CNTL_RING0 = 0xC1A8
+Q_GUI_IDLE_INTS = (1 << 19) | (1 << 20)            # CNTX_BUSY, CNTX_EMPTY
+Q_GRBM_GFX_INDEX = 0x30800
+Q_BROADCAST_ALL = (1 << 30) | (1 << 29) | (1 << 31)  # INSTANCE, SH, SE
+Q_SELECT_ONE = (1 << 30)                            # INSTANCE_BROADCAST_WRITES
+Q_RLC_SERDES_CU_MASTER_BUSY = 0xC484
+Q_RLC_SERDES_NONCU_MASTER_BUSY = 0xC488
+Q_NONCU_MASK = 0x0000FFFF | (1 << 16) | (1 << 17) | (1 << 18)
+Q_SRBM_STATUS = 0xE50     # radeon sid.h:332, MC idle bits 12:8
+
+
+def quiesce(bar, step):
+    """radeon's engine-halt preamble, bounded waits throughout. Scope is the
+    reviewer's list: the four engine-halt groups and the MC-idle poll."""
+    bar.wr(Q_CP_ME_CNTL * 1 if False else Q_CP_ME_CNTL, Q_CP_ME_HALT)
+    step("CP_ME_CNTL: ME, PFP and CE halted")
+    bar.wr(Q_CP_MEC_CNTL, Q_MEC_HALTS)
+    step("CP_MEC_CNTL: ME1 and ME2 halted")
+    for name, off in (("SDMA0", Q_SDMA0_ME_CNTL), ("SDMA1", Q_SDMA1_ME_CNTL)):
+        tmp = bar.rd(off)
+        bar.wr(off, tmp | Q_SDMA_HALT)
+        step("%s ME_CNTL halted (was 0x%08x)" % (name, tmp))
+    bar.wr(Q_RLC_CNTL, 0)
+    step("RLC_CNTL: RLC stopped")
+    tmp = bar.rd(Q_CP_INT_CNTL_RING0)
+    bar.wr(Q_CP_INT_CNTL_RING0, tmp & ~Q_GUI_IDLE_INTS)
+    step("CP GUI idle interrupts disabled")
+    # cik_wait_for_rlc_serdes: per SE and SH, wait for the CU master idle,
+    # then the non-CU masters with everything selected. Hawaii: 4 SE, 2 SH
+    # (the driver's own config for this ASIC family).
+    busy_seen = 0
+    for se in range(4):
+        for sh in range(2):
+            bar.wr(Q_GRBM_GFX_INDEX, Q_SELECT_ONE | (sh << 8) | (se << 16))
+            for _ in range(1000):
+                if bar.rd(Q_RLC_SERDES_CU_MASTER_BUSY) == 0:
+                    break
+                busy_seen += 1
+    bar.wr(Q_GRBM_GFX_INDEX, Q_BROADCAST_ALL)
+    for _ in range(1000):
+        if (bar.rd(Q_RLC_SERDES_NONCU_MASTER_BUSY) & Q_NONCU_MASK) == 0:
+            break
+        busy_seen += 1
+    bar.wr(Q_GRBM_GFX_INDEX, 0)   # the driver restores the default index
+    step("RLC serdes idle (waits hit %d times)" % busy_seen)
+    for _ in range(1000):
+        if (bar.rd(Q_SRBM_STATUS) & 0x1F00) == 0:
+            step("MC idle")
+            break
+    else:
+        step("MC idle poll timed out (radeon warns and continues)")
+    time.sleep(0.00005)   # the driver's udelay(50)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1547,6 +1625,8 @@ def main():
                          "0xc040 x4 on CIK); confirm against gfx_7_0_d.h")
     ap.add_argument("--force", action="store_true",
                     help="reset even if the SMC is not running (QEMU would skip)")
+    ap.add_argument("--quiesce", action="store_true",
+                    help="run radeon's engine-halt preamble before the reset")
     ap.add_argument("--baco-action", choices=["cycle", "enter", "exit"],
                     default="cycle")
     ap.add_argument("--no-smc-halt", action="store_true",
@@ -1626,6 +1706,8 @@ def main():
             return
 
         before = snapshot(bar, offs)
+        rep["fusestrap_px_capable"] = bool(bar.rd(0x14D7 * 4) & 0x2)
+        rep["fusestrap_cc_bif_bx"] = "0x%08x" % bar.rd(0x14D7 * 4)
         rep["before"] = hexify(before)
         if before["config_memsize"] == 0xFFFFFFFF:
             step("BAR5 reads 0xffffffff before any reset: MMIO not decoding")
@@ -1641,6 +1723,8 @@ def main():
             rep["skipped"] = "SMC not running; QEMU would skip (vfio_quirk_ati_bonaire_reset_no_smc). Use --force to test the reset anyway."
             return
 
+        if a.quiesce:
+            quiesce(bar, step)
         bar.wr(a.scratch0, SENTINEL)
         rep["sentinel_readback"] = "0x%08x" % bar.rd(a.scratch0)
 
