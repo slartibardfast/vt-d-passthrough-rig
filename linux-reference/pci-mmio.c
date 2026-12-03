@@ -191,7 +191,10 @@ static void sem_snapshot(volatile uint8_t *bar, const char *name, int vram_ok)
      * meaningful; the bit's field on CIK is recorded unverified in this campaign. */
     if (vram_ok && vbar) {
         uint32_t wb_lo = rd(bar, NP_RPTR_WB_LO), wb_hi = rd(bar, NP_RPTR_WB_HI);
-        printf("%s rptr_wb_cntl 0x%08x\n", name, rd(bar, SEM_CNTL) & 0x20000000u ? 1u : 0u);
+        /* enable bit read corrected the same day it was deployed: CP_RB0_CNTL's
+         * RB_RPTR_WR_ENA is bit 31 (0x80000000) per gfx_7_2_sh_mask.h:1057; an earlier
+         * revision printed bit 29 and must not be read as an enable verdict */
+        printf("%s rptr_wb_ena %d\n", name, rd(bar, SEM_CNTL) & 0x80000000u ? 1 : 0);
         printf("%s rptr_wb_lo 0x%08x\n", name, wb_lo);
         printf("%s rptr_wb_hi 0x%08x\n", name, wb_hi);
         if (wb_lo < vlast - 0x10)
