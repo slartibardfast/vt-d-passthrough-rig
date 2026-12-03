@@ -194,6 +194,23 @@ printf 'qemu-argv: %s\n' "${QEMU[*]}"
 printf 'run directory: %s\n' "$RUN"
 [ "$DRY" = 1 ] && { printf 'dry run: nothing started\n'; exit 0; }
 
+# THP handling, the clause the November rig carried and the refactor lost (plan/0011 launch G/H).
+# With THP=always, this host kernel's VFIO domain PTEs for THP-backed guest RAM are rejected by
+# VT-d (DMAR reason 0x0c, non-zero reserved fields in PTE) and every CP DMA read is dropped: the
+# wedge of thirty launches. Guest RAM must not be THP-backed while the VM runs. The setting is
+# saved and restored on every exit path.
+THP=/sys/kernel/mm/transparent_hugepage/enabled
+THP_SAVED=$(sed -E 's/.*\[([a-z]+)\].*/\1/' "$THP" 2>/dev/null || echo unknown)
+if [ "$THP_SAVED" != never ] && [ -w "$THP" ]; then
+  printf 'never\n' > "$THP" && printf 'thp: saved=%s set=never\n' "$THP_SAVED"
+  trap 'printf "%s\n" "$THP_SAVED" > "$THP" 2>/dev/null || true' EXIT
+elif [ "$THP_SAVED" != never ]; then
+  sudo sh -c "printf 'never\n' > $THP" && printf 'thp: saved=%s set=never (sudo)\n' "$THP_SAVED"
+  trap 'sudo sh -c "printf \x27%s\n\x27 $THP_SAVED > $THP" || true' EXIT
+else
+  printf 'thp: already never, restoring afterwards is skipped\n'
+fi
+
 mkdir -p "$RUN"
 if [ "$OVMF" = 1 ]; then
   cp -f /usr/share/edk2/x64/OVMF_VARS.4m.fd "$RUN/OVMF_VARS.fd" || { printf 'missing OVMF variable store\n' >&2; exit 1; }
