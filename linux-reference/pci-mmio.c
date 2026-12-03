@@ -165,6 +165,7 @@ static void sem_snapshot(volatile uint8_t *bar, const char *name, int vram_ok)
         { "rb_rptr", SEM_RPTR },
         { "rb_wptr", SEM_WPTR },
         { "scratch0", 0x30100 }, { "scratch1", 0x30104 }, { "scratch2", 0x30108 },
+        { "cpf_status", 0x821C },
     };
     uint32_t base_reg = rd(bar, 0xC100);   /* mmCP_RB0_BASE: dword unit in the low 28 */
     uint32_t gpu = base_reg << 8;
@@ -196,6 +197,10 @@ static int sem_wait(volatile uint8_t *bar, long ms)
         { NP_WSEM_LO, "np_waitsem_lo" }, { NP_WSEM_HI, "np_waitsem_hi" },
         { NP_EOP_A_LO, "np_eop_addr_lo" }, { NP_EOP_A_HI, "np_eop_addr_hi" },
         { NP_EOP_D_LO, "np_eop_data_lo" }, { NP_EOP_D_HI, "np_eop_data_hi" },
+        { 0x821C, "cpf_status" }, /* bit 9 (0x200): OUTSTANDING_READ_TAGS. A flip across
+                                     the WPTR doorbell means CP reads are issued and lost;
+                                     a persistent clear favours the fetcher holding the
+                                     door without issuing (addendum seven) */
     };
     uint32_t cur[sizeof(watch) / sizeof(watch[0])];
     struct timespec ts = { 0, 100000 }; /* 100 us between rounds */
