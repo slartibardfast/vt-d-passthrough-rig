@@ -206,7 +206,9 @@ if [ "$THP_SAVED" != never ] && [ -w "$THP" ]; then
   trap 'printf "%s\n" "$THP_SAVED" > "$THP" 2>/dev/null || true' EXIT
 elif [ "$THP_SAVED" != never ]; then
   sudo sh -c "printf 'never\n' > $THP" && printf 'thp: saved=%s set=never (sudo)\n' "$THP_SAVED"
-  trap 'sudo sh -c "printf \x27%s\n\x27 $THP_SAVED > $THP" || true' EXIT
+  # echo piped through tee: an earlier form put printf escapes inside this single-quoted
+  # string, where the shell strips them before printf runs, so the restore wrote garbage.
+  trap 'echo "$THP_SAVED" | sudo tee "$THP" >/dev/null || true' EXIT
 else
   printf 'thp: already never, restoring afterwards is skipped\n'
 fi
