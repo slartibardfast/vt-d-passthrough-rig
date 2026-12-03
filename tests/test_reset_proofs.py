@@ -37,46 +37,25 @@ def test_session_falls_between_the_boot_timestamps():
     assert chs.host_session(datetime.datetime(2026, 11, 1), boots)[0] is None
 
 
-def reset_evidence(tmp_path, write, first, guest):
-    text = ["run linux-reference-20261202T100000Z", write,
-            "trace vfio_quirk_ati_bonaire_reset_recovered radeon290x first=%s usec=40" % first]
-    text += ["guest dmesg [   4.0] amdgpu: ring gfx test failed (-110)."] if guest == "ring-failed" else []
-    text += ["guest dmesg [   9.0] amdgpu 0000:04:00.0: amdgpu: Initialized amdgpu."] if guest == "ring-passed" else []
-    p = tmp_path / "reset.txt"
-    p.write_text("\n".join(text) + "\n")
-    return p
+def test_usage_requires_a_session_directory():
+    r = run("check-reset-proof.py")
+    assert r.returncode == 2 and "Usage: check-reset-proof.py <session-evidence-dir>" in r.stderr
 
 
-def reference(tmp_path, guest):
-    p = tmp_path / "ref.txt"
-    p.write_text("guest dmesg [   4.0] amdgpu: ring gfx test failed (-110).\n" if guest == "ring-failed" else "")
-    return p
+def test_a_missing_directory_fails(tmp_path):
+    r = run("check-reset-proof.py", tmp_path / "no-such-session")
+    assert r.returncode == 1 and "not a session evidence directory" in r.stdout
 
 
-WRITE = "trace vfio_quirk_ati_bonaire_reset_write radeon290x reset ret=4 errno=0"
+def test_a_session_without_sums_is_named(tmp_path):
+    (tmp_path / "qemu-sequence").mkdir()
+    r = run("check-reset-proof.py", tmp_path)
+    assert r.returncode == 1 and "note: no SHA256SUMS" in r.stdout
+    assert "FAIL no reset trial in the session directory" in r.stdout
 
-
-def test_reset_proves_when_the_card_entered_reset_and_the_stage_matches(tmp_path):
-    r = run("check-reset-proof.py", reset_evidence(tmp_path, WRITE, "0xffffffff", "ring-failed"),
-            reference(tmp_path, "ring-failed"))
-    assert r.returncode == 0, r.stdout
-
-
-def test_reset_fails_when_the_first_read_was_valid(tmp_path):
-    r = run("check-reset-proof.py", reset_evidence(tmp_path, WRITE, "0x40000000", "ring-failed"),
-            reference(tmp_path, "ring-failed"))
-    assert r.returncode == 1 and "did not enter reset" in r.stdout
-
-
-def test_reset_fails_when_the_write_did_not_reach_the_card(tmp_path):
-    r = run("check-reset-proof.py",
-            reset_evidence(tmp_path, "trace vfio_quirk_ati_bonaire_reset_write radeon290x reset ret=-1 errno=13",
-                           "0xffffffff", "ring-failed"),
-            reference(tmp_path, "ring-failed"))
-    assert r.returncode == 1 and "did not reach" in r.stdout
-
-
-def test_reset_fails_when_the_stage_differs(tmp_path):
-    r = run("check-reset-proof.py", reset_evidence(tmp_path, WRITE, "0xffffffff", "no-guest"),
-            reference(tmp_path, "ring-failed"))
-    assert r.returncode == 1 and "another stage" in r.stdout
+# The checker's former interface judged a QEMU trace file against the all-ones
+# first-read criterion; the operator reworded the criterion to the fingerprint proof
+# (the 2026-12-03 depth sessions measured that no all-ones read occurs on this card),
+# and the interface became a session evidence directory. The trace-file fixtures and
+# their four tests retired with that interface; the session-directory rules live in
+# tests/test_reset_proof.py.
