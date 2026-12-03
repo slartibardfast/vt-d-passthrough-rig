@@ -117,6 +117,9 @@ static int dumpro(volatile uint8_t *bar, uint32_t addr_reg, uint32_t data_reg, c
 #define NP_EOP_A_HI   0x30004u /* idx 0x001: CP_EOP_DONE_ADDR_HI */
 #define NP_EOP_D_LO   0x30008u /* idx 0x002: CP_EOP_DONE_DATA_LO */
 #define NP_EOP_D_HI   0x3000Cu /* idx 0x003: CP_EOP_DONE_DATA_HI */
+#define NP_RPTR_WB_LO  0xC10Cu /* CP_RB0_RPTR_ADDR: where the CP writes back RPTR, if enabled
+                                  (host evidence: healthy card 0x00001040 / hi 0x000000FF) */
+#define NP_RPTR_WB_HI  0xC110u
 
 static volatile uint8_t *vbar;
 static size_t vlast;
@@ -171,6 +174,7 @@ static void sem_snapshot(volatile uint8_t *bar, const char *name, int vram_ok)
         { "rb_wptr", SEM_WPTR },
         { "scratch0", 0x30100 }, { "scratch1", 0x30104 }, { "scratch2", 0x30108 },
         { "cpf_status", 0x821C },
+        { "np_rptr_wb_lo", NP_RPTR_WB_LO }, { "np_rptr_wb_hi", NP_RPTR_WB_HI },
     };
     uint32_t base_reg = rd(bar, 0xC100);   /* mmCP_RB0_BASE: dword unit in the low 28 */
     uint32_t gpu = base_reg << 8;
@@ -181,6 +185,20 @@ static void sem_snapshot(volatile uint8_t *bar, const char *name, int vram_ok)
     if (vram_ok && vbar && gpu + 0x10 < vlast)
         for (uint32_t i = 0; i < 4; i++)
             printf("%s vram_%08x 0x%08x\n", name, gpu + i * 4, vrd(gpu + i * 4));
+    /* The RPTR writeback location: a nonzero word here while rb_rptr names a moved
+     * pointer is direct proof that a CP-originated write reaches VRAM. Attribution
+     * caveat printed: only RB0_CNTL's RB_RPTR_WR_ENA bit (0x20000000) makes a zero
+     * meaningful; the bit's field on CIK is recorded unverified in this campaign. */
+    if (vram_ok && vbar) {
+        uint32_t wb_lo = rd(bar, NP_RPTR_WB_LO), wb_hi = rd(bar, NP_RPTR_WB_HI);
+        printf("%s rptr_wb_cntl 0x%08x\n", name, rd(bar, SEM_CNTL) & 0x20000000u ? 1u : 0u);
+        printf("%s rptr_wb_lo 0x%08x\n", name, wb_lo);
+        printf("%s rptr_wb_hi 0x%08x\n", name, wb_hi);
+        if (wb_lo < vlast - 0x10)
+            printf("%s vram_wb_%08x 0x%08x\n", name, wb_lo, vrd(wb_lo));
+        else
+            printf("%s vram_wb_unmapped 1\n", name);
+    }
     fflush(stdout);
 }
 
@@ -203,6 +221,7 @@ static int sem_wait(volatile uint8_t *bar, long ms)
         { NP_WSEM_LO, "np_waitsem_lo" }, { NP_WSEM_HI, "np_waitsem_hi" },
         { NP_EOP_A_LO, "np_eop_addr_lo" }, { NP_EOP_A_HI, "np_eop_addr_hi" },
         { NP_EOP_D_LO, "np_eop_data_lo" }, { NP_EOP_D_HI, "np_eop_data_hi" },
+        { NP_RPTR_WB_LO, "np_rptr_wb_lo" }, { NP_RPTR_WB_HI, "np_rptr_wb_hi" },
         { 0x821C, "cpf_status" }, /* bit 9 (0x200): OUTSTANDING_READ_TAGS. A flip across
                                      the WPTR doorbell means CP reads are issued and lost;
                                      a persistent clear favours the fetcher holding the
