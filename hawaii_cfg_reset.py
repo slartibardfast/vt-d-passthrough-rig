@@ -54,6 +54,19 @@ Hardware modes (touch the card):
            back and clears the enable bit. The SMC guard is the gfx scope's:
            it skips when the SMC is not running unless --force. Depth is
            judged by snap/diff around the trial, as for every rung.
+  mirror-write  the write side of the mirror, with the function selector
+           set explicitly (the pre-registration of 2026-12-03, trial B):
+           writes MM_CFGREGS_CNTL 0x8 (MM_WR_TO_CFG_EN set, MM_CFG_FUNC_SEL
+           written 0) and reads the CNTL back at once, then repeats the
+           Interrupt Line write through MMIO 0x403C as a dword, a halfword
+           and a byte, each with a config readback and an MMIO readback at
+           the written width, then restores the IL dword and the CNTL and
+           verifies both from both sides.
+  smc-halt  vfio_radeon_reset's tail alone: reads the SMC's indirect reset
+           and clock registers, runs the halt (SMC_SYSCON_RESET_CNTL |= 1,
+           then SMC_SYSCON_CLOCK_CNTL_0 |= 1, MMIO only, no config write),
+           and reads the SMC state before and after. The order trial's
+           first step (the pre-registration of 2026-12-03, trial C).
 
 Offline mode (no hardware):
   diff     --fresh F --dirty D --after A: per-register and per-domain verdict
@@ -231,6 +244,18 @@ class Bar:
     def close(self):
         self.mm.close()
         os.close(self.fd)
+
+    def rd16(self, off):
+        return ctypes.c_uint16.from_buffer(self.mm, off).value
+
+    def wr16(self, off, val):
+        ctypes.c_uint16.from_buffer(self.mm, off).value = val & 0xFFFF
+
+    def rd8(self, off):
+        return ctypes.c_uint8.from_buffer(self.mm, off).value
+
+    def wr8(self, off, val):
+        ctypes.c_uint8.from_buffer(self.mm, off).value = val & 0xFF
 
 
 def vfio_holders(root, dev):
@@ -621,6 +646,90 @@ def mode_mirror_reset(a, rep):
                           "ffffffff_window_seen": rep["poll"]["ffffffff_reads"] > 0,
                           "mmio_live_after": live_after,
                           "note": "depth is judged by snap/diff, not by this window"}
+    run_hw(a, rep, body)
+
+
+def mode_mirror_write(a, rep):
+    def body(dev, bar):
+        if not rep["mmio_live"]:
+            raise Refused("BAR5 not live: the mirror write test is MMIO")
+        m = rep["mirror_write"] = {}
+        before_cfg = dev.cfg(0x3C, 4)
+        before_mmio = bar.rd(MM_MIRROR_BASE + 0x3C)
+        cntl_before = bar.rd(MM_CFGREGS_CNTL) & 0xFFFFFFFF
+        m["before"] = {"config_3c": hx(before_cfg), "mmio_403c": hx(before_mmio),
+                       "mm_cfgregs_cntl": hx(cntl_before)}
+        bar.wr(MM_CFGREGS_CNTL, 0x8)
+        m["cntl_readback_after_0x8"] = hx(bar.rd(MM_CFGREGS_CNTL) & 0xFFFFFFFF)
+        step(rep, "MM_CFGREGS_CNTL written 0x8 and read back at once")
+        results = []
+        for name, width, marker in (("dword", 4, 0x5A), ("halfword", 2, 0xA6),
+                                    ("byte", 1, 0x77)):
+            cfg_now = dev.cfg(0x3C, 4)
+            low_mask = (1 << (width * 8)) - 1
+            if width == 4:
+                value = ((cfg_now & ~0xFF) | marker) & 0xFFFFFFFF
+                bar.wr(MM_MIRROR_BASE + 0x3C, value)
+                mmio_after = bar.rd(MM_MIRROR_BASE + 0x3C)
+            elif width == 2:
+                value = ((cfg_now & 0xFFFF & ~0xFF) | marker) & 0xFFFF
+                bar.wr16(MM_MIRROR_BASE + 0x3C, value)
+                mmio_after = bar.rd16(MM_MIRROR_BASE + 0x3C)
+            else:
+                value = marker
+                bar.wr8(MM_MIRROR_BASE + 0x3C, value)
+                mmio_after = bar.rd8(MM_MIRROR_BASE + 0x3C)
+            cfg_after = dev.cfg(0x3C, 4)
+            low = value & low_mask
+            entry = {
+                "width": name,
+                "written": "0x%0*x" % (width * 2, value),
+                "config_after": hx(cfg_after),
+                "mmio_after": hx(mmio_after),
+                "delivered": bool((cfg_after & low_mask) == low),
+                "mmio_reflects": bool((mmio_after & low_mask) == low),
+                "other_lanes_kept": bool(
+                    (cfg_after & ~low_mask) == (cfg_now & ~low_mask)),
+            }
+            results.append(entry)
+            step(rep, "%s write at 0x403C: config %s, mmio %s" %
+                 (name, entry["config_after"], entry["mmio_after"]))
+        m["writes"] = results
+        bar.wr(MM_MIRROR_BASE + 0x3C, before_cfg & 0xFFFFFFFF)
+        step(rep, "the IL dword restored through the mirror")
+        bar.wr(MM_CFGREGS_CNTL, cntl_before)
+        m["enable_cleared"] = bool(
+            (bar.rd(MM_CFGREGS_CNTL) & 0xFFFFFFFF) == cntl_before)
+        m["il_restored_config"] = bool(dev.cfg(0x3C, 4) == before_cfg)
+        m["il_restored_mmio"] = bool(
+            bar.rd(MM_MIRROR_BASE + 0x3C) == (before_cfg & 0xFFFFFFFF))
+        step(rep, "MM_CFGREGS_CNTL restored; both readbacks verify")
+        m["verdict"] = {
+            "cntl_readback_after_0x8": m["cntl_readback_after_0x8"],
+            "delivered": {r["width"]: r["delivered"] for r in results},
+            "mmio_reflects": {r["width"]: r["mmio_reflects"] for r in results},
+            "il_restored_config": m["il_restored_config"],
+            "il_restored_mmio": m["il_restored_mmio"],
+            "enable_cleared": m["enable_cleared"]}
+    run_hw(a, rep, body)
+
+
+def mode_smc_halt(a, rep):
+    def body(dev, bar):
+        if not rep["mmio_live"]:
+            raise Refused("BAR5 not live: the SMC halt is MMIO only")
+        rep["smc_before"] = smc_state(bar)
+        rep["reset_cntl_before"] = hx(bar.smc_rd(SMC_SYSCON_RESET_CNTL))
+        rep["clock_cntl_before"] = hx(bar.smc_rd(SMC_SYSCON_CLOCK_CNTL_0))
+        smc_halt(bar)
+        step(rep, "SMC reset and clock disable (vfio_radeon_reset's tail, MMIO only)")
+        time.sleep(0.05)
+        rep["smc_after"] = smc_state(bar)
+        rep["verdict"] = {
+            "smc_running_before": rep["smc_before"]["smc_running"],
+            "smc_running_after": rep["smc_after"]["smc_running"],
+            "clock_cntl_0_after": rep["smc_after"]["smc_clock_cntl_0"],
+            "pc_after": rep["smc_after"]["smc_pc_c"]}
     run_hw(a, rep, body)
 
 
@@ -2049,7 +2158,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["probe", "reset", "softreset", "baco", "snap", "unmark",
-                                     "diff", "mirror-probe", "mirror-reset"])
+                                     "diff", "mirror-probe", "mirror-reset", "mirror-write",
+                                     "smc-halt"])
     ap.add_argument("--bdf", default="0000:02:00.0")
     ap.add_argument("--regs", help="register list JSON (snap, unmark)")
     ap.add_argument("--mark", action="store_true", help="snap: write sentinels after reading")
@@ -2073,7 +2183,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--sysfs-root", default="/", help=argparse.SUPPRESS)
     a = ap.parse_args()
-    rep = {"tool": "hawaii_cfg_reset.py v2.2", "mode": a.mode, "bdf": a.bdf, "label": a.label,
+    rep = {"tool": "hawaii_cfg_reset.py v2.3", "mode": a.mode, "bdf": a.bdf, "label": a.label,
            "time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "kernel": os.uname().release, "steps": []}
     code = 0
@@ -2087,7 +2197,8 @@ def main():
         {"probe": mode_probe, "reset": mode_reset, "softreset": mode_softreset,
          "baco": mode_baco, "snap": mode_snap, "unmark": mode_unmark,
          "diff": mode_diff, "mirror-probe": mode_mirror_probe,
-         "mirror-reset": mode_mirror_reset}[a.mode](a, rep)
+         "mirror-reset": mode_mirror_reset, "mirror-write": mode_mirror_write,
+         "smc-halt": mode_smc_halt}[a.mode](a, rep)
         if "STOP" in rep:
             code = 3
     except Refused as e:
