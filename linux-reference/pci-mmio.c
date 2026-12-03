@@ -232,12 +232,18 @@ static int sem_wait(volatile uint8_t *bar, long ms)
     };
     uint32_t cur[sizeof(watch) / sizeof(watch[0])];
     struct timespec ts = { 0, 100000 }; /* 100 us between rounds */
-    long t0;
+    long t0, t_wb = 0;
+    int wb_live = vbar != NULL;
+    uint32_t wb_addr = 0, wb_cur = 0;
 
     signal(SIGTERM, onterm);
     signal(SIGINT, onterm);
     for (unsigned i = 0; i < sizeof(watch) / sizeof(watch[0]); i++)
         cur[i] = rd(bar, watch[i].off);
+    if (wb_live) {
+        wb_addr = rd(bar, NP_RPTR_WB_LO);
+        wb_cur = wb_addr < vlast - 0x10 ? vrd(wb_addr) : 0;
+    }
     t0 = now_us();
     while (!stop_seen && (now_us() - t0) < ms * 1000L) {
         for (unsigned i = 0; i < sizeof(watch) / sizeof(watch[0]); i++) {
@@ -247,6 +253,17 @@ static int sem_wait(volatile uint8_t *bar, long ms)
                 fflush(stdout);
                 cur[i] = v;
             }
+        }
+        /* addendum eight's discriminator: timestamp the writeback word's flip against the
+         * enable-window lines already emitted by the same loop */
+        if (wb_live && wb_addr < vlast - 0x10 && (now_us() - t_wb) >= 1000) {
+            uint32_t v = vrd(wb_addr);
+            if (v != wb_cur) {
+                printf("semchg %ld vram_wb_%08x 0x%08x\n", now_us() - t0, wb_addr, v);
+                fflush(stdout);
+                wb_cur = v;
+            }
+            t_wb = now_us();
         }
         nanosleep(&ts, NULL);
     }
@@ -289,6 +306,7 @@ int main(int argc, char **argv)
         if (strcmp(argv[4], "-")) vmap(argv[4]);
         sem_snapshot(bar, argv[3], vbar != NULL);
     } else if (!strcmp(argv[2], "waitsem") && argc == 5) {
+        if (strcmp(argv[4], "-")) vmap(argv[4]);
         sem_wait(bar, strtol(argv[3], NULL, 0));
     } else {
         fprintf(stderr, "usage: pci-mmio RESOURCE r OFF | w OFF VAL | meram N | pfp N"

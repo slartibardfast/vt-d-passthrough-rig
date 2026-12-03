@@ -65,7 +65,7 @@ M() { /usr/bin/pci-mmio $G/resource5 "$@"; }
 # (plan/0011/research/cp-microcode/handler-report.md addendum four).
 WPID=""
 if [ -n "$G" ] && [ -x /usr/bin/pci-mmio ]; then
-  M waitsem 9000 - > /run/sem-changes.txt 2>&1 &
+  M waitsem 9000 "$G" > /run/sem-changes.txt 2>&1 &
   WPID=$!
 fi
 # On this kernel line radeon refuses Sea Islands by default whenever amdgpu is built with CIK
