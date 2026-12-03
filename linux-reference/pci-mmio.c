@@ -240,12 +240,21 @@ static int sem_wait(volatile uint8_t *bar, long ms)
     signal(SIGINT, onterm);
     for (unsigned i = 0; i < sizeof(watch) / sizeof(watch[0]); i++)
         cur[i] = rd(bar, watch[i].off);
-    if (wb_live) {
-        wb_addr = rd(bar, NP_RPTR_WB_LO);
-        wb_cur = wb_addr < vlast - 0x10 ? vrd(wb_addr) : 0;
-    }
+    /* launch E lesson: the address pair reads zero when the catch starts (before the
+     * driver's resume), so it must be re-read every round, not captured once */
+    wb_addr = rd(bar, NP_RPTR_WB_LO);
+    if (wb_live && wb_addr < vlast - 0x10)
+        wb_cur = vrd(wb_addr);
     t0 = now_us();
     while (!stop_seen && (now_us() - t0) < ms * 1000L) {
+        uint32_t addr_now = rd(bar, NP_RPTR_WB_LO);
+        if (addr_now != wb_addr) {
+            wb_addr = addr_now;
+            printf("semchg %ld vram_wb_addr 0x%08x\n", now_us() - t0, wb_addr);
+            fflush(stdout);
+            if (wb_addr < vlast - 0x10)
+                wb_cur = vrd(wb_addr);
+        }
         for (unsigned i = 0; i < sizeof(watch) / sizeof(watch[0]); i++) {
             uint32_t v = rd(bar, watch[i].off);
             if (v != cur[i]) {
