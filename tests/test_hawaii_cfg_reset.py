@@ -279,12 +279,14 @@ def test_gfx_scope_runs_qemus_sequence_in_order(tmp_path, monkeypatch, capsys):
     before_magic = mmio_writes(log[:magic_at])
     after_magic = mmio_writes(log[magic_at + 1:])
     assert before_magic == [(0x200, 0x80000004), (0x200, 0x80000370),     # SMC running?
-                            (0x200, 0xC00C0000), (0x200, 0xC0000010)]     # fuse, misc: no toggle
+                            (0x200, 0xC00C0000), (0x200, 0xC0000010),     # fuse, misc: no toggle
+                            (0x200, 0xC00C0000), (0x200, 0xC0000010)]     # the guard, at the write
     assert after_magic == [(0x200, 0x80000004), (0x200, 0x80000370),     # state after the magic
                            (0x200, 0x80000000), (0x204, 0x00020103),    # SMC reset
                            (0x200, 0x80000004), (0x204, 0x00020103),    # clock disable
                            (0x200, 0x80000004), (0x200, 0x80000370)]    # state after the halt
     assert report.get("gfx_only_toggled", False) is False and report["gfx_only_a_b"] == [True, False]
+    assert report["scope_at_write"] == "gfx" and report["misc_at_write"] == "0x00020102"
     assert report["verdict"]["magic_accepted_by_raw_path"] is True
     assert report["after_smc_halt"]["smc_running"] is False
     assert dword(dev_path(root) / "config", 0x7C) == MAGIC
@@ -296,6 +298,7 @@ def test_gfx_scope_toggles_when_the_bits_compare_equal(tmp_path, monkeypatch, ca
     code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root, ["reset"])
     assert code == 0 and report["gfx_only_a_b"] == [True, True]
     assert report["gfx_only_toggled"] is True
+    assert report["scope_at_write"] == "gfx"            # the toggle took, and the guard saw it
     assert mmio_writes(log)[4] == (0x204, 0x00020140)   # misc ^ 2, written through the index left at misc
     assert dword(dev_path(root) / "config", 0x7C) == MAGIC
 
@@ -379,34 +382,36 @@ def test_gfx_scope_refuses_a_dead_card(tmp_path):
 
 # ---------------------------------------------------------------- reset, full scope
 
-def test_full_scope_delivers_the_magic_to_a_dead_card_with_no_mmio_write(tmp_path, monkeypatch, capsys):
+def test_full_scope_refuses_a_dead_card_whose_scope_cannot_be_read(tmp_path, monkeypatch, capsys):
+    """The full scope is still a config write: the guard must read the scope first.
+    A dead path cannot name a scope, so the write is refused rather than unproven."""
+    hcr = load_tool()
     root = build(tmp_path, "--mmio-dead")
-    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+    config = dev_path(root) / "config"
+    code, report, log, _ = inprocess(hcr, monkeypatch, capsys, root,
                                      ["reset", "--scope", "full"])
-    assert code == 0 and report["scope"] == "full"
-    assert mmio_writes(log) == []
-    assert [e for e in log if e[0] == "config"] == [("config", 4, 0x0002), ("config", 0x7C, MAGIC),
-                                                    ("config", 4, 0x0140)]
-    assert report["poll"]["timed_out_in_ff"] is True and report["poll"]["reads"] > 100
-    assert report["verdict"] == {"magic_accepted_by_raw_path": True, "ffffffff_window_seen": True,
-                                 "mmio_live_after": False,
-                                 "note": "depth is judged by snap/diff, not by this window"}
-    assert report["smc_halt_planned"] is False and "after_smc_halt" not in report
+    assert code == 2 and "scope" in report["refused"]
+    assert report["scope_at_write"] == "dead-index"
+    assert [e for e in log if e[0] == "config"] == [("config", 4, 0x0002), ("config", 4, 0x0140)]
+    assert dword(config, 0x7C) == 0
+    assert mmio_writes(log) == [(0x200, hcr.FUSE_IDX), (0x200, hcr.MISC_IDX)]
 
     root = build(tmp_path / "second", "--mmio-dead")
-    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+    code, report, log, _ = inprocess(hcr, monkeypatch, capsys, root,
                                      ["reset", "--scope", "full", "--smc-halt"])
-    assert code == 0 and mmio_writes(log) == []                    # the halt needs MMIO, so it is skipped
-    assert report["smc_halt_skipped"] and "after_smc_halt" not in report
+    assert code == 2 and "scope" in report["refused"]
+    assert "after_smc_halt" not in report
 
 
-def test_full_scope_leaves_the_smc_alone_on_a_live_card(tmp_path, monkeypatch, capsys):
+def test_full_scope_reads_the_scope_but_leaves_the_smc_alone_on_a_live_card(tmp_path, monkeypatch, capsys):
     hcr = load_tool()
     root = build(tmp_path)
     code, report, log, _ = inprocess(hcr, monkeypatch, capsys, root, ["reset", "--scope", "full"])
     (magic_at,) = magic_index(log)
-    assert code == 0 and mmio_writes(log[:magic_at]) == []          # no SMC check, no flip
-    assert all(off == 0x200 for off, _ in mmio_writes(log[magic_at + 1:]))   # only the state read
+    assert code == 0 and report["scope"] == "full"
+    assert mmio_writes(log[:magic_at]) == [(0x200, hcr.FUSE_IDX), (0x200, hcr.MISC_IDX)]
+    assert report["scope_at_write"] == "gfx"                        # the card was already GFX
+    assert all(off == 0x200 for off, _ in mmio_writes(log[magic_at + 1:]))
     assert "after_smc_halt" not in report and report["smc_halt_planned"] is False
 
     root = build(tmp_path / "second")
@@ -463,7 +468,9 @@ def test_softreset_srbm_extra_pulses_one_added_named_bit(tmp_path, monkeypatch, 
     assert report["srbm_bits"] == "0x00100840"
     writes = mmio_writes(log)
     assert (0xE60, 0x00100840) in writes and (0xE60, 0) in writes
-    assert any("one added SRBM_SOFT_RESET bit: MC (0x800)" in s for s in report["steps"])
+    assert any("SRBM_SOFT_RESET bits added to the DMA pair: MC (mask 0x00000800)" in s
+               for s in report["steps"])
+    assert report["srbm_extra_names"] == ["MC"]
     assert "SRBM_SOFT_RESET pulsed over bits 0x00100840" in " | ".join(report["steps"])
 
 
@@ -580,9 +587,10 @@ def test_mirror_probe_delivers_through_a_simulated_mirror(tmp_path, monkeypatch,
     assert m["il_restored"] is True and m["enable_cleared"] is True
     assert m["verdict"] == "MMIO writes reach config space"
     writes = [(off, val) for kind, off, val in log if kind == "mmio"]
-    assert writes[0] == (0x544C, 8)                                   # the enable bit, everything else kept
-    assert writes[1] == (0x403C, 0x5A)                                # the test write: IL byte 0x5A
-    assert writes[2] == (0x403C, 0)                                   # the restore, the fake's original 0
+    assert writes[:2] == [(0x200, 0x80000004), (0x200, 0x80000370)]   # the envelope's SMC reading
+    assert writes[2] == (0x544C, 8)                                   # the enable bit, everything else kept
+    assert writes[3] == (0x403C, 0x5A)                                # the test write: IL byte 0x5A
+    assert writes[4] == (0x403C, 0)                                   # the restore, the fake's original 0
     assert writes[-1] == (0x544C, 0)                                  # cleared again
     assert_command_restored(dev_path(root) / "config")
 
@@ -702,16 +710,20 @@ def test_smc_start_refuses_a_bit_that_stays_set():
     assert "reset_cntl_readback" not in rep
 
 
-def test_a_dead_smc_index_refuses_before_any_write(tmp_path):
-    """An all-ones indirect read is the path answering nothing, so the tool says so and
-    leaves the data window alone."""
+def test_a_dead_smc_index_refuses_a_write_and_a_trace_records_it(tmp_path):
+    """An all-ones indirect read is the path answering nothing. A mode that would
+    write refuses before it writes; a read-only trace records the dead samples as
+    data and lets the window alone."""
     root = build(tmp_path, "--smc-index-dead")
     res = dev_path(root) / "resource5"
-    for argv in (["smc-start"], ["pc-trace"]):
-        code, report = tool(root, tmp_path / (argv[0] + ".json"), *argv)
-        assert code == 2 and "indirect path answers nothing" in report["refused"], report
-        assert "trace" not in report
-    assert dword(res, 0x204) == 0xFFFFFFFF                        # the window was never written
+    code, report = tool(root, tmp_path / "start.json", "smc-start")
+    assert code == 2 and "indirect path answers nothing" in report["refused"], report
+    code, report = tool(root, tmp_path / "trace.json", "pc-trace", "--ms", "4")
+    assert code == 0, report
+    assert report["trace"]["range"] == "dead"
+    assert report["trace"]["dead_samples"] == report["trace"]["count"] > 0
+    assert report["smc"]["smc_dead_index"] is True
+    assert dword(res, 0x204) == 0xFFFFFFFF                        # the data window was never written
 
 
 def test_the_trace_shape_and_its_csv(tmp_path):
@@ -738,6 +750,7 @@ def test_the_range_class_reads_three_scripted_sequences():
     assert hcr.pc_range([0x032bc, 0x03370]) == "rom"
     assert hcr.pc_range([0x03370, 0x20104]) == "mixed"
     assert hcr.pc_range([0x20100, 0x20100]) == "stuck"
+    assert hcr.pc_range([0xFFFFFFFF, 0xFFFFFFFF]) == "dead"
 
 
 # ---------------------------------------------------------------- reset --pc-trace
@@ -826,7 +839,8 @@ def test_mirror_write_delivers_through_a_simulated_mirror_at_all_widths(tmp_path
     assert m["verdict"]["il_restored_config"] is True
     assert m["verdict"]["il_restored_mmio"] is True
     kinds = [(k, o, v) for k, o, v in log if k.startswith("mmio")]
-    assert kinds == [("mmio", 0x544C, 8),
+    assert kinds == [("mmio", 0x200, 0x80000004), ("mmio", 0x200, 0x80000370),   # the SMC reading
+                     ("mmio", 0x544C, 8),
                      ("mmio", 0x403C, 0x5A),
                      ("mmio2", 0x403C, 0xA6),
                      ("mmio1", 0x403C, 0x77),
@@ -1047,7 +1061,8 @@ def test_rst_mode_keep_is_the_rule_already_pinned(tmp_path, monkeypatch, capsys)
     assert code_a == code_b == 0
     assert mmio_writes(log_a) == mmio_writes(log_b)
     assert kept["misc_before"] == "0x00020102" and kept["gfx_only_a_b"] == [True, False]
-    assert "misc_at_write" not in kept and "misc_restored" not in kept
+    assert kept["misc_at_write"] == "0x00020102" and kept["misc_restored"] is None
+    assert kept["scope_at_write"] == "gfx"
 
 
 def test_rst_mode_clear_writes_the_bit_without_comparing_and_restores_it(tmp_path, monkeypatch, capsys):
@@ -1058,6 +1073,7 @@ def test_rst_mode_clear_writes_the_bit_without_comparing_and_restores_it(tmp_pat
     assert code == 0, report
     assert report["gfx_only_a_b"] == [True, False]           # unequal, so keep would have written nothing
     assert report["misc_before"] == "0x00020102" and report["misc_at_write"] == "0x00020100"
+    assert report["scope_at_write"] == "full"                # the explicit clear is the whole-GPU row
     assert report["gfx_only_toggled"] is False
     data = [val for off, val in mmio_writes(log) if off == 0x204]
     assert data[:2] == [0x00020100, 0x00020102]              # bit down for the write, then restored
@@ -1115,3 +1131,122 @@ def test_mc_stop_refuses_without_the_quiesce_it_follows(tmp_path):
     code, report = tool(root, tmp_path / "o.json", "reset", "--scope", "full", "--mc-stop")
     assert code == 2 and "Add --quiesce" in report["refused"]
     assert dword(res, 0x5490) == 0 and dword(res, 0x20AC) == 0   # neither register touched
+
+
+# ---------------------------------------------------------------- v2.5's uniform readings
+
+def test_a_two_bit_srbm_mask_is_named_bit_by_bit(tmp_path, monkeypatch, capsys):
+    """The step line is read by whoever decides whether the pulse was the one asked for."""
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["softreset", "--srbm-extra", "0x8100"])
+    assert code == 0, report
+    assert report["srbm_extra_names"] == ["GRBM", "SEM"]
+    assert report["srbm_bits"] == "0x00108140"
+    line = [s for s in report["steps"] if "bits added to the DMA pair" in s]
+    assert len(line) == 1 and "GRBM" in line[0] and "SEM" in line[0] and "0x00108140" in line[0]
+    assert (0xE60, 0x00108140) in mmio_writes(log)
+
+
+def test_mc_run_is_recorded_even_on_the_path_that_reads_nothing_else(tmp_path):
+    """The config-only rescue path writes no MMIO, yet its report still carries the
+    sequencer bit: a bit of an all-ones read says not observed, not running."""
+    root = build(tmp_path)
+    code, report = tool(root, tmp_path / "live.json", "reset", "--scope", "full")
+    assert code == 0 and report["mc_seq_sup_cntl"] == "0x00000000"
+    assert report["mc_run"] is False and report["mc_run_after"] is False
+    root = build(tmp_path / "dead", "--mmio-dead")
+    code, report = tool(root, tmp_path / "dead.json", "probe")
+    assert code == 0 and report["mmio_live"] is False
+    assert report["mc_run"] is None and report["asic_init_complete"] is None
+    assert report["mc_seq_sup_cntl"] == "0xffffffff"
+
+
+def test_the_modes_that_touch_mmio_also_record_the_three_smc_fields(tmp_path):
+    """No verdict should rest on a report that cannot say what the SMC was doing."""
+    fields = {"smc_clock_on", "smc_firmware", "smc_pc_moving"}
+    for name, argv, key in (("mirror-probe", ["mirror-probe"], "smc"),
+                            ("mirror-write", ["mirror-write"], "smc"),
+                            ("baco", ["baco"], "smc_before")):
+        root = build(tmp_path / name)
+        code, report = tool(root, tmp_path / (name + ".json"), *argv)
+        assert code == 0, (name, report)
+        assert fields <= set(report[key]), (name, report.get(key))
+    root = build(tmp_path / "unmark")
+    code, _ = tool(root, tmp_path / "marked.json", "snap", "--regs", str(REGS), "--mark")
+    assert code == 0
+    code, report = tool(root, tmp_path / "unmark.json", "unmark", "--regs", str(REGS),
+                        "--pre", str(tmp_path / "marked.json"))
+    assert code == 0 and fields <= set(report["smc"])
+
+
+# ---------------------------------------------------------------- the scope guard and X1n
+
+def test_scope_guard_refuses_a_full_scope_before_the_write():
+    """The fuse and the misc bit agree, so the write would be whole-GPU: refused."""
+    hcr = load_tool()
+    bar, rep = StuckBar({0x204: 0x00020142}), {"steps": []}
+    with pytest.raises(hcr.Refused) as caught:
+        hcr.guard_scope(bar, rep)
+    assert "whole-GPU" in str(caught.value)
+    assert rep["scope_at_write"] == "full" and rep["gfx_only_a_b"] == [True, True]
+
+
+def test_scope_guard_allows_only_an_explicit_clear_to_record_full():
+    hcr = load_tool()
+    bar, rep = StuckBar({0x204: 0x00020142}), {"steps": []}
+    assert hcr.guard_scope(bar, rep, allow_full=True) == "full"
+    assert rep["scope_at_write"] == "full"
+
+
+def test_scope_guard_refuses_a_dead_index_instead_of_inventing_a_scope():
+    hcr = load_tool()
+    bar, rep = StuckBar({0x204: 0xFFFFFFFF}), {"steps": []}
+    with pytest.raises(hcr.Refused) as caught:
+        hcr.guard_scope(bar, rep)
+    assert "cannot be proven" in str(caught.value)
+    assert rep["scope_at_write"] == "dead-index"
+
+
+def test_rst_mode_set_is_refused_when_the_fuse_makes_it_full(tmp_path):
+    """The write can take and still leave a full scope; the guard refuses it."""
+    root = build(tmp_path, "--toggle")
+    config = dev_path(root) / "config"
+    code, report = tool(root, tmp_path / "o.json", "reset", "--rst-mode", "set")
+    assert code == 2 and "whole-GPU" in report["refused"]
+    assert report["scope_at_write"] == "full"
+    assert dword(config, 0x7C) == 0
+
+
+def test_mirror_reset_runs_the_scope_guard_before_the_mirror_write(tmp_path):
+    root = build(tmp_path, "--toggle")
+    config = dev_path(root) / "config"
+    res = dev_path(root) / "resource5"
+    code, report = tool(root, tmp_path / "o.json", "mirror-reset")
+    assert code == 2 and "whole-GPU" in report["refused"]
+    assert report["scope_at_write"] == "full"
+    assert dword(config, 0x7C) == 0 and dword(res, 0x407C) == 0
+
+
+def test_allow_clock_off_writes_the_magic_and_skips_the_halt(tmp_path):
+    """X1n's shape: the SMC was halted before the write, and the report says so."""
+    root = build(tmp_path, "--smc-stopped")
+    config = dev_path(root) / "config"
+    code, report = tool(root, tmp_path / "o.json", "reset", "--force", "--allow-clock-off")
+    assert code == 0, report
+    assert report["forced_over"] == "smc_clock_off" and report["clock_off_overridden"] is True
+    assert report["scope_at_write"] == "gfx"
+    assert report["smc_halt"] == "already_off" and "after_smc_halt" not in report
+    assert dword(config, 0x7C) == MAGIC
+
+
+def test_allow_clock_off_is_refused_outside_x1n_s_shape(tmp_path):
+    root = build(tmp_path, "--smc-stopped")
+    for i, argv in enumerate((["reset", "--allow-clock-off", "--scope", "full"],
+                              ["reset", "--allow-clock-off", "--rst-mode", "clear"],
+                              ["mirror-reset", "--allow-clock-off"])):
+        code, report = tool(root, tmp_path / ("x1n-shape-%d.json" % i), *argv)
+        assert code == 2, (argv, report)
+        assert ("row only" in report["refused"]
+                or "no scope or clock control" in report["refused"]), (argv, report)
+        assert dword(dev_path(root) / "config", 0x7C) == 0

@@ -11,21 +11,26 @@ Hardware modes (touch the card):
   reset    the PCI config reset, 0x39d5e86b at 0x7c, in one of two sequences.
            --scope gfx (default) is QEMU's vfio_radeon_reset: it needs a live
            BAR5 and the SMC's three fields. A clock that is off is refused
-           outright (--force does not override it: no fetch is running to see
-           the write, and smc-start is the way to turn the clock on). A clock on
+           outright unless --allow-clock-off names X1n's control (--force does
+           not override it: no fetch is running to see the write, and smc-start
+           is the way to turn the clock on). A clock on
            with every program-counter sample in the boot ROM range is what QEMU
            skips; --force runs the write then and records forced_over. It flips
            the GFX-only bit when misc bit 1 equals fuse bit 6, writes
            the magic, polls CONFIG_MEMSIZE, and then always resets the SMC
            and disables its clock. --rst-mode says what happens to that scope bit
-           instead: keep is the rule just described, set and clear write bit 1 to 1
-           or 0 without comparing the fuse, and the value found before the write is
-           put back after the poll, with misc_at_write and misc_restored recorded
-           around it. --scope full is amdgpu's
+           instead: keep is the rule just described and leaves the toggled value;
+           set and clear write bit 1 to 1 or 0 without comparing the fuse, and the
+           value found before the write is put back after the poll, with
+           misc_at_write and misc_restored recorded around it. Immediately before
+           the magic, the scope guard reads RCU_MISC_CTRL and CC_RCU_FUSES and
+           refuses unless the write's scope is GFX; only an explicit --rst-mode
+           clear may write at whole-GPU scope, and scope_at_write is recorded in
+           every report. --scope full is amdgpu's
            cik_asic_pci_config_reset: the magic and the poll, nothing else.
-           No SMC check, no flip, no SMC halt (--smc-halt adds the halt), and
-           it runs with BAR5 dead, because the write needs no MMIO and a dead
-           card is what a rescue rung is for. --quiesce runs radeon's
+           No SMC running check, no flip, no SMC halt (--smc-halt adds the halt);
+           the scope guard still reads the two registers, so a dead path refuses
+           before the write rather than writing at an unproven scope. --quiesce runs radeon's
            engine-halt preamble first (cik.c:5136). --mc-stop adds radeon's
            evergreen_mc_stop pair after those halts and before the write, BIF_FB_EN
            to 0 then MC_SHARED_BLACKOUT_CNTL bit 0, each read back; it requires
@@ -34,7 +39,9 @@ Hardware modes (touch the card):
            when one is planned); the poll inside is the untraced one and the trace
            reports its milliseconds since the write. A traced reset holds longer
            before its halt than the sequence the campaign has proven, and the report
-           says so.
+           says so. Trial rows only; the acceptance path stays untraced. An all-ones
+           sample inside a trace is recorded as data (range dead), not refused, and
+           the planned halt and restores still run.
   softreset  MMIO only, no config write: the quiesce preamble, then radeon's
            GRBM soft reset over the CP family (CP, RLC, GFX, CPF, CPC, CPG at
            0x8020) and its SRBM soft reset over the DMA engines (bits 20 and
@@ -77,7 +84,8 @@ Hardware modes (touch the card):
            0x7c), polls CONFIG_MEMSIZE as the reset does, reads config 0x7c
            back and clears the enable bit. The SMC guard is the gfx scope's:
            it refuses a stopped clock and skips the boot-ROM range unless
-           --force. Depth is
+           --force; the scope guard also runs before the mirror write and
+           refuses an unproven or whole-GPU scope. Depth is
            judged by snap/diff around the trial, as for every rung.
   mirror-write  the write side of the mirror, with the function selector
            set explicitly (the pre-registration of 2026-12-03, trial B):
@@ -102,8 +110,10 @@ Hardware modes (touch the card):
            not chosen. FIRMWARE_FLAGS bit 0 is recorded rather than waited on.
   pc-trace   read-only: sample SMC_PC_C every 1 ms for --ms milliseconds on absolute
            deadlines, stamp each sample with its offset and the wall clock, classify
-           the range (firmware, rom, stuck, mixed) and say whether the counter moves.
-           With --out the same samples go to a CSV beside the JSON, t_ms then pc.
+           the range (firmware, rom, stuck, mixed, dead) and say whether the counter
+           moves. An all-ones sample is data, not a refusal: a dead index is recorded
+           and sampling continues. With --out the same samples go to a CSV beside the
+           JSON, t_ms then pc.
 
 Offline mode (no hardware):
   diff     --fresh F --dirty D --after A: per-register and per-domain verdict
@@ -117,8 +127,9 @@ Every hardware mode: forces D0 via power/control=on, sets COMMAND=MEMORY,
 restores both, refuses on ffff identity, and refuses MMIO writes when the BIF
 path is dead (BIF_RESET_EN reads 0xffffffff or 0). CONFIG_MEMSIZE is recorded
 beside it as the posting witness, and the two are compared and reported as
-posted_agrees without gating, because an unposted card has a live path; the
-full-scope config write runs whatever both say. Exit: 0 ran, 1 error, 2 refused,
+posted_agrees without gating, because an unposted card has a live path. Every
+config write passes the scope guard first; a dead path refuses before the write
+rather than writing at an unproven scope. Exit: 0 ran, 1 error, 2 refused,
 3 card shows ffff.
 
 Sequences and index values follow QEMU hw/vfio/pci-quirks.c at pristine
@@ -146,6 +157,7 @@ BIF_RESET_EN = 0x5208          # bif_4_1_d.h:916 mmBIF_RESET_EN 0x1482 x4
 BIOS_SCRATCH_7 = 0x1740        # bif_4_1_d.h mmBIOS_SCRATCH_7 0x5d0 x4
 BIF_FB_EN = 0x5490             # bif_4_1_d.h mmBIF_FB_EN 0x1524 x4
 MC_SHARED_BLACKOUT_CNTL = 0x20AC   # cikd.h:610, already a byte address; gmc_7_1_d.h mm 0x82b x4
+MC_SEQ_SUP_CNTL = 0x28C8       # cikd.h:664; gmc_7_1_d.h mmMC_SEQ_SUP_CNTL 0xa32 x4; RUN is bit 0
 ASIC_INIT_COMPLETE = 1 << 9    # the VBIOS sets it when posting ends
 SMC_IND_INDEX = 0x200
 SMC_IND_DATA = 0x204
@@ -225,8 +237,19 @@ NAMED_SRBM_BITS = ((1 << 1) |   # BIF
                    (1 << 22) |  # REGBB
                    (1 << 23) |  # ORB
                    (1 << 24))   # VCE
-SRBM_EXTRA_NAMES = {1 << 1: "BIF", 1 << 9: "HDP", 1 << 11: "MC",
-                    1 << 14: "ROM", 1 << 16: "SMU"}
+# Every named SRBM_SOFT_RESET bit, from radeon cikd.h:466 to 481 and sid.h:343 to
+# 356. A mask that passes the refusal above is therefore fully nameable, and the
+# pulse line names every bit in it, not just one.
+SRBM_BIT_NAMES = {1 << 1: "BIF", 1 << 4: "R0PLL", 1 << 5: "DC", 1 << 6: "SDMA1 (DMA1)",
+                  1 << 8: "GRBM", 1 << 9: "HDP", 1 << 10: "IH", 1 << 11: "MC",
+                  1 << 14: "ROM", 1 << 15: "SEM", 1 << 16: "SMU", 1 << 17: "VMC",
+                  1 << 20: "SDMA (DMA)", 1 << 21: "TST", 1 << 22: "REGBB", 1 << 23: "ORB",
+                  1 << 24: "VCE"}
+
+
+def srbm_bit_names(mask):
+    """The names of every bit in an already-validated SRBM_SOFT_RESET mask."""
+    return [name for bit, name in sorted(SRBM_BIT_NAMES.items()) if mask & bit]
 
 # the wedge signature, byte addresses
 S_CP_STAT = 0x8680
@@ -402,30 +425,45 @@ def smc_state(bar):
     bar.wr(SMC_IND_INDEX, SMC_PC_C)
     pcs = [bar.rd(SMC_IND_DATA) for _ in range(SMC_PC_SAMPLES)]
     low, high = min(pcs), max(pcs)
+    # An all-ones clock read is the indirect path answering nothing, not a state
+    # of the SMC: the derived fields say "not observed" rather than reading the
+    # ones as a clock and a firmware fetch.
+    dead = clk == 0xFFFFFFFF
     return {"smc_clock_cntl_0": hx(clk), "smc_pc_c": hx(pcs[-1]),
             "smc_pc_samples": [hx(v) for v in pcs],
             "smc_pc_low": hx(low), "smc_pc_high": hx(high),
-            "smc_clock_on": not clk & 1,
-            "smc_firmware": low >= SMC_FIRMWARE_PC,
-            "smc_pc_moving": low != high,
-            "smc_running": (not clk & 1) and low >= SMC_FIRMWARE_PC}
+            "smc_dead_index": dead,
+            "smc_clock_on": (not (clk & 1)) if not dead else None,
+            "smc_firmware": (low >= SMC_FIRMWARE_PC) if not dead else None,
+            "smc_pc_moving": (low != high) if not dead else None,
+            "smc_running": ((not (clk & 1)) and low >= SMC_FIRMWARE_PC) if not dead else None}
 
 
-def smc_guard(bar, rep, force):
+def smc_guard(bar, rep, force, allow_clock_off=False):
     """The SMC gate for a mode that delivers the config reset: QEMU's own test,
     stated in the three fields. A clock that is off is a refusal, not a skip:
     --force cannot make a halted SMC fetch anything, and smc-start is the way to
-    turn it on. A clock on with every sample in the ROM range is what QEMU skips;
-    --force runs the write anyway and the report names what it overrode. Returns
-    the reading, or None when the mode is to skip.
+    turn it on. The one exception is --allow-clock-off, X1n's registered control:
+    the SMC was halted before the write, so the clock is off by construction and
+    the write asks what the magic does without a fetch. A clock on with every
+    sample in the ROM range is what QEMU skips; --force runs the write anyway and
+    the report names what it overrode. Returns the reading, or None when the mode
+    is to skip.
 
     Shared by the gfx scope and the mirror reset, which have the same guard."""
     state = smc_state(bar)
     rep["before"] = state
+    if state["smc_dead_index"]:
+        raise Refused(SMC_INDEX_DEAD)
     if not state["smc_clock_on"]:
-        raise Refused("the SMC clock is off (SMC_SYSCON_CLOCK_CNTL_0 bit 0 set, PC %s): the config "
-                      "reset would find no fetch running. smc-start turns the clock on and "
-                      "releases the reset." % state["smc_pc_c"])
+        if not allow_clock_off:
+            raise Refused("the SMC clock is off (SMC_SYSCON_CLOCK_CNTL_0 bit 0 set, PC %s): the config "
+                          "reset would find no fetch running. smc-start turns the clock on and "
+                          "releases the reset; --allow-clock-off is X1n's explicit control."
+                          % state["smc_pc_c"])
+        rep["forced_over"] = "smc_clock_off"
+        rep["clock_off_overridden"] = True
+        return state
     if not state["smc_firmware"]:
         if not force:
             rep["skipped"] = ("the SMC clock runs but every program-counter sample is below 0x20100 "
@@ -435,6 +473,35 @@ def smc_guard(bar, rep, force):
             return None
         rep["forced_over"] = "smc_firmware"
     return state
+
+
+def guard_scope(bar, rep, allow_full=False):
+    """The scope witness immediately before the 0x7c write: the re-review's hard
+    check. Reads RCU_MISC_CTRL and CC_RCU_FUSES, records the value the write would
+    use, and refuses unless the scope is GFX (bit 1 of misc differs from bit 6 of
+    the fuse). The one exception is an explicit --rst-mode clear, X5's parked
+    whole-GPU row, which the caller passes as allow_full. An all-ones read is a
+    dead index, not a scope: the guard refuses rather than inventing a value."""
+    fuse = bar.smc_rd(FUSE_IDX)
+    misc = bar.smc_rd(MISC_IDX)
+    rep["fuse_at_write"], rep["misc_at_write"] = hx(fuse), hx(misc)
+    rep.setdefault("fuse", hx(fuse))
+    rep.setdefault("misc_before", hx(misc))
+    if fuse == 0xFFFFFFFF or misc == 0xFFFFFFFF:
+        rep["scope_at_write"] = "dead-index"
+        raise Refused("the scope registers read 0xffffffff (fuse %s, misc %s): the SMC index "
+                      "path answers nothing, so the scope at the config write cannot be proven. "
+                      "No config byte was written." % (hx(fuse), hx(misc)))
+    a_b, b_b = bool(misc & 2), bool(fuse & 64)
+    scope = "gfx" if a_b != b_b else "full"
+    rep["scope_at_write"] = scope
+    rep.setdefault("gfx_only_a_b", [a_b, b_b])
+    if scope != "gfx" and not allow_full:
+        raise Refused("the scope at the config write is %s (RCU_MISC_CTRL bit 1 %s, "
+                      "CC_RCU_FUSES bit 6 %s): the magic would be written at whole-GPU scope, "
+                      "which is X5's parked row and needs an explicit --rst-mode clear. No "
+                      "config byte was written." % (scope, a_b, b_b))
+    return scope
 
 
 def smc_halt(bar):
@@ -479,19 +546,24 @@ def smc_start(bar, rep):
     step(rep, "reset release: %s written, reads back %s" % (hx(rst & ~1), hx(back)))
 
 
+SMC_INDEX_DEAD = ("SMC_SYSCON_CLOCK_CNTL_0 reads 0xffffffff: the indirect path answers nothing, "
+                  "so an SMC reading or a start would be a fiction. The card is read through its "
+                  "MMIO witnesses instead; nothing was written.")
+
+
 def smc_index_or_die(bar):
     """Refuse before any write or trace when the SMC indirect path itself is dead:
     an all-ones read is not a state of the SMC, it is the path answering nothing."""
-    clk = bar.smc_rd(SMC_SYSCON_CLOCK_CNTL_0)
-    if clk == 0xFFFFFFFF:
-        raise Refused("SMC_SYSCON_CLOCK_CNTL_0 reads 0xffffffff: the indirect path answers "
-                      "nothing, so an SMC reading or a start would be a fiction. The card is "
-                      "read through its MMIO witnesses instead; nothing was written.")
+    if bar.smc_rd(SMC_SYSCON_CLOCK_CNTL_0) == 0xFFFFFFFF:
+        raise Refused(SMC_INDEX_DEAD)
 
 
 def pc_range(pcs):
     """What a set of program-counter samples says the chip is doing: fetching its SRAM
-    firmware, fetching its boot ROM, holding still, or crossing between them."""
+    firmware, fetching its boot ROM, holding still, crossing between them, or answering
+    with an all-ones read that is the index path and not a counter value."""
+    if all(p == 0xFFFFFFFF for p in pcs):
+        return "dead"
     if min(pcs) == max(pcs):
         return "stuck"
     if all(p >= SMC_FIRMWARE_PC for p in pcs):
@@ -528,6 +600,7 @@ def trace_pc(bar, ms, period_ms=1.0, origin_ns=None):
     pcs = [ival(s["pc"]) for s in samples]
     return {"window_ms": ms, "period_ms": period_ms, "samples": samples,
             "count": len(samples), "pc_moving": len(set(pcs)) > 1,
+            "dead_samples": sum(1 for p in pcs if p == 0xFFFFFFFF),
             "pc_low": hx(min(pcs)), "pc_high": hx(max(pcs)), "range": pc_range(pcs)}
 
 
@@ -662,12 +735,17 @@ def liveness(bar):
     bif = bar.rd(BIF_RESET_EN)
     mem = bar.rd(CONFIG_MEMSIZE)
     scratch7 = bar.rd(BIOS_SCRATCH_7)
+    sup = bar.rd(MC_SEQ_SUP_CNTL)
+    alive = bif not in (0xFFFFFFFF, 0)
+    # A bit taken from an all-ones read is not a state: on a dead path the two
+    # bit-derived fields say "not observed" rather than reporting the ones as flags.
     return {"bif_reset_en": hx(bif), "config_memsize": hx(mem),
             "bios_scratch_7": hx(scratch7),
-            "mmio_live": bif not in (0xFFFFFFFF, 0),
+            "mc_seq_sup_cntl": hx(sup), "mc_run": bool(sup & 1) if alive else None,
+            "mmio_live": alive,
             "posted": mem not in (0xFFFFFFFF, 0),
-            "asic_init_complete": bool(scratch7 & ASIC_INIT_COMPLETE),
-            "posted_agrees": (bif not in (0xFFFFFFFF, 0)) == (mem not in (0xFFFFFFFF, 0))}
+            "asic_init_complete": bool(scratch7 & ASIC_INIT_COMPLETE) if alive else None,
+            "posted_agrees": alive == (mem not in (0xFFFFFFFF, 0))}
 
 
 def record_liveness_after(bar, rep):
@@ -676,7 +754,19 @@ def record_liveness_after(bar, rep):
     after = liveness(bar)
     rep["mmio_live_after"] = after["mmio_live"]
     rep["posted_after"] = after["posted"]
+    rep["mc_run_after"] = after["mc_run"]
     return after["mmio_live"]
+
+
+def record_smc_witnesses(bar, rep, key="smc"):
+    """Put the SMC's three fields in a mode's report. The three fields and mc_run are
+    in every run's evidence because no verdict should rest on a report that lacks
+    them; a mode that cannot see the SMC says so by refusing rather than reporting a
+    state it did not observe. One clock read, not two: the reading is the check."""
+    state = smc_state(bar)
+    if state["smc_dead_index"]:
+        raise Refused(SMC_INDEX_DEAD)
+    rep[key] = state
 
 
 def run_hw(a, rep, body):
@@ -779,6 +869,10 @@ def mode_reset(a, rep):
             raise Refused("--pc-trace refused: BAR5 is not live, so the program counter cannot be "
                           "read. The config write itself needs no MMIO; ask for the trace on a card "
                           "whose path answers.")
+        if a.allow_clock_off and (a.scope != "gfx" or a.rst_mode != "keep"):
+            raise Refused("--allow-clock-off is X1n's row only: it needs --scope gfx and "
+                          "--rst-mode keep, where a halted clock can still be a GFX-scope "
+                          "control. Nothing was written.")
         if a.rst_mode != "keep" and a.scope != "gfx":
             raise Refused("--rst-mode %s writes the SMC's scope bit, and only the gfx sequence "
                           "touches the SMC at all: --scope full would carry the flag and do nothing "
@@ -786,7 +880,7 @@ def mode_reset(a, rep):
         if a.scope == "gfx":
             if not live:
                 raise Refused("BAR5 not live: the gfx scope reads the SMC first, as QEMU does")
-            if smc_guard(bar, rep, a.force) is None:
+            if smc_guard(bar, rep, a.force, a.allow_clock_off) is None:
                 return
         if a.quiesce:
             if not live:
@@ -799,6 +893,7 @@ def mode_reset(a, rep):
                               "under test. Add --quiesce.")
             rep["mc_stop"] = mc_stop(bar, rep)
         scope_restore = None      # set when the scope bit was written, applied after the poll
+        scope_written = None      # the original, for a refusal after the scope step
         if a.scope == "gfx":
             fuse = bar.smc_rd(FUSE_IDX)
             misc = bar.smc_rd(MISC_IDX)
@@ -809,6 +904,7 @@ def mode_reset(a, rep):
                     bar.wr(SMC_IND_DATA, misc ^ 2)
                     bar.rd(SMC_IND_DATA)
                     rep["gfx_only_toggled"] = True
+                    scope_written = misc
                     step(rep, "gfx-only scope toggled (misc ^= 2)")
                 else:
                     step(rep, "gfx-only scope left as is (a != b)")
@@ -818,6 +914,7 @@ def mode_reset(a, rep):
                 back = bar.rd(SMC_IND_DATA)
                 rep["misc_at_write"] = hx(back)
                 rep["gfx_only_toggled"] = False
+                scope_written = misc
                 step(rep, "--rst-mode %s: bit 1 written to %s without comparing the fuse (misc %s "
                           "reads %s); the config write that follows runs at %s scope"
                      % (a.rst_mode, "1" if want & 2 else "0", hx(misc), hx(back),
@@ -831,6 +928,13 @@ def mode_reset(a, rep):
                                   "proven untraced sequence halts within %d ms of the write"
                                   % (POST_CFG_TRACE_MS, a.poll_ms))
             rep["trace_pre"] = trace_pc(bar, PRE_TRACE_MS)
+        try:
+            guard_scope(bar, rep, allow_full=(a.rst_mode == "clear"))
+        except Refused:
+            if scope_written is not None:
+                bar.wr(SMC_IND_DATA, scope_written)
+                rep["misc_restored_on_refusal"] = hx(bar.rd(SMC_IND_DATA))
+            raise
         t0 = time.perf_counter_ns()
         rep["cfg_write_ret"] = dev.cfg_write(CFG_RESET_OFF, 4, RESET_MAGIC)
         step(rep, "wrote 0x39d5e86b at config 0x7c (ret=%d)" % rep["cfg_write_ret"])
@@ -863,11 +967,18 @@ def mode_reset(a, rep):
             rep["misc_restore_ok"] = back == scope_restore
             step(rep, "the scope bit is returned as found: misc was %s before the write and reads "
                       "%s now" % (hx(scope_restore), hx(back)))
+        else:
+            rep["misc_restored"] = None
+            rep["misc_restore_ok"] = None
         live_after = record_liveness_after(bar, rep)
         if live_after:
             rep["after_cfg_reset"] = smc_state(bar)
         if halt:
-            if live_after:
+            if rep.get("clock_off_overridden"):
+                rep["smc_halt"] = "already_off"
+                rep["smc_halt_skipped"] = ("the SMC was halted before the write; --allow-clock-off "
+                                           "left nothing to halt")
+            elif live_after:
                 t_halt = time.perf_counter_ns()
                 smc_halt(bar)
                 step(rep, "SMC reset and clock disable")
@@ -924,6 +1035,7 @@ def mode_mirror_probe(a, rep):
     def body(dev, bar):
         if not rep["mmio_live"]:
             raise Refused("BAR5 not live: the mirror test is MMIO")
+        record_smc_witnesses(bar, rep)
         m = rep["mirror"] = {}
         cfg00, mir00 = dev.cfg(0x00, 4), bar.rd(MM_MIRROR_BASE)
         m["mirror_exists_read"] = bool(mir00 == cfg00)
@@ -962,9 +1074,13 @@ def mode_mirror_reset(a, rep):
     def body(dev, bar):
         if not rep["mmio_live"]:
             raise Refused("BAR5 not live: the mirror reset writes through MMIO")
+        if a.allow_clock_off or a.rst_mode != "keep":
+            raise Refused("mirror-reset has no scope or clock control: --allow-clock-off and "
+                          "--rst-mode belong to reset's registered rows. Nothing was written.")
         rep["scope"] = "mirror"
         if smc_guard(bar, rep, a.force) is None:
             return
+        guard_scope(bar, rep, allow_full=False)
         rep["cfg7c_before"] = hx(dev.cfg(0x7C, 4))
         cntl = mirror_enable(bar, rep)
         step(rep, "MM_WR_TO_CFG_EN set")
@@ -989,6 +1105,7 @@ def mode_mirror_write(a, rep):
     def body(dev, bar):
         if not rep["mmio_live"]:
             raise Refused("BAR5 not live: the mirror write test is MMIO")
+        record_smc_witnesses(bar, rep)
         m = rep["mirror_write"] = {}
         before_cfg = dev.cfg(0x3C, 4)
         before_mmio = bar.rd(MM_MIRROR_BASE + 0x3C)
@@ -1054,6 +1171,7 @@ def mode_smc_halt(a, rep):
     def body(dev, bar):
         if not rep["mmio_live"]:
             raise Refused("BAR5 not live: the SMC halt is MMIO only")
+        smc_index_or_die(bar)
         rep["smc_before"] = smc_state(bar)
         rep["reset_cntl_before"] = hx(bar.smc_rd(SMC_SYSCON_RESET_CNTL))
         rep["clock_cntl_before"] = hx(bar.smc_rd(SMC_SYSCON_CLOCK_CNTL_0))
@@ -1070,11 +1188,12 @@ def mode_smc_halt(a, rep):
 
 
 def mode_pc_trace(a, rep):
-    """Read-only: what the SMC's program counter does over a window."""
+    """Read-only: what the SMC's program counter does over a window. An all-ones
+    sample is recorded as data, not refused: the trace's value is what the counter
+    did, including a dead window, and no write depends on it."""
     def body(dev, bar):
         if not rep["mmio_live"]:
             raise Refused("BAR5 not live: a program-counter trace is SMC indirect reads")
-        smc_index_or_die(bar)
         rep["smc"] = smc_state(bar)
         trace = trace_pc(bar, a.ms)
         rep["trace"] = trace
@@ -1136,8 +1255,10 @@ def mode_softreset(a, rep):
         if extra:
             rep["srbm_bits"] = hx(S_SRBM_BITS | extra)
             rep["srbm_extra"] = hx(extra)
-            step(rep, "one added SRBM_SOFT_RESET bit: %s (0x%x)" % (
-                SRBM_EXTRA_NAMES.get(extra, "0x%x" % extra), extra))
+            rep["srbm_extra_names"] = srbm_bit_names(extra)
+            step(rep, "SRBM_SOFT_RESET bits added to the DMA pair: %s (mask %s); the pulse is %s"
+                      % (", ".join(rep["srbm_extra_names"]), hx(extra),
+                         hx(S_SRBM_BITS | extra)))
         rep["smc_before"] = smc_state(bar)
         rep["witness_before"] = wedge_witness(bar)
         quiesce(bar, rep)
@@ -2412,6 +2533,7 @@ def mode_baco(a, rep):
     def body(dev, bar):
         if not rep["mmio_live"]:
             raise Refused("BAR5 not live: BACO drives the chip's clock and power state machines")
+        record_smc_witnesses(bar, rep, "smc_before")
         in_baco = bool(bar.rd(BACO_CNTL) & BACO_MODE)
         rep["in_baco_before"] = in_baco
         rep["caps_before"] = baco_caps(bar)
@@ -2443,6 +2565,7 @@ def mode_baco(a, rep):
         if live_after:
             rep["in_baco_after"] = bool(bar.rd(BACO_CNTL) & BACO_MODE)
             rep["caps_after"] = baco_caps(bar)
+            rep["smc_after"] = smc_state(bar)
         if failed is not None:
             rep["verdict"] = {"baco_refused": True, "failed_stage": failed[0],
                               "detail": failed[1]}
@@ -2516,6 +2639,7 @@ def mode_unmark(a, rep):
         if not rep["mmio_live"]:
             rep["unmark"] = "skipped: BAR5 not live (nothing can be restored)"
             return
+        record_smc_witnesses(bar, rep)
         res = {}
         marked = [(name, e) for field in ("regs", "regs_tier2")
                   for name, e in pre.get(field, {}).items() if e.get("marked")]
@@ -2608,9 +2732,15 @@ def main():
                          "them whenever both sides carry them")
     ap.add_argument("--pre", help="unmark: the marked snap JSON")
     ap.add_argument("--scope", choices=["gfx", "full"], default="gfx",
-                    help="reset: QEMU's sequence (gfx) or amdgpu's (full)")
+                    help="reset: QEMU's sequence (gfx) or amdgpu's (full). The scope guard still "
+                         "refuses unless the card is already at GFX scope, except an explicit "
+                         "--rst-mode clear")
     ap.add_argument("--force", action="store_true",
                     help="reset: run the gfx scope even when the SMC is not running (QEMU would skip)")
+    ap.add_argument("--allow-clock-off", action="store_true",
+                    help="reset, X1n only: proceed when the SMC clock is off (the SMC was halted "
+                         "before the write); requires --scope gfx and --rst-mode keep, records "
+                         "forced_over: smc_clock_off, and skips the post-write halt as already_off")
     ap.add_argument("--quiesce", action="store_true",
                     help="reset: run radeon's engine-halt preamble first")
     ap.add_argument("--mc-stop", action="store_true",
@@ -2623,20 +2753,23 @@ def main():
                     help="reset, full scope: add the SMC reset and clock disable, which amdgpu's sequence does not do")
     ap.add_argument("--baco-action", choices=["cycle", "enter", "exit"], default="cycle")
     ap.add_argument("--srbm-extra", default="0x0",
-                    help="softreset: one added named SRBM_SOFT_RESET bit (hex), ORed over "
-                         "the DMA pair 0x00100040 (MC 0x800, HDP 0x200, ROM 0x4000, "
-                         "SMU 0x10000, BIF 0x2); unnamed bits refused")
+                    help="softreset: named SRBM_SOFT_RESET bits to add (hex), ORed over "
+                         "the DMA pair 0x00100040 (MC 0x800, HDP 0x200, GRBM 0x100, SEM 0x8000, "
+                         "ROM 0x4000, SMU 0x10000, BIF 0x2); every bit in the mask is named in "
+                         "the report, and an unnamed bit is refused")
     ap.add_argument("--poll-ms", type=int, default=250)
     ap.add_argument("--ms", type=int, default=200,
                     help="pc-trace, smc-start: the trace window in milliseconds, sampled every 1 ms")
     ap.add_argument("--pc-trace", action="store_true",
                     help="reset: sample the SMC program counter 5 ms before the write, 500 ms after "
-                         "it, and 50 ms after the halt when one is planned (the run takes longer)")
+                         "it, and 50 ms after the halt when one is planned (the run takes longer). "
+                         "Trial rows only; the acceptance path stays untraced")
     ap.add_argument("--rst-mode", choices=["keep", "set", "clear"], default="keep",
                     help="reset, gfx scope: what to do with RCU_MISC_CTRL bit 1, the scope bit. keep "
-                         "is QEMU's rule (flip it when misc bit 1 equals fuse bit 6); set and clear "
-                         "write it and do not compare the fuse. The original is written back after "
-                         "the poll")
+                         "is QEMU's rule (flip it when misc bit 1 equals fuse bit 6, and leave the "
+                         "flipped value); set and clear write it and do not compare the fuse, with "
+                         "the original written back after the poll. The scope at the write is "
+                         "checked; clear is the only path that may record full")
     ap.add_argument("--fresh")
     ap.add_argument("--dirty")
     ap.add_argument("--after")
@@ -2644,7 +2777,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--sysfs-root", default="/", help=argparse.SUPPRESS)
     a = ap.parse_args()
-    rep = {"tool": "hawaii_cfg_reset.py v2.4", "mode": a.mode, "bdf": a.bdf, "label": a.label,
+    rep = {"tool": "hawaii_cfg_reset.py v2.5", "mode": a.mode, "bdf": a.bdf, "label": a.label,
            "time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "kernel": os.uname().release, "steps": []}
     code = 0
