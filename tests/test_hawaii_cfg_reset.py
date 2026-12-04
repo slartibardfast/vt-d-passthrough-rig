@@ -81,6 +81,11 @@ class FakeTime:
     def sleep(self, seconds):
         self.slept.append(seconds)
 
+    def time_ns(self):
+        """The wall clock, tied to the same fake nanosecond counter so a trace's
+        stamps are deterministic."""
+        return 1_700_000_000_000_000_000 + self._ns
+
     def strftime(self, *a):
         return time.strftime(*a)
 
@@ -644,6 +649,95 @@ def test_smc_halt_refuses_a_dead_card(tmp_path):
     root = build(tmp_path, "--mmio-dead")
     code, report = tool(root, tmp_path / "o.json", "smc-halt")
     assert code == 2 and "SMC halt is MMIO" in report["refused"]
+
+
+# ---------------------------------------------------------------- smc-start and pc-trace
+
+class StuckBar:
+    """A bar whose SMC data window ignores writes: the bit the card will not give up."""
+
+    def __init__(self, values):
+        self.mem = dict(values)
+        self.writes = []
+
+    def rd(self, off):
+        return self.mem.get(off, 0)
+
+    def wr(self, off, val):
+        self.writes.append((off, val & 0xFFFFFFFF))
+
+    def smc_rd(self, idx):
+        self.wr(0x200, idx)
+        return self.rd(0x204)
+
+
+def test_smc_start_writes_only_the_two_smc_registers_in_the_drivers_order(tmp_path, monkeypatch, capsys):
+    """The order both drivers use, the whitelist honoured, and the clock turned on."""
+    root = build(tmp_path, "--smc-stopped")
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["smc-start", "--ms", "4"])
+    assert code == 0, report
+    writes = mmio_writes(log)
+    assert {off for off, _ in writes} == {0x200, 0x204}          # only the indirect pair is touched
+    data = [val for off, val in writes if off == 0x204]
+    assert data[:2] == [0x00020102, 0x00020102]                  # clock cleared, then reset released
+    assert report["before"]["smc_clock_on"] is False and report["before"]["smc_pc_c"] == "0x00020103"
+    assert report["clock_cntl_readback"] == "0x00020102" and report["reset_cntl_readback"] == "0x00020102"
+    assert report["verdict"]["clock_on_after"] is True
+    assert report["verdict"]["range"] == "stuck"                 # one fixed dword on the flat fake
+    assert report["firmware_flags"]["interrupts_enabled"] is False
+    assert "no SRAM was written" in report["verdict"]["note"]
+
+
+def test_smc_start_refuses_a_bit_that_stays_set():
+    """A readback that still shows the bit is a refusal, and the refusal says where it stopped."""
+    hcr = load_tool()
+    bar, rep = StuckBar({0x204: 0x00020103}), {"steps": []}
+    with pytest.raises(hcr.Refused) as caught:
+        hcr.smc_start(bar, rep)
+    assert "clock disable bit is still set" in str(caught.value)
+    assert [val for off, val in bar.writes if off == 0x204] == [0x00020102]   # one control write, no more
+    assert rep["clock_cntl_readback"] == "0x00020103"
+    assert rep["smc_after_attempt"]["smc_clock_on"] is False
+    assert "reset_cntl_readback" not in rep
+
+
+def test_a_dead_smc_index_refuses_before_any_write(tmp_path):
+    """An all-ones indirect read is the path answering nothing, so the tool says so and
+    leaves the data window alone."""
+    root = build(tmp_path, "--smc-index-dead")
+    res = dev_path(root) / "resource5"
+    for argv in (["smc-start"], ["pc-trace"]):
+        code, report = tool(root, tmp_path / (argv[0] + ".json"), *argv)
+        assert code == 2 and "indirect path answers nothing" in report["refused"], report
+        assert "trace" not in report
+    assert dword(res, 0x204) == 0xFFFFFFFF                        # the window was never written
+
+
+def test_the_trace_shape_and_its_csv(tmp_path):
+    root = build(tmp_path)
+    out = tmp_path / "trace.json"
+    code, report = tool(root, out, "pc-trace", "--ms", "12")
+    assert code == 0, report
+    tr = report["trace"]
+    assert tr["count"] == len(tr["samples"]) > 1
+    assert tr["range"] == "stuck" and tr["pc_moving"] is False
+    assert tr["pc_low"] == tr["pc_high"] == "0x00020102"
+    assert report["verdict"] == {"pc_moving": False, "range": "stuck",
+                                 "pc_low": "0x00020102", "pc_high": "0x00020102",
+                                 "samples": tr["count"]}
+    lines = Path(report["trace_csv"]).read_text().strip().split("\n")
+    assert lines[0] == "t_ms,pc" and len(lines) - 1 == tr["count"]
+    assert all(line.endswith(",0x00020102") for line in lines[1:])
+    assert [s["t_ms"] for s in tr["samples"]] == sorted(s["t_ms"] for s in tr["samples"])
+
+
+def test_the_range_class_reads_three_scripted_sequences():
+    hcr = load_tool()
+    assert hcr.pc_range([0x20100, 0x20140, 0x21000]) == "firmware"
+    assert hcr.pc_range([0x032bc, 0x03370]) == "rom"
+    assert hcr.pc_range([0x03370, 0x20104]) == "mixed"
+    assert hcr.pc_range([0x20100, 0x20100]) == "stuck"
 
 
 def test_mirror_write_narrow_writes_a_mirrorless_card_and_restores(tmp_path):

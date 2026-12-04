@@ -80,6 +80,18 @@ Hardware modes (touch the card):
            then SMC_SYSCON_CLOCK_CNTL_0 |= 1, MMIO only, no config write),
            and reads the SMC state before and after. The order trial's
            first step (the pre-registration of 2026-12-03, trial C).
+  smc-start  the two drivers' start order and nothing else: clear the clock disable
+           bit in SMC_SYSCON_CLOCK_CNTL_0, read it back, release the reset bit in
+           SMC_SYSCON_RESET_CNTL, read it back, then trace the program counter for
+           --ms milliseconds. A bit that stays set is a refusal, and the reading
+           taken up to that point is in the report. No write goes to SMC SRAM: the
+           jump instruction a driver programs first (ci_program_jump_on_start) is
+           outside the whitelist, so what a released SMC fetches is observed here,
+           not chosen. FIRMWARE_FLAGS bit 0 is recorded rather than waited on.
+  pc-trace   read-only: sample SMC_PC_C every 1 ms for --ms milliseconds on absolute
+           deadlines, stamp each sample with its offset and the wall clock, classify
+           the range (firmware, rom, stuck, mixed) and say whether the counter moves.
+           With --out the same samples go to a CSV beside the JSON, t_ms then pc.
 
 Offline mode (no hardware):
   diff     --fresh F --dirty D --after A: per-register and per-domain verdict
@@ -146,6 +158,7 @@ SMC_FIRMWARE_PC = 0x20100      # the bottom of the SMC's SRAM: below it the chip
 SMC_PC_SAMPLES = 8             # back-to-back data reads over one index write, about 30 us
 FUSE_IDX = 0xC00C0000
 MISC_IDX = 0xC0000010
+SMC_FIRMWARE_FLAGS_IDX = 0x3F800   # smu_7_0_0_d.h:491 ixFIRMWARE_FLAGS, INTERRUPTS_ENABLED bit 0
 
 HAWAII_IDS = {0x67A0, 0x67A1, 0x67A2, 0x67A8, 0x67A9, 0x67AA,
               0x67B0, 0x67B1, 0x67B8, 0x67B9, 0x67BA, 0x67BE}
@@ -410,6 +423,97 @@ def smc_halt(bar):
     bar.wr(SMC_IND_DATA, bar.rd(SMC_IND_DATA) | 1)
     bar.wr(SMC_IND_INDEX, SMC_SYSCON_CLOCK_CNTL_0)
     bar.wr(SMC_IND_DATA, bar.rd(SMC_IND_DATA) | 1)
+
+
+def smc_start(bar, rep):
+    """Both drivers' start order, and only that: clear the clock disable bit, then
+    release the reset bit (radeon ci_dpm.c:1760 and 1761; amdgpu ci_smumgr.c:1909 and
+    1911). Neither driver's first step is ported, because it is a write to SMC SRAM:
+    ci_program_jump_on_start puts a jump at SRAM 0, and SRAM is outside the whitelist.
+    So what a released SMC fetches here is an observation, not a choice, and that is
+    the trial. Each write is read back, and a bit that stays set is a refusal.
+
+    Shared by the smc-start mode and by a reset that must turn the clock on first."""
+    clk = bar.smc_rd(SMC_SYSCON_CLOCK_CNTL_0)
+    rst = bar.smc_rd(SMC_SYSCON_RESET_CNTL)
+    rep["clock_cntl_before"], rep["reset_cntl_before"] = hx(clk), hx(rst)
+    bar.wr(SMC_IND_INDEX, SMC_SYSCON_CLOCK_CNTL_0)
+    bar.wr(SMC_IND_DATA, clk & ~1)
+    back = bar.rd(SMC_IND_DATA)
+    if back & 1:
+        rep["clock_cntl_readback"] = hx(back)
+        rep["smc_after_attempt"] = smc_state(bar)
+        raise Refused("the SMC clock disable bit is still set after the write (read back %s): the "
+                      "clock is not ours to turn on. Nothing else was written." % hx(back))
+    rep["clock_cntl_readback"] = hx(back)
+    step(rep, "clock enable: %s written, reads back %s" % (hx(clk & ~1), hx(back)))
+    bar.wr(SMC_IND_INDEX, SMC_SYSCON_RESET_CNTL)
+    bar.wr(SMC_IND_DATA, rst & ~1)
+    back = bar.rd(SMC_IND_DATA)
+    rep["reset_cntl_readback"] = hx(back)
+    rep["smc_after_attempt"] = smc_state(bar)
+    if back & 1:
+        raise Refused("the SMC reset bit is still set after the write (read back %s). Stopping here, "
+                      "as this does, leaves the clock on and the SMC in reset; the post reading "
+                      "records that state." % hx(back))
+    step(rep, "reset release: %s written, reads back %s" % (hx(rst & ~1), hx(back)))
+
+
+def smc_index_or_die(bar):
+    """Refuse before any write or trace when the SMC indirect path itself is dead:
+    an all-ones read is not a state of the SMC, it is the path answering nothing."""
+    clk = bar.smc_rd(SMC_SYSCON_CLOCK_CNTL_0)
+    if clk == 0xFFFFFFFF:
+        raise Refused("SMC_SYSCON_CLOCK_CNTL_0 reads 0xffffffff: the indirect path answers "
+                      "nothing, so an SMC reading or a start would be a fiction. The card is "
+                      "read through its MMIO witnesses instead; nothing was written.")
+
+
+def pc_range(pcs):
+    """What a set of program-counter samples says the chip is doing: fetching its SRAM
+    firmware, fetching its boot ROM, holding still, or crossing between them."""
+    if min(pcs) == max(pcs):
+        return "stuck"
+    if all(p >= SMC_FIRMWARE_PC for p in pcs):
+        return "firmware"
+    if all(p < SMC_FIRMWARE_PC for p in pcs):
+        return "rom"
+    return "mixed"
+
+
+def trace_pc(bar, ms, period_ms=1.0):
+    """Sample the SMC program counter every period_ms for ms, on absolute deadlines:
+    the target for sample i is start plus i periods, so a sample that is late does not
+    push the rest of the trace. Each sample carries its offset in milliseconds and the
+    wall-clock time it was taken, because a trace is evidence about ordering."""
+    period_ns = int(period_ms * 1_000_000)
+    start = time.perf_counter_ns()
+    wall0 = time.time_ns()
+    samples, i = [], 0
+    while True:
+        now = time.perf_counter_ns()
+        if now - start >= ms * 1_000_000:
+            break
+        wait = start + i * period_ns - now
+        if wait > 0:
+            time.sleep(wait / 1_000_000_000)
+        pc = bar.smc_rd(SMC_PC_C)
+        took = time.perf_counter_ns() - start
+        samples.append({"t_ms": round(took / 1_000_000, 3),
+                        "wall_ns": wall0 + took, "pc": hx(pc)})
+        i += 1
+    pcs = [ival(s["pc"]) for s in samples]
+    return {"window_ms": ms, "period_ms": period_ms, "samples": samples,
+            "count": len(samples), "pc_moving": len(set(pcs)) > 1,
+            "pc_low": hx(min(pcs)), "pc_high": hx(max(pcs)), "range": pc_range(pcs)}
+
+
+def write_trace_csv(trace, path):
+    """The trace as the brief's report wants it: t_ms,pc, one line per sample."""
+    with open(path, "w") as f:
+        f.write("t_ms,pc\n")
+        for s in trace["samples"]:
+            f.write("%s,%s\n" % (s["t_ms"], s["pc"]))
 
 
 def quiesce(bar, rep):
@@ -870,6 +974,57 @@ def mode_smc_halt(a, rep):
             "smc_running_after": rep["smc_after"]["smc_running"],
             "clock_cntl_0_after": rep["smc_after"]["smc_clock_cntl_0"],
             "pc_after": rep["smc_after"]["smc_pc_c"]}
+    run_hw(a, rep, body)
+
+
+def mode_pc_trace(a, rep):
+    """Read-only: what the SMC's program counter does over a window."""
+    def body(dev, bar):
+        if not rep["mmio_live"]:
+            raise Refused("BAR5 not live: a program-counter trace is SMC indirect reads")
+        smc_index_or_die(bar)
+        rep["smc"] = smc_state(bar)
+        trace = trace_pc(bar, a.ms)
+        rep["trace"] = trace
+        rep["verdict"] = {"pc_moving": trace["pc_moving"], "range": trace["range"],
+                          "pc_low": trace["pc_low"], "pc_high": trace["pc_high"],
+                          "samples": trace["count"]}
+        if a.out:
+            csv_path = a.out + ".csv"
+            write_trace_csv(trace, csv_path)
+            rep["trace_csv"] = csv_path
+            step(rep, "trace written to %s (%d samples)" % (csv_path, trace["count"]))
+    run_hw(a, rep, body)
+
+
+def mode_smc_start(a, rep):
+    """Turn the SMC's clock on and release it, the two drivers' order, and watch."""
+    def body(dev, bar):
+        if not rep["mmio_live"]:
+            raise Refused("BAR5 not live: starting the SMC writes its clock and reset registers")
+        smc_index_or_die(bar)
+        rep["before"] = smc_state(bar)
+        smc_start(bar, rep)
+        flags = bar.smc_rd(SMC_FIRMWARE_FLAGS_IDX)
+        rep["firmware_flags"] = {
+            "index": hx(SMC_FIRMWARE_FLAGS_IDX), "value": hx(flags),
+            "interrupts_enabled": bool(flags & 1),
+            "note": "both drivers wait on INTERRUPTS_ENABLED here (smu_7_0_0_sh_mask.h:2145); "
+                    "this records the bit instead of waiting for it"}
+        trace = trace_pc(bar, a.ms)
+        rep["trace"] = trace
+        rep["after"] = smc_state(bar)
+        rep["verdict"] = {"clock_on_after": rep["after"]["smc_clock_on"],
+                          "firmware_after": rep["after"]["smc_firmware"],
+                          "pc_moving_after": rep["after"]["smc_pc_moving"],
+                          "range": trace["range"],
+                          "note": "no SRAM was written, so what the released SMC fetches is the "
+                                  "finding: %s" % trace["range"]}
+        if a.out:
+            csv_path = a.out + ".csv"
+            write_trace_csv(trace, csv_path)
+            rep["trace_csv"] = csv_path
+            step(rep, "trace written to %s (%d samples)" % (csv_path, trace["count"]))
     run_hw(a, rep, body)
 
 
@@ -2352,7 +2507,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["probe", "reset", "softreset", "baco", "snap", "unmark",
                                      "diff", "mirror-probe", "mirror-reset", "mirror-write",
-                                     "smc-halt"])
+                                     "smc-halt", "smc-start", "pc-trace"])
     ap.add_argument("--bdf", default="0000:02:00.0")
     ap.add_argument("--regs", help="register list JSON (snap, unmark)")
     ap.add_argument("--mark", action="store_true", help="snap: write sentinels after reading")
@@ -2376,6 +2531,8 @@ def main():
                          "the DMA pair 0x00100040 (MC 0x800, HDP 0x200, ROM 0x4000, "
                          "SMU 0x10000, BIF 0x2); unnamed bits refused")
     ap.add_argument("--poll-ms", type=int, default=250)
+    ap.add_argument("--ms", type=int, default=200,
+                    help="pc-trace, smc-start: the trace window in milliseconds, sampled every 1 ms")
     ap.add_argument("--fresh")
     ap.add_argument("--dirty")
     ap.add_argument("--after")
@@ -2398,7 +2555,8 @@ def main():
          "baco": mode_baco, "snap": mode_snap, "unmark": mode_unmark,
          "diff": mode_diff, "mirror-probe": mode_mirror_probe,
          "mirror-reset": mode_mirror_reset, "mirror-write": mode_mirror_write,
-         "smc-halt": mode_smc_halt}[a.mode](a, rep)
+         "smc-halt": mode_smc_halt, "smc-start": mode_smc_start,
+         "pc-trace": mode_pc_trace}[a.mode](a, rep)
         if "STOP" in rep:
             code = 3
     except Refused as e:

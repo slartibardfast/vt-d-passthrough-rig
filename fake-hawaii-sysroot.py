@@ -35,6 +35,8 @@ Options:
   --unposted        a live BIF path over CONFIG_MEMSIZE 0: the posted witness
                     says no and the path witness says yes, the state the
                     executor trials run in
+  --smc-index-dead  0x204 reads 0xffffffff: the indirect path answers nothing, while
+                    the MMIO witnesses stay live
   --card-gone       the config identity reads ffff:ffff
   --holder PID      a fake process PID holding /dev/vfio/17 (repeatable)
 """
@@ -63,7 +65,7 @@ def put(mem, off, val):
 
 
 def build(dest, smc_stopped=False, toggle=False, mmio_dead=False, unposted=False,
-          smc_rom=False, card_gone=False, holders=()):
+          smc_rom=False, smc_index_dead=False, card_gone=False, holders=()):
     hcr = tool()
     dev = Path(dest) / "sys/bus/pci/devices" / BDF
     dev.mkdir(parents=True)
@@ -88,7 +90,7 @@ def build(dest, smc_stopped=False, toggle=False, mmio_dead=False, unposted=False
             put(mem, hcr.CONFIG_MEMSIZE, 0x40000000)
         put(mem, hcr.SMC_IND_DATA,
             0x00020142 if toggle else 0x00020103 if smc_stopped
-            else 0x000032bc if smc_rom else 0x00020102)
+            else 0x000032bc if smc_rom else 0xFFFFFFFF if smc_index_dead else 0x00020102)
     (dev / "resource5").write_bytes(bytes(mem))
     proc = Path(dest) / "proc"
     proc.mkdir()
@@ -107,11 +109,12 @@ def main():
     ap.add_argument("--toggle", action="store_true")
     ap.add_argument("--mmio-dead", action="store_true")
     ap.add_argument("--unposted", action="store_true")
+    ap.add_argument("--smc-index-dead", action="store_true")
     ap.add_argument("--card-gone", action="store_true")
     ap.add_argument("--holder", action="append", default=[])
     a = ap.parse_args()
     build(a.dest, a.smc_stopped, a.toggle, a.mmio_dead, a.unposted, a.smc_rom,
-          a.card_gone, a.holder)
+          a.smc_index_dead, a.card_gone, a.holder)
     print(a.dest)
 
 
