@@ -79,18 +79,76 @@ def parse(path):
     return samples, guest, glkvm, journal, digests, traces
 
 
+def step_witness(path, n):
+    """The launcher's own record of this launch, read as the reset-path witness (call/0037).
+
+    The line is chosen by position because the step appends exactly one line per launch, so a capture that
+    counted the log before starting can name the line its own boot wrote. The branch has to agree with the
+    actions the line carries, and the `boot` branch, which writes nothing, is a witness only when the card
+    read unposted, the state call/0038 says needs no write.
+    """
+    import hashlib
+    import json
+    try:
+        lines = open(path, errors="replace").read().splitlines()
+    except OSError:
+        return None, "no step log at %s" % path
+    if n < 1 or n > len(lines):
+        return None, "the step log %s holds %d line(s); line %d would be this launch's" % (path, len(lines), n)
+    try:
+        d = json.loads(lines[n - 1])
+    except ValueError:
+        return None, "step line %d of %s is not JSON" % (n, path)
+    branch = d.get("branch")
+    cmds = [a.get("cmd", "") for a in d.get("actions", [])]
+    wrote = [c for c in cmds if c.startswith("reset ")]
+    released = any(c.startswith("smc-start") for c in cmds)
+    suspended = any("rtcwake" in c for c in cmds)
+    digest = hashlib.sha256(lines[n - 1].encode("utf-8", "replace")).hexdigest()[:16]
+    cite = "step line %d of %s (%s), branch %s" % (n, path, digest, branch)
+    if branch in ("reset", "release-reset"):
+        if not wrote:
+            return None, "%s names no config write among its actions" % cite
+        if branch == "release-reset" and not released:
+            return None, "%s claims a release it did not run" % cite
+        if d.get("scope_at_write") != "gfx":
+            return None, "%s wrote at scope %s, which the campaign does not call acting" % (
+                cite, d.get("scope_at_write"))
+        return True, cite
+    if branch == "s3":
+        return (True, cite) if suspended else (None, "%s names no suspend" % cite)
+    if branch == "boot":
+        if wrote or suspended:
+            return None, "%s says the card booted directly yet records an action" % cite
+        before = d.get("before") or {}
+        if before.get("posted") is not False:
+            return None, "%s is the direct-boot branch, but the card read posted=%s" % (
+                cite, before.get("posted"))
+        return True, cite
+    if branch == "dead-card":
+        return None, "%s refused the boot, so nothing was reset" % cite
+    return None, "%s names a branch the judge does not know" % cite
+
+
 def main(argv):
     args, expect = [], "any"
-    skip = False
+    step_log, step_line = "", 0
+    skip = ""
     for a in argv[1:]:
         if skip:
-            expect, skip = a, False
-        elif a == "--expect":
-            skip = True
+            if skip == "--expect":
+                expect, skip = a, ""
+            elif skip == "--step-log":
+                step_log, skip = a, ""
+            else:
+                step_line, skip = int(a), ""
+        elif a in ("--expect", "--step-log", "--step-line"):
+            skip = a
         else:
             args.append(a)
     if len(args) != 1 or expect not in ("any", "working", "wedge", "stalled", "not-working"):
-        print("usage: check-linux-reference.py <evidence.txt> [--expect any|working|wedge]", file=sys.stderr)
+        print("usage: check-linux-reference.py <evidence.txt> [--expect any|working|wedge] "
+              "[--step-log FILE --step-line N]", file=sys.stderr)
         return 2
     path = args[0]
     samples, guest, glkvm, journal, digests, traces = parse(path)
@@ -168,8 +226,18 @@ def main(argv):
         if any("DMAR" in l for l in journal):
             print("FAIL a working outcome needs a clean host IOMMU log")
             return 1
-        if not any("reset_rung" in t for t in traces):
-            print("FAIL a working outcome needs the reset-path trace (reset_rung)")
+        rung = any("reset_rung" in t for t in traces)
+        if rung:
+            print("reset-path witness: the QEMU trace event reset_rung")
+        elif step_log:
+            ok_witness, why = step_witness(step_log, step_line)
+            print("reset-path witness: %s" % why)
+            if not ok_witness:
+                print("FAIL a working outcome needs a reset-path witness the judge can accept: %s" % why)
+                return 1
+        else:
+            print("FAIL a working outcome needs a reset-path witness: the reset_rung trace event, or the "
+                  "launcher's step log given by --step-log and --step-line")
             return 1
     signal = [g for g in glkvm if "No HDMI signal" not in g]
     print("glkvm: %s" % (" ".join(signal)[:300] if glkvm else "no observation"))

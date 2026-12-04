@@ -40,6 +40,11 @@ START=$(date '+%Y-%m-%d %H:%M:%S')
 # setsid puts the launcher in a process group of its own, so the failure path below can stop the
 # whole tree. `kill $launcher` reaches only the launcher shell and leaves a child that has already
 # begun writing to the card running on, which is the one outcome a pre-flight step must not have.
+# The step appends one line per launch, so counting the log now names the line this boot will write. That
+# line is the reset-path witness when the boot ran the pre-start step (call/0037), and the judge gets its
+# position rather than a guess about which row it belongs to.
+STEPLOG=work/evidence/pre-start-reset.jsonl
+STEP_BEFORE=$(wc -l < "$STEPLOG" 2>/dev/null || echo 0)
 setsid ./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" "${FLAGS[@]}" > "$LOG" 2>&1 &
 launcher=$!
 # The launcher prints its run directory once its guards pass, and the pre-start step can sit in front
@@ -148,4 +153,8 @@ grep -hE 'reset_rung|reset_caps|smc_probe|smc_load|smc_start|smc_left|reset_acti
 # guest's exit, and an unsynced transcript would be lost (plan/0011).
 sync
 ./host-mark.sh evidence-on-disk "$(basename "$EV")"
-./check-linux-reference.py "$EV" --expect "$EXPECT"
+JUDGE=()
+case " ${FLAGS[*]-} " in
+  *" --pre-start-reset "*) JUDGE=(--step-log "$STEPLOG" --step-line $((STEP_BEFORE + 1)));;
+esac
+./check-linux-reference.py "$EV" --expect "$EXPECT" ${JUDGE[@]+"${JUDGE[@]}"}

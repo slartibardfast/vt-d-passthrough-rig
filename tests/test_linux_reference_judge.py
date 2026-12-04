@@ -5,6 +5,7 @@ including the stalled class the tactical build's parity boot produced (plan/0010
 and the two init-failure classes of 2026-12-03 and 2026-12-04, whose lines are the session's
 own, verbatim.
 """
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -66,7 +67,7 @@ def init_lines(row):
 
 
 def run(tmp_path, regs, expect="any", failure=True, digest=True, trace=True, dmar=False,
-        glkvm=LIVE, connector=True):
+        glkvm=LIVE, connector=True, step=None):
     """`failure` is True for the GFX ring line of the THP-era wedge, False for no failure
     line, and a list of kernel-log lines otherwise. `glkvm` is the text that follows
     `glkvm `, or None for no observation at all."""
@@ -92,8 +93,35 @@ def run(tmp_path, regs, expect="any", failure=True, digest=True, trace=True, dma
     if dmar:
         lines.append("journal Nov 30 10:00:01 rope kernel: DMAR: [DMA Read NO_PASID] Request device [0000:02:00.0] fault addr 0x1 [fault reason 0x0c]")
     ev.write_text("\n".join(lines) + "\n")
-    return subprocess.run([sys.executable, str(JUDGE), str(ev), "--expect", expect],
-                          capture_output=True, text=True)
+    argv = [sys.executable, str(JUDGE), str(ev), "--expect", expect]
+    if step is not None:
+        log = tmp_path / "pre-start-reset.jsonl"
+        log.write_text("".join(json.dumps(entry, sort_keys=True) + "\n" for entry in step))
+        argv += ["--step-log", str(log), "--step-line", str(len(step))]
+    return subprocess.run(argv, capture_output=True, text=True)
+
+
+def step_line(branch="reset", **over):
+    """One launcher step log line, in the shape the step writes (call/0037)."""
+    actions = {"reset": [{"cmd": "snap --mark", "exit": 0},
+                         {"cmd": "reset --scope gfx --regs regs-hawaii.json", "exit": 0},
+                         {"cmd": "unmark", "exit": 0}],
+               "release-reset": [{"cmd": "snap --mark", "exit": 0},
+                                 {"cmd": "smc-start", "exit": 0},
+                                 {"cmd": "reset --scope gfx --regs regs-hawaii.json", "exit": 0},
+                                 {"cmd": "unmark", "exit": 0}],
+               "s3": [{"cmd": "probe", "exit": 0}, {"cmd": "rtcwake -m mem -s 20", "exit": 0},
+                      {"cmd": "probe", "exit": 0}],
+               "boot": [{"cmd": "probe", "exit": 0}],
+               "dead-card": [{"cmd": "probe", "exit": 3}]}[branch]
+    line = {"branch": branch, "actions": actions, "scope_at_write": "gfx" if actions and
+            any(a["cmd"].startswith("reset ") for a in actions) else None,
+            "before": {"posted": branch == "reset" or branch == "release-reset" or branch == "s3"}}
+    for a in actions:
+        if a["cmd"].startswith("reset "):
+            line["scope_at_write"] = "gfx"
+    line.update(over)
+    return line
 
 
 def regs(**over):
@@ -153,10 +181,56 @@ def test_a_working_outcome_needs_a_clean_host_iommu_log(tmp_path):
     assert "needs a clean host IOMMU log" in r.stdout
 
 
-def test_a_working_outcome_needs_the_reset_trace(tmp_path):
+def test_a_working_outcome_with_neither_witness_is_refused_and_told_both_routes(tmp_path):
     r = run(tmp_path, regs(), failure=False, trace=False)
     assert r.returncode == 1
-    assert "needs the reset-path trace" in r.stdout
+    assert "reset_rung" in r.stdout and "--step-log" in r.stdout
+
+
+def test_the_step_log_witness_carries_a_working_outcome_when_the_trace_lacks_it(tmp_path):
+    """call/0037: the distro QEMU emits no reset_rung, so the launcher's line is the witness."""
+    for branch in ("reset", "release-reset"):
+        r = run(tmp_path, regs(), failure=False, trace=False, step=[step_line(branch)])
+        assert r.returncode == 0, (branch, r.stdout + r.stderr)
+        assert "outcome class: pass" in r.stdout
+        assert "branch %s" % branch in r.stdout
+
+
+def test_the_suspend_and_direct_boot_branches_are_witnesses_of_their_own_kind(tmp_path):
+    r = run(tmp_path, regs(), failure=False, trace=False, step=[step_line("s3")])
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run(tmp_path, regs(), failure=False, trace=False,
+            step=[step_line("boot", before={"posted": False})])
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("branch,over,why", [
+    ("reset", {"actions": [{"cmd": "probe", "exit": 0}]}, "names no config write"),
+    ("release-reset", {"actions": [{"cmd": "reset --scope gfx", "exit": 0}]}, "claims a release"),
+    ("boot", {"before": {"posted": True}}, "the card read posted"),
+    ("boot", {"actions": [{"cmd": "probe", "exit": 0}, {"cmd": "reset --scope gfx", "exit": 0}]},
+     "records an action"),
+    ("reset", {"scope_at_write": "full"}, "does not call acting"),
+    ("dead-card", {}, "refused the boot"),
+])
+def test_a_step_line_that_contradicts_itself_is_not_a_witness(tmp_path, branch, over, why):
+    r = run(tmp_path, regs(), failure=False, trace=False, step=[step_line(branch, **over)])
+    assert r.returncode == 1, r.stdout
+    assert why in r.stdout, r.stdout
+
+
+def test_a_step_line_beyond_the_log_is_refused_naming_the_log_and_the_position(tmp_path):
+    """A capture that counted wrong must be refused by name, not passed on a neighbouring line.
+
+    The case is a launch whose step line never appeared: the log holds fewer lines than the position the
+    capture asked for.
+    """
+    run(tmp_path, regs(), failure=False, trace=False, step=[step_line("reset")])
+    log = tmp_path / "pre-start-reset.jsonl"
+    r = subprocess.run([sys.executable, str(JUDGE), str(tmp_path / "evidence.txt"), "--expect", "working",
+                        "--step-log", str(log), "--step-line", "7"], capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout
+    assert "holds 1 line(s)" in r.stdout and "line 7" in r.stdout, r.stdout
 
 
 @pytest.mark.parametrize("row", INIT_FAILURES)

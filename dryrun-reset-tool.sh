@@ -62,6 +62,13 @@ step() {   # step <tree> <name>: the pre-start step against one fake shape, exit
   printf '%-26s exit %d\n' "$name" "$code" | tee -a "$DEST/exits.txt"
 }
 
+# The completion witness on the fake: mark, act with the 1 ms poll, unmark. The fake card never clears a
+# sentinel by itself, so the honest reading here is a bounded poll that reports its own timeout, which is
+# the shape a stuck real run would show.
+python3 -I hawaii_cfg_reset.py snap --mark --regs "$R" --sysfs-root "$DEST/live" --out "$DEST/marked.json" >/dev/null 2>&1
+run live reset-completed   reset --scope gfx --regs "$R" --complete SCRATCH_REG0 --complete-ms 120
+python3 -I hawaii_cfg_reset.py unmark --pre "$DEST/marked.json" --regs "$R" --sysfs-root "$DEST/live" --out "$DEST/unmarked.json" >/dev/null 2>&1
+
 step live       step-live
 step stopped    step-stopped
 step rom        step-rom

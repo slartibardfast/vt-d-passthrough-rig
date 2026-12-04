@@ -5,7 +5,7 @@
 # The decision tree is the reviewer's, in the reviewer's order:
 #
 #   dead path               refuse the boot; nothing is retried
-#   not posted              S3
+#   not posted              boot directly (call/0038)
 #   clock on, PC in the ROM S3        (the ROM carries nothing: X1 and X1-O)
 #   clock off               smc-start, then the write if firmware came back, else S3
 #   clock on, firmware run  the write (X6 and X6-O)
@@ -48,6 +48,11 @@ if [ -n "$SYSROOT" ]; then TOOL=(python3 -I "$TOOL_PATH"); else TOOL=(sudo pytho
 # The scratch dir follows TMPDIR, so the tests and CI can run the step wherever the runner puts
 # the temp tree; the probes and reports live only here, and the one durable record is the log line.
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/pre-start.XXXXXX")
+# The register list the sentinels come from, the one sentinel the completion poll reads, and a seam so a
+# test can bound the sample window instead of waiting out the real 2 s.
+REGS=${PRE_START_REGS:-regs-hawaii.json}
+SENTINEL=${PRE_START_SENTINEL:-SCRATCH_REG0}
+COMPLETE_MS=${PRE_START_COMPLETE_MS:-2000}
 ACTIONS=$WORK/actions.tsv
 : > "$ACTIONS"
 
@@ -95,6 +100,7 @@ entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": bra
          "exit": int(code), "before": state(before), "actions": acts, "after": state(after),
          "poll_ffffffff_reads": (res.get("poll") or {}).get("ffffffff_reads"),
          "scope_at_write": res.get("scope_at_write"), "forced_over": res.get("forced_over"),
+         "completion": res.get("completion"), "sentinel": os.environ.get("PRE_START_SENTINEL") or "SCRATCH_REG0",
          "halted_ms": halted_ms, "tool": tool, "rig_commit": commit}
 os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
 with open(log, "a") as f:
@@ -133,7 +139,9 @@ do_s3() {
   exit 0
 }
 
-if [ "$POSTED" != "True" ]; then do_s3; fi
+# An unposted card boots directly (call/0038): the post-S3 boots and every cold first boot in the record
+# passed without a host write, and W2b showed the suspend is what did not post the card, the boot was.
+if [ "$POSTED" != "True" ]; then finish boot 0; exit 0; fi
 if [ "$CLOCK" = "True" ] && [ "$FIRMWARE" != "True" ]; then do_s3; fi
 
 BRANCH=reset
@@ -145,7 +153,14 @@ if [ "$CLOCK" != "True" ]; then
   BRANCH=release-reset
 fi
 
-run_tool reset reset --scope gfx
+# The completion witness (call/0039): mark one scratch-class GFX sentinel, act, sample it and MC RUN at
+# 1 ms inside the tool's own hold, then unmark before anything can boot. The unmark runs whatever the
+# write did, because a mark left behind would be read as a clearing by the next row.
+run_tool mark snap --mark --regs "$REGS"
+run_tool reset reset --scope gfx --regs "$REGS" --complete "$SENTINEL" --complete-ms "$COMPLETE_MS"
+RCODE=$CODE
+run_tool unmark unmark --pre "$WORK/mark.json" --regs "$REGS"
+CODE=$RCODE
 case $CODE in
   0) run_tool after probe; finish "$BRANCH" 0; exit 0;;
   2) do_s3;;

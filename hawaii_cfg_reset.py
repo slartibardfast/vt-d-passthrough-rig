@@ -861,6 +861,61 @@ def mc_stop(bar, rep):
     return out
 
 
+def _as_int(v):
+    """A register's offset or mark, whether the list carried it as text or the loader parsed it."""
+    return int(v, 16) if isinstance(v, str) else int(v)
+
+
+def resolve_sentinel(regs_path, name):
+    """The offset and the mark value of one named sentinel register, from the campaign's list.
+
+    Only an `off`-access register with a declared sentinel can answer a completion poll: the poll reads
+    the mark back through the same path `--mark` wrote it, and an SMC-index register would put the poll
+    itself on the indirect path the reset is acting on.
+    """
+    for r in load_regs(regs_path):
+        if r["name"] == name:
+            if r.get("access", "off") != "off":
+                raise Refused("--complete %s: the completion poll reads MMIO directly, and %s is "
+                              "reached through the %s path. Name a direct-offset sentinel."
+                              % (name, name, r.get("access")))
+            if not r.get("sentinel"):
+                raise Refused("--complete %s: the list carries no sentinel value for it, so nothing "
+                              "can tell cleared from marked. Sentinels exist only on scratch-class "
+                              "registers." % name)
+            return _as_int(r["off"]), _as_int(r["sentinel"])
+    raise Refused("--complete %s: no such register in %s" % (name, regs_path))
+
+
+def completion_init(a, name):
+    if not a.regs:
+        raise Refused("--complete needs --regs: the poll compares the live read against the mark value "
+                      "declared in the same list --mark wrote, so the list is part of the witness. Name "
+                      "the file you marked with, as the runbook does for snap and unmark.")
+    comp = resolve_sentinel(a.regs, name)
+    return {"sentinel": name, "offset": hx(comp[0]), "mark": hx(comp[1]), "_off": comp[0],
+            "_mark": comp[1], "period_ms": 1, "deadline_ms": a.complete_ms, "samples": 0,
+            "sentinel_cleared_ms": None, "mc_run_clear_ms": None, "both_cleared_ms": None,
+            "sampled_ms": 0.0, "mc_run_at_first_sample": None}
+
+
+def completion_sample(bar, comp, t0, t):
+    """One 1 ms sample of the two completion witnesses. Observation only: nothing here writes."""
+    el = round((t - t0) / 1e6, 3)
+    comp["samples"] += 1
+    comp["sampled_ms"] = round((t - t0) / 1e6, 3)
+    if comp["sentinel_cleared_ms"] is None and bar.rd(comp["_off"]) != comp["_mark"]:
+        comp["sentinel_cleared_ms"] = el
+    sup = bar.rd(MC_SEQ_SUP_CNTL)
+    if comp["mc_run_at_first_sample"] is None:
+        comp["mc_run_at_first_sample"] = bool(sup & 1)
+    if comp["mc_run_clear_ms"] is None and not (sup & 1):
+        comp["mc_run_clear_ms"] = el
+    if (comp["sentinel_cleared_ms"] is not None and comp["mc_run_clear_ms"] is not None
+            and comp["both_cleared_ms"] is None):
+        comp["both_cleared_ms"] = el
+
+
 def mode_reset(a, rep):
     def body(dev, bar):
         live = rep["mmio_live"]
@@ -940,10 +995,15 @@ def mode_reset(a, rep):
         step(rep, "wrote 0x39d5e86b at config 0x7c (ret=%d)" % rep["cfg_write_ret"])
         first, ffc, ff_ns, ok_ns, n = None, 0, None, None, 0
         deadline = t0 + a.poll_ms * 1_000_000
+        comp = completion_init(a, a.complete) if a.complete else None
+        comp_next = t0
         while True:
             v = bar.rd(CONFIG_MEMSIZE)
             t = time.perf_counter_ns()
             n += 1
+            if comp is not None and t >= comp_next:
+                completion_sample(bar, comp, t0, t)
+                comp_next = t + comp["period_ms"] * 1_000_000
             if first is None:
                 first = v
             if v == 0xFFFFFFFF:
@@ -955,6 +1015,14 @@ def mode_reset(a, rep):
                 break
             if t > deadline:
                 break
+        if comp is not None:
+            bound = t0 + a.complete_ms * 1_000_000
+            comp["timed_out"] = comp["both_cleared_ms"] is None and time.perf_counter_ns() > bound
+            comp.pop("_off", None), comp.pop("_mark", None)
+            rep["completion"] = comp
+            step(rep, "completion: sentinel %s and MC RUN %s, both cleared %s ms (deadline %d ms)"
+                 % (comp["sentinel_cleared_ms"], comp["mc_run_clear_ms"], comp["both_cleared_ms"],
+                    a.complete_ms))
         rep["poll"] = {"reads": n, "first_value": hx(first), "ffffffff_reads": ffc,
                        "first_ff_ns": ff_ns, "recovered_ns": ok_ns,
                        "timed_out_in_ff": ff_ns is not None and ok_ns is None}
@@ -2760,6 +2828,12 @@ def main():
                          "ROM 0x4000, SMU 0x10000, BIF 0x2); every bit in the mask is named in "
                          "the report, and an unnamed bit is refused")
     ap.add_argument("--poll-ms", type=int, default=250)
+    ap.add_argument("--complete", metavar="REG",
+                    help="reset: after the write, sample this marked sentinel and MC_SEQ_SUP_CNTL RUN "
+                         "every 1 ms until both are clear. Measurement only: the halt still follows the "
+                         "policy hold, so the distribution is gathered before the hold is changed.")
+    ap.add_argument("--complete-ms", type=int, default=2000,
+                    help="reset with --complete: how long to keep sampling before reporting a timeout")
     ap.add_argument("--ms", type=int, default=200,
                     help="pc-trace, smc-start: the trace window in milliseconds, sampled every 1 ms")
     ap.add_argument("--pc-trace", action="store_true",

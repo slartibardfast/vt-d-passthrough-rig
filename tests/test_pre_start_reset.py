@@ -56,6 +56,7 @@ def run_step(root, tmp_path, extra=(), env=None, tag="x"):
     marker = tmp_path / ("suspended-%s" % tag)
     import os
     run_env = dict(os.environ)
+    run_env.setdefault("PRE_START_COMPLETE_MS", "60")
     run_env.update(env or {})
     proc = subprocess.run([str(STEP), "--sysfs-root", str(root), "--log", str(log),
                            "--suspend-cmd", "echo x >> %s" % marker, *extra],
@@ -68,7 +69,7 @@ def run_step(root, tmp_path, extra=(), env=None, tag="x"):
     ((), "reset", 0),
     (("--smc-stopped",), "release-reset", 0),
     (("--smc-rom",), "s3", 0),
-    (("--unposted",), "s3", 0),
+    (("--unposted",), "boot", 0),
     (("--smc-index-dead",), "dead-card", 4),
     (("--mmio-dead",), "dead-card", 4),
     (("--card-gone",), "dead-card", 4),
@@ -80,11 +81,23 @@ def test_each_shape_takes_its_registered_branch(tmp_path, options, branch, exit_
     assert entry is not None, "every run must write a log line"
     assert entry["branch"] == branch
     assert entry["exit"] == exit_code
-    assert suspended is (branch == "s3")
+    assert suspended is (branch == "s3"), "only the suspend branch may sleep the machine"
+
+
+def test_the_unposted_card_boots_without_a_suspend_or_a_write(tmp_path):
+    """call/0038: the direct-boot branch is the whole of it, so the step must stay its hands."""
+    root = build(tmp_path, "--unposted")
+    before = cfg_bytes(root, CFG_RESET_OFF)
+    proc, entry, suspended = run_step(root, tmp_path, tag="boot")
+    assert proc.returncode == 0 and entry["branch"] == "boot"
+    assert not suspended
+    assert [a["cmd"] for a in entry["actions"]] == ["probe"]
+    assert cfg_bytes(root, CFG_RESET_OFF) == before
+    assert entry["completion"] is None, "nothing was written, so there is nothing to complete"
 
 
 def test_only_the_s3_branch_suspends_the_host(tmp_path):
-    for options in ((), ("--smc-stopped",)):
+    for options in ((), ("--smc-stopped",), ("--unposted",)):
         root = build(tmp_path, *options)
         _, entry, suspended = run_step(root, tmp_path, tag="s3-" + (options[0] if options else "live"))
         assert not suspended
@@ -94,11 +107,30 @@ def test_only_the_s3_branch_suspends_the_host(tmp_path):
 def test_the_write_is_the_untraced_proven_command(tmp_path):
     root = build(tmp_path)
     _, entry, _ = run_step(root, tmp_path)
-    writes = [a for a in entry["actions"] if a["cmd"].startswith("reset")]
-    assert writes == [{"cmd": "reset --scope gfx", "exit": 0}]
+    writes = [a for a in entry["actions"] if a["cmd"].startswith("reset ")]
+    assert len(writes) == 1 and writes[0]["exit"] == 0, entry["actions"]
+    assert writes[0]["cmd"].startswith("reset --scope gfx"), writes
     assert "--pc-trace" not in json.dumps(entry["actions"])
     assert entry["scope_at_write"] == "gfx"
     assert entry["poll_ffffffff_reads"] == 0
+
+
+def test_the_sentinel_is_marked_polled_and_put_back(tmp_path):
+    """call/0039: the completion witness needs a mark, and a mark left behind lies to the next row."""
+    root = build(tmp_path)
+    offs = [OFFSETS["SCRATCH_REG0"], OFFSETS["SCRATCH_REG1"]]
+    before = [bar5(root, off) for off in offs]
+    _, entry, _ = run_step(root, tmp_path)
+    cmds = [a["cmd"] for a in entry["actions"]]
+    assert any(c.startswith("snap --mark") for c in cmds), cmds
+    assert any(c.startswith("unmark --pre") for c in cmds), cmds
+    assert cmds.index("probe") == 0 and cmds[-1] == "probe", "the state is read either side of the lot"
+    assert [bar5(root, off) for off in offs] == before, "the unmark must restore what the mark wrote"
+    comp = entry["completion"]
+    assert comp and comp["sentinel"] == "SCRATCH_REG0", comp
+    assert comp["period_ms"] == 1 and comp["samples"] > 0, comp
+    assert comp["sampled_ms"] > 0, "the report says how long it sampled for"
+    assert set(comp) >= {"sentinel_cleared_ms", "mc_run_clear_ms", "both_cleared_ms", "timed_out"}, comp
 
 
 def test_a_dead_card_is_refused_without_a_write(tmp_path):
