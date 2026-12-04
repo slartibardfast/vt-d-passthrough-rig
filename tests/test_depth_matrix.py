@@ -9,10 +9,14 @@ RIG = Path(__file__).resolve().parent.parent
 TOOL = RIG / "depth-matrix.py"
 
 
-def trial(session, name, at, smc_running, domains, mode, label, trace, enabled, guest_error):
+def trial(session, name, at, smc_running, domains, mode, label, trace, enabled, guest_error,
+          mmio_live=True, posted=None):
     d = session / name
     d.mkdir(parents=True)
-    (d / "pre.json").write_text(json.dumps({"time_utc": at, "smc": {"smc_running": smc_running}, "mmio_live": True}))
+    pre = {"time_utc": at, "smc": {"smc_running": smc_running}, "mmio_live": mmio_live}
+    if posted is not None:
+        pre["posted"] = posted                       # the v2.5 witness; older evidence has none
+    (d / "pre.json").write_text(json.dumps(pre))
     (d / "diff.json").write_text(json.dumps({"domains": domains, "config_bytes_changed": []}))
     if mode:
         (d / "reset.json").write_text(json.dumps({"mode": mode, "scope": "gfx", "label": label, "poll": {"reads": 5, "ffffffff_reads": 0}}))
@@ -41,3 +45,20 @@ def test_rows_follow_the_run_order_and_carry_each_verdict(tmp_path):
     assert rows[0]["function"] == "fail" and "sdma0" in rows[0]["guest_line"]
     assert rows[1]["depth"] == "gfx=partial 2/4" and rows[1]["rung"] == "softreset gfx"
     assert "alpha: guest: amdgpu 0000:00:04.0: *ERROR* ring sdma0 test failed (-110)" in proc.stdout
+
+
+def test_posted_before_reads_the_new_witness_and_falls_back_on_old_evidence(tmp_path):
+    """v2.5 records `posted` beside `mmio_live`, so an older row keeps its meaning."""
+    session = tmp_path / "session"
+    trial(session, "old-evidence", "2026-12-04T09:00:00Z", True, {"gfx": "untouched"},
+          None, None, [], True, "*ERROR* ring sdma0 test failed (-110)")
+    trial(session, "new-evidence", "2026-12-04T09:10:00Z", True, {"gfx": "untouched"},
+          None, None, [], True, "*ERROR* ring sdma0 test failed (-110)",
+          mmio_live=True, posted=False)
+    csv_path = tmp_path / "matrix.csv"
+    subprocess.run([sys.executable, str(TOOL), str(session), "--csv", str(csv_path)],
+                   capture_output=True, text=True, check=True)
+    rows = {r["trial"]: r for r in csv.DictReader(csv_path.open())}
+    assert rows["old-evidence"]["posted_before"] == "True"        # the only witness it carries
+    assert rows["new-evidence"]["posted_before"] == "False"       # an unposted card...
+    assert rows["new-evidence"]["mmio_live_before"] == "True"     # ...on a live path

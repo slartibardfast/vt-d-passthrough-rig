@@ -198,6 +198,53 @@ def test_an_open_vfio_device_refuses(tmp_path):
     assert config.read_bytes() == pristine
 
 
+# ---------------------------------------------------------------- the two liveness witnesses
+
+def test_a_posted_card_records_both_witnesses_agreeing(tmp_path):
+    root = build(tmp_path)
+    code, report = tool(root, tmp_path / "o.json", "probe")
+    assert code == 0
+    assert report["bif_reset_en"] == "0xabc906d8"
+    assert report["config_memsize"] == "0x40000000"
+    assert report["mmio_live"] is True and report["posted"] is True
+    assert report["posted_agrees"] is True
+    assert report["bios_scratch_7"] == "0x00000000" and report["asic_init_complete"] is False
+
+
+def test_an_unposted_card_passes_every_gate_with_posted_false(tmp_path):
+    """The gate is BIF path liveness, so a card that never posted stays workable:
+    that is the state the executor trials ask about (H2)."""
+    root = build(tmp_path, "--unposted")
+    code, report = tool(root, tmp_path / "probe.json", "probe")
+    assert code == 0
+    assert report["bif_reset_en"] == "0xabc906d8" and report["config_memsize"] == "0x00000000"
+    assert report["mmio_live"] is True and report["posted"] is False
+    assert report["posted_agrees"] is False
+    for argv in (["softreset"], ["snap", "--regs", str(REGS)], ["smc-halt"]):
+        code, report = tool(root, tmp_path / (argv[0] + ".json"), *argv)
+        assert code == 0 and "refused" not in report, (argv, report.get("refused"))
+    # the reset on its own fresh card: softreset and smc-halt above leave the fake's
+    # SMC halted, and a halted SMC makes the gfx scope skip rather than run
+    fresh_root = build(tmp_path / "fresh", "--unposted")
+    code, report = tool(fresh_root, tmp_path / "reset.json", "reset")
+    assert code == 0 and "refused" not in report and "skipped" not in report
+    assert report["mmio_live_after"] is True and report["posted_after"] is False
+    assert dword(dev_path(fresh_root) / "config", 0x7C) == MAGIC
+
+
+def test_a_dead_card_fails_both_witnesses_and_every_gate(tmp_path):
+    """The refusal each mode gives is unchanged wording, now carried by the new witness."""
+    root = build(tmp_path, "--mmio-dead")
+    code, report = tool(root, tmp_path / "probe.json", "probe")
+    assert code == 0
+    assert report["bif_reset_en"] == "0xffffffff" and report["mmio_live"] is False
+    assert report["posted"] is False and report["posted_agrees"] is True
+    for argv in (["reset"], ["softreset"], ["smc-halt"], ["mirror-probe"], ["baco"],
+                 ["snap", "--regs", str(REGS), "--mark"]):
+        code, report = tool(root, tmp_path / (argv[0] + ".json"), *argv)
+        assert code == 2 and "BAR5 not live" in report["refused"], (argv, report.get("refused"))
+
+
 # ---------------------------------------------------------------- reset, gfx scope
 
 def test_gfx_scope_runs_qemus_sequence_in_order(tmp_path, monkeypatch, capsys):

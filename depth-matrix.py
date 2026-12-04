@@ -72,6 +72,7 @@ def trial_row(session, trial_dir, start_state):
         "trial": trial_dir.name, "start_state": start_state, "rung": rung,
         "smc_running_before": pre.get("smc", {}).get("smc_running", ""),
         "mmio_live_before": pre.get("mmio_live", ""),
+        "posted_before": pre.get("posted", pre.get("mmio_live", "")),
         "config_memsize_before": pre.get("config_memsize", ""),
         "depth": "; ".join("%s=%s" % kv for kv in (diff.get("domains") or {}).items()),
         "config_bytes_changed": len(diff.get("config_bytes_changed") or []),
@@ -105,7 +106,8 @@ def session_rows(session):
 
 COLUMNS = ["trial", "rung", "start_state", "smc_running_before", "depth", "config_bytes_changed",
            "poll_reads", "poll_ff_reads", "mmio_live_after", "quirk_trace", "function", "guest_line",
-           "report_bytes", "dmar_faults", "bus_reset_lines", "config_memsize_before", "evidence"]
+           "report_bytes", "dmar_faults", "bus_reset_lines", "mmio_live_before", "posted_before",
+           "config_memsize_before", "evidence"]
 
 
 def main():

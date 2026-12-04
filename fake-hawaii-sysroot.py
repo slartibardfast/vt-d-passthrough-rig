@@ -17,8 +17,11 @@ resource5 is a flat file, so it has no indirect registers: every SMC index
 returns the one dword at 0x204, which starts at 0x00020102. The tool reads
 that as a running SMC (clock bit 0 clear, program counter 0x20102) and as a
 satisfied SPLL change wait (bit 1 set). Fuse bit 6 and misc bit 1 then
-compare unequal and the gfx scope does not toggle. Nothing else is pre-set:
-every BACO wait on a bit the chip itself sets (BACO_MODE, PWRGOOD,
+compare unequal and the gfx scope does not toggle. BIF_RESET_EN at 0x5208 holds
+0xabc906d8, what the live card holds powered and in D0, because that register
+is the tool's BIF-path gate and every mode must pass it here. CONFIG_MEMSIZE
+holds 0x40000000, so the two witnesses agree on a posted card. Nothing else is
+pre-set: every BACO wait on a bit the chip itself sets (BACO_MODE, PWRGOOD,
 RCU_BIF_CONFIG_DONE) stays unsatisfied, so a dry-run of the baco cycle stops,
 bounded, at the first such wait and names the row. That bound is the property
 worth seeing offline.
@@ -27,6 +30,9 @@ Options:
   --smc-stopped     0x204 reads 0x00020103 (clock bit set): the gfx scope skips
   --toggle          0x204 reads 0x00020142: fuse bit 6 equals misc bit 1
   --mmio-dead       CONFIG_MEMSIZE and every register read 0xffffffff
+  --unposted        a live BIF path over CONFIG_MEMSIZE 0: the posted witness
+                    says no and the path witness says yes, the state the
+                    executor trials run in
   --card-gone       the config identity reads ffff:ffff
   --holder PID      a fake process PID holding /dev/vfio/17 (repeatable)
 """
@@ -37,6 +43,9 @@ from pathlib import Path
 
 BAR5_SIZE = 0x40000
 BDF = "0000:02:00.0"
+# what the live card holds in BIF_RESET_EN powered and in D0 (the tool's gate
+# witness, bif_4_1_d.h:916 mmBIF_RESET_EN 0x1482 x4 = byte 0x5208)
+BIF_RESET_EN_KNOWN = 0xabc906d8
 
 
 def tool():
@@ -51,7 +60,8 @@ def put(mem, off, val):
     struct.pack_into("<I", mem, off, val)
 
 
-def build(dest, smc_stopped=False, toggle=False, mmio_dead=False, card_gone=False, holders=()):
+def build(dest, smc_stopped=False, toggle=False, mmio_dead=False, unposted=False,
+          card_gone=False, holders=()):
     hcr = tool()
     dev = Path(dest) / "sys/bus/pci/devices" / BDF
     dev.mkdir(parents=True)
@@ -71,7 +81,9 @@ def build(dest, smc_stopped=False, toggle=False, mmio_dead=False, card_gone=Fals
     (dev / "vfio-dev").mkdir()
     mem = bytearray([0xFF] * BAR5_SIZE) if mmio_dead else bytearray(BAR5_SIZE)
     if not mmio_dead:
-        put(mem, hcr.CONFIG_MEMSIZE, 0x40000000)
+        put(mem, hcr.BIF_RESET_EN, BIF_RESET_EN_KNOWN)
+        if not unposted:
+            put(mem, hcr.CONFIG_MEMSIZE, 0x40000000)
         put(mem, hcr.SMC_IND_DATA,
             0x00020142 if toggle else 0x00020103 if smc_stopped else 0x00020102)
     (dev / "resource5").write_bytes(bytes(mem))
@@ -90,10 +102,11 @@ def main():
     ap.add_argument("--smc-stopped", action="store_true")
     ap.add_argument("--toggle", action="store_true")
     ap.add_argument("--mmio-dead", action="store_true")
+    ap.add_argument("--unposted", action="store_true")
     ap.add_argument("--card-gone", action="store_true")
     ap.add_argument("--holder", action="append", default=[])
     a = ap.parse_args()
-    build(a.dest, a.smc_stopped, a.toggle, a.mmio_dead, a.card_gone, a.holder)
+    build(a.dest, a.smc_stopped, a.toggle, a.mmio_dead, a.unposted, a.card_gone, a.holder)
     print(a.dest)
 
 

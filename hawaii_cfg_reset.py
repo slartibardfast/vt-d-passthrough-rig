@@ -76,9 +76,12 @@ Offline mode (no hardware):
            of what a reset cleared. D is the marked pre-reset snap of the trial.
 
 Every hardware mode: forces D0 via power/control=on, sets COMMAND=MEMORY,
-restores both, refuses on ffff identity, and refuses MMIO writes when BAR5
-reads 0xffffffff (CONFIG_MEMSIZE), except that the full-scope config write
-runs anyway. Exit: 0 ran, 1 error, 2 refused, 3 card shows ffff.
+restores both, refuses on ffff identity, and refuses MMIO writes when the BIF
+path is dead (BIF_RESET_EN reads 0xffffffff or 0). CONFIG_MEMSIZE is recorded
+beside it as the posting witness, and the two are compared and reported as
+posted_agrees without gating, because an unposted card has a live path; the
+full-scope config write runs whatever both say. Exit: 0 ran, 1 error, 2 refused,
+3 card shows ffff.
 
 Sequences and index values follow QEMU hw/vfio/pci-quirks.c at pristine
 11.1.3 (vfio_radeon_reset, vfio_radeon_smc_is_running,
@@ -100,7 +103,10 @@ PCI_COMMAND = 0x04
 PCI_COMMAND_MEMORY = 0x0002
 
 # BAR5 byte offsets
-CONFIG_MEMSIZE = 0x5428
+CONFIG_MEMSIZE = 0x5428        # bif_4_1_d.h mmCONFIG_MEMSIZE 0x150a x4
+BIF_RESET_EN = 0x5208          # bif_4_1_d.h:916 mmBIF_RESET_EN 0x1482 x4
+BIOS_SCRATCH_7 = 0x1740        # bif_4_1_d.h mmBIOS_SCRATCH_7 0x5d0 x4
+ASIC_INIT_COMPLETE = 1 << 9    # the VBIOS sets it when posting ends
 SMC_IND_INDEX = 0x200
 SMC_IND_DATA = 0x204
 FUSESTRAP0 = 0x535C        # mmCC_BIF_BX_FUSESTRAP0 0x14d7 x4
@@ -423,6 +429,40 @@ def read_reg(bar, r):
     return bar.smc_rd(r["smc"]) if "smc" in r else bar.rd(r["off"])
 
 
+def liveness(bar):
+    """The card's three liveness witnesses, read by every hardware mode.
+
+    mmio_live is BIF path liveness: BIF_RESET_EN answers with a value that is
+    neither all-ones nor zero (0xabc906d8 is what this card holds while the
+    chip is powered and in D0), so MMIO reaches the chip and the BIF block is
+    out of reset. This is the gate a mode uses. posted is CONFIG_MEMSIZE
+    non-zero, and it says the card finished posting, not that MMIO works: an
+    unposted card reads CONFIG_MEMSIZE 0, which is why CONFIG_MEMSIZE cannot
+    be the gate for a mode that only needs the path. Whether the two
+    witnesses really come apart on the unposted card is what the executor
+    trials ask, which is why both are recorded. asic_init_complete is
+    BIOS_SCRATCH_7 bit 9, the VBIOS's own flag. posted_agrees says whether
+    the two agree; it is recorded and never gates."""
+    bif = bar.rd(BIF_RESET_EN)
+    mem = bar.rd(CONFIG_MEMSIZE)
+    scratch7 = bar.rd(BIOS_SCRATCH_7)
+    return {"bif_reset_en": hx(bif), "config_memsize": hx(mem),
+            "bios_scratch_7": hx(scratch7),
+            "mmio_live": bif not in (0xFFFFFFFF, 0),
+            "posted": mem not in (0xFFFFFFFF, 0),
+            "asic_init_complete": bool(scratch7 & ASIC_INIT_COMPLETE),
+            "posted_agrees": (bif not in (0xFFFFFFFF, 0)) == (mem not in (0xFFFFFFFF, 0))}
+
+
+def record_liveness_after(bar, rep):
+    """The witnesses re-read after a rung, recorded under the names the ledger
+    columns use. Returns BIF path liveness, which is what a mode keys on."""
+    after = liveness(bar)
+    rep["mmio_live_after"] = after["mmio_live"]
+    rep["posted_after"] = after["posted"]
+    return after["mmio_live"]
+
+
 def run_hw(a, rep, body):
     """Shared hardware envelope: identity, holders, D0, COMMAND, BAR5, restore."""
     dev = Dev(a.sysfs_root, a.bdf)
@@ -455,9 +495,7 @@ def run_hw(a, rep, body):
         dev.cfg_write(PCI_COMMAND, 2, PCI_COMMAND_MEMORY)
         bar = Bar(os.path.join(dev.path, "resource5"))
         rep["bar5_size"] = hex(bar.size)
-        mem = bar.rd(CONFIG_MEMSIZE)
-        rep["config_memsize"] = hx(mem)
-        rep["mmio_live"] = mem not in (0xFFFFFFFF, 0)
+        rep.update(liveness(bar))
         body(dev, bar)
     finally:
         if bar is not None:
@@ -547,8 +585,7 @@ def mode_reset(a, rep):
         rep["poll"] = {"reads": n, "first_value": hx(first), "ffffffff_reads": ffc,
                        "first_ff_ns": ff_ns, "recovered_ns": ok_ns,
                        "timed_out_in_ff": ff_ns is not None and ok_ns is None}
-        live_after = bar.rd(CONFIG_MEMSIZE) not in (0xFFFFFFFF, 0)
-        rep["mmio_live_after"] = live_after
+        live_after = record_liveness_after(bar, rep)
         if live_after:
             rep["after_cfg_reset"] = smc_state(bar)
         if halt:
@@ -659,8 +696,7 @@ def mode_mirror_reset(a, rep):
         step(rep, "wrote 0x39d5e86b through MMIO 0x407C")
         rep["poll"] = poll_memsize(bar, a.poll_ms, t0)
         rep["cfg7c_after"] = hx(dev.cfg(0x7C, 4))
-        live_after = bar.rd(CONFIG_MEMSIZE) not in (0xFFFFFFFF, 0)
-        rep["mmio_live_after"] = live_after
+        live_after = record_liveness_after(bar, rep)
         if live_after:
             rep["after_mirror_reset"] = smc_state(bar)
         mirror_clear(bar, rep, cntl)
@@ -784,7 +820,7 @@ def mode_softreset(a, rep):
         time.sleep(0.05)
         rep["witness_after"] = wedge_witness(bar)
         rep["smc_after"] = smc_state(bar)
-        live_after = bar.rd(CONFIG_MEMSIZE) not in (0xFFFFFFFF, 0)
+        live_after = record_liveness_after(bar, rep)
         after = rep["witness_after"]
         rep["verdict"] = {
             "mmio_live_after": live_after,
@@ -2075,8 +2111,7 @@ def mode_baco(a, rep):
                 break
         if failed is None:
             time.sleep(0.05)
-        live_after = bar.rd(CONFIG_MEMSIZE) not in (0xFFFFFFFF, 0)
-        rep["mmio_live_after"] = live_after
+        live_after = record_liveness_after(bar, rep)
         if live_after:
             rep["in_baco_after"] = bool(bar.rd(BACO_CNTL) & BACO_MODE)
             rep["caps_after"] = baco_caps(bar)
