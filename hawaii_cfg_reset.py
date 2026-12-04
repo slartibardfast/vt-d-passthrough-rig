@@ -26,7 +26,10 @@ Hardware modes (touch the card):
            No SMC check, no flip, no SMC halt (--smc-halt adds the halt), and
            it runs with BAR5 dead, because the write needs no MMIO and a dead
            card is what a rescue rung is for. --quiesce runs radeon's
-           engine-halt preamble first (cik.c:5136). --pc-trace surrounds the write
+           engine-halt preamble first (cik.c:5136). --mc-stop adds radeon's
+           evergreen_mc_stop pair after those halts and before the write, BIF_FB_EN
+           to 0 then MC_SHARED_BLACKOUT_CNTL bit 0, each read back; it requires
+           --quiesce, because the order is the property. --pc-trace surrounds the write
            with counter samples (5 ms before, 500 ms after, and 50 ms after the halt
            when one is planned); the poll inside is the untraced one and the trace
            reports its milliseconds since the write. A traced reset holds longer
@@ -141,6 +144,8 @@ PCI_COMMAND_MEMORY = 0x0002
 CONFIG_MEMSIZE = 0x5428        # bif_4_1_d.h mmCONFIG_MEMSIZE 0x150a x4
 BIF_RESET_EN = 0x5208          # bif_4_1_d.h:916 mmBIF_RESET_EN 0x1482 x4
 BIOS_SCRATCH_7 = 0x1740        # bif_4_1_d.h mmBIOS_SCRATCH_7 0x5d0 x4
+BIF_FB_EN = 0x5490             # bif_4_1_d.h mmBIF_FB_EN 0x1524 x4
+MC_SHARED_BLACKOUT_CNTL = 0x20AC   # cikd.h:610, already a byte address; gmc_7_1_d.h mm 0x82b x4
 ASIC_INIT_COMPLETE = 1 << 9    # the VBIOS sets it when posting ends
 SMC_IND_INDEX = 0x200
 SMC_IND_DATA = 0x204
@@ -742,6 +747,30 @@ def mode_probe(a, rep):
     run_hw(a, rep, body)
 
 
+def mc_stop(bar, rep):
+    """The two writes of radeon's evergreen_mc_stop a headless trial needs, in its
+    order: FB access off, then the shared channel blacked out, each read back (the
+    advisor's note F6). Nothing here restores them: the config reset is expected to
+    undo both, and the post-reset snap is what says whether it did.
+
+    radeon's display and arbitration steps are not ported. There is no display to
+    stop on this rig, and if a diff shows the heads matter they join as their own
+    row, not inside this one."""
+    out = {}
+    fb = bar.rd(BIF_FB_EN)
+    bar.wr(BIF_FB_EN, 0)
+    fb_back = bar.rd(BIF_FB_EN)
+    out["bif_fb_en_before"], out["bif_fb_en_readback"] = hx(fb), hx(fb_back)
+    step(rep, "BIF_FB_EN was %s, written 0, reads back %s" % (hx(fb), hx(fb_back)))
+    black = bar.rd(MC_SHARED_BLACKOUT_CNTL)
+    bar.wr(MC_SHARED_BLACKOUT_CNTL, black | 1)
+    black_back = bar.rd(MC_SHARED_BLACKOUT_CNTL)
+    out["blackout_before"], out["blackout_readback"] = hx(black), hx(black_back)
+    step(rep, "MC_SHARED_BLACKOUT_CNTL was %s, bit 0 set, reads back %s"
+              % (hx(black), hx(black_back)))
+    return out
+
+
 def mode_reset(a, rep):
     def body(dev, bar):
         live = rep["mmio_live"]
@@ -763,6 +792,12 @@ def mode_reset(a, rep):
             if not live:
                 raise Refused("BAR5 not live: --quiesce is MMIO")
             quiesce(bar, rep)
+        if a.mc_stop:
+            if not a.quiesce:
+                raise Refused("--mc-stop refused without --quiesce: radeon blacks the shared channel "
+                              "out only once the engines are halted, and that order is the thing "
+                              "under test. Add --quiesce.")
+            rep["mc_stop"] = mc_stop(bar, rep)
         scope_restore = None      # set when the scope bit was written, applied after the poll
         if a.scope == "gfx":
             fuse = bar.smc_rd(FUSE_IDX)
@@ -2578,6 +2613,10 @@ def main():
                     help="reset: run the gfx scope even when the SMC is not running (QEMU would skip)")
     ap.add_argument("--quiesce", action="store_true",
                     help="reset: run radeon's engine-halt preamble first")
+    ap.add_argument("--mc-stop", action="store_true",
+                    help="reset, with --quiesce: radeon's evergreen_mc_stop pair after the halts and "
+                         "before the config write (BIF_FB_EN to 0, then MC_SHARED_BLACKOUT_CNTL bit 0)"
+                         ", each read back")
     ap.add_argument("--no-smc-halt", action="store_true",
                     help="reset, gfx scope: skip the SMC reset and clock disable")
     ap.add_argument("--smc-halt", action="store_true",

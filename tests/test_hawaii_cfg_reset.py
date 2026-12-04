@@ -1087,3 +1087,31 @@ def test_rst_mode_refuses_a_scope_that_would_ignore_it(tmp_path):
                         "--rst-mode", "clear")
     assert code == 2 and "do nothing" in report["refused"]
     assert dword(config, 0x7C) == 0
+
+
+# ---------------------------------------------------------------- reset --mc-stop
+
+def test_mc_stop_writes_fb_off_then_the_blackout_after_the_halts(tmp_path, monkeypatch, capsys):
+    """radeon's order, in one row: halt the engines, then close the memory path, then the write."""
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["reset", "--scope", "full", "--quiesce", "--mc-stop"])
+    assert code == 0, report
+    writes = mmio_writes(log)
+    assert writes[0] == (0x86D8, 0x15000000)                    # the quiesce came first
+    magic_at = min(i for i, e in enumerate(log) if e[0] == "config" and e[1] == 0x7C)
+    fb = mmio_writes(log[:magic_at]).index((0x5490, 0))
+    black = mmio_writes(log[:magic_at]).index((0x20AC, 1))
+    assert fb < black                                           # FB off, then the channel blacked out
+    assert report["mc_stop"] == {"bif_fb_en_before": "0x00000000", "bif_fb_en_readback": "0x00000000",
+                                 "blackout_before": "0x00000000", "blackout_readback": "0x00000001"}
+    res = dev_path(root) / "resource5"
+    assert dword(res, 0x5490) == 0 and dword(res, 0x20AC) == 1   # left as written for the snap to judge
+
+
+def test_mc_stop_refuses_without_the_quiesce_it_follows(tmp_path):
+    root = build(tmp_path)
+    res = dev_path(root) / "resource5"
+    code, report = tool(root, tmp_path / "o.json", "reset", "--scope", "full", "--mc-stop")
+    assert code == 2 and "Add --quiesce" in report["refused"]
+    assert dword(res, 0x5490) == 0 and dword(res, 0x20AC) == 0   # neither register touched
