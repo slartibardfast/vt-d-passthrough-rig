@@ -133,6 +133,7 @@ def test_the_log_names_the_state_read_on_both_sides_of_the_action(tmp_path):
         assert key in entry["after"], key
     assert entry["before"]["smc_firmware"] is True
     assert entry["after"]["smc_clock_on"] is False, "the sequence's tail leaves the SMC halted"
+    assert entry["tool"].endswith("hawaii_cfg_reset.py"), "the tool field must name the tool driven"
     assert entry["halted_ms"] is not None and entry["halted_ms"] < 5 * 60 * 1000
 
 

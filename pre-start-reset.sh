@@ -18,6 +18,8 @@
 # reset-executor-findings.md). No sentinel marks are written here, so nothing can be left marked for
 # the next boot.
 #
+# The `tool` field names the tool driven, not the command line: the flags are visible in `actions`.
+#
 # One line is appended to the log per run, whether or not anything was written: the branch, the state
 # read before and after, each command with its exit code, the milliseconds since the SMC was halted,
 # and the pins the step ran under.
@@ -61,7 +63,7 @@ field() {      # field <report> <key>: the tool's own field, or empty
 }
 
 finish() {     # finish <branch> <exit-code>
-  python3 - "$LOG" "$1" "$2" "$WORK" "$ACTIONS" "${TOOL[2]}" >> "$WORK/log.stderr" 2>&1 <<'PY'
+  python3 - "$LOG" "$1" "$2" "$WORK" "$ACTIONS" "$TOOL_PATH" >> "$WORK/log.stderr" 2>&1 <<'PY'
 import json, os, subprocess, sys, time
 log, branch, code, work, actions, tool = sys.argv[1:7]
 
