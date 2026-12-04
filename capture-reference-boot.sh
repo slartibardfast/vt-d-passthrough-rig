@@ -39,9 +39,26 @@ rm -rf /tmp/opencode/chrome-glkvm "$GL.out"
 START=$(date '+%Y-%m-%d %H:%M:%S')
 ./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" "${FLAGS[@]}" > "$LOG" 2>&1 &
 launcher=$!
-sleep 3
-RUN=$(grep -oE 'run directory: .*' "$LOG" | cut -d' ' -f3)
-[ -n "$RUN" ] || { printf 'no run directory\n' >&2; kill "$launcher" 2>/dev/null; exit 1; }
+# The launcher prints its run directory once its guards pass, and the pre-start step can sit in front
+# of that line for seconds when the card needs the release, and for the length of a suspend when it
+# needs the suspend. A fixed three-second wait reads that as a failed launch and kills a boot that was
+# proceeding, so the line is waited for, up to a bound, and the wait stops the moment the launcher is
+# gone because a refusal is not something to wait on. The launcher's own output is printed on the way
+# out: a failure that says only "no run directory" costs a whole row to diagnose.
+RUN=
+for _ in $(seq 1 120); do
+  RUN=$(grep -oE 'run directory: .*' "$LOG" | cut -d' ' -f3)
+  [ -n "$RUN" ] && break
+  kill -0 "$launcher" 2>/dev/null || break
+  sleep 1
+done
+if [ -z "$RUN" ]; then
+  wait "$launcher" 2>/dev/null
+  printf 'no run directory; the launcher exited %s with:\n' "$?" >&2
+  cat "$LOG" >&2
+  kill "$launcher" 2>/dev/null
+  exit 1
+fi
 printf 'run: %s   flags: %s\n' "${RUN##*/}" "${FLAGS[*]:-none}"
 held=0
 for _ in $(seq 1 100); do
