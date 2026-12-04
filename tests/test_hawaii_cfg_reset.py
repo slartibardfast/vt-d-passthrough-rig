@@ -740,6 +740,53 @@ def test_the_range_class_reads_three_scripted_sequences():
     assert hcr.pc_range([0x20100, 0x20100]) == "stuck"
 
 
+# ---------------------------------------------------------------- reset --pc-trace
+
+def test_a_traced_reset_sits_between_its_two_trace_segments(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["reset", "--scope", "full", "--pc-trace"])
+    assert code == 0, report
+    pc_read = (0x200, 0x80000370)
+    (magic_at,) = magic_index(log)
+    assert pc_read in mmio_writes(log[:magic_at])                # sampled before the write
+    assert pc_read in mmio_writes(log[magic_at + 1:])            # and after it
+    assert report["trace_pre"]["count"] > 0 and report["trace_after_cfg"]["count"] > 0
+    assert report["trace_after_cfg"]["samples"][0]["t_ms"] >= 0     # measured from the write
+    assert "at least 500 ms before its halt" in report["timing_note"]
+
+
+def test_a_traced_reset_adds_nothing_but_counter_reads(tmp_path, monkeypatch, capsys):
+    """The untraced sequence stays exactly as it was proven: a trace is a read."""
+    root = build(tmp_path)
+    _, plain_rep, plain, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                       ["reset", "--scope", "full"])
+    root2 = build(tmp_path / "second")
+    _, traced_rep, traced, _ = inprocess(load_tool(), monkeypatch, capsys, root2,
+                                         ["reset", "--scope", "full", "--pc-trace"])
+    pc_read = (0x200, 0x80000370)
+    plain_writes = [w for w in mmio_writes(plain) if w != pc_read]
+    traced_writes = [w for w in mmio_writes(traced) if w != pc_read]
+    assert traced_writes == plain_writes
+    assert [e for e in traced if e[0] == "config"] == [e for e in plain if e[0] == "config"]
+    assert traced_rep["scope"] == plain_rep["scope"] == "full"
+    assert set(traced_rep["poll"]) == set(plain_rep["poll"])      # the poll inside is the same one
+
+
+def test_the_post_halt_trace_exists_only_when_the_halt_ran(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root, ["reset", "--pc-trace"])
+    assert code == 0 and report["smc_halt_planned"] is True and "trace_after_halt" in report
+    root = build(tmp_path / "second")
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["reset", "--pc-trace", "--no-smc-halt"])
+    assert code == 0 and report["smc_halt_planned"] is False and "trace_after_halt" not in report
+    root = build(tmp_path / "third", "--mmio-dead")
+    code, report = tool(root, tmp_path / "dead-trace.json", "reset", "--scope", "full", "--pc-trace")
+    assert code == 2 and "cannot be read" in report["refused"]
+    assert dword(dev_path(root) / "config", 0x7C) == 0         # refused before the write
+
+
 def test_mirror_write_narrow_writes_a_mirrorless_card_and_restores(tmp_path):
     root = build(tmp_path)
     res = dev_path(root) / "resource5"

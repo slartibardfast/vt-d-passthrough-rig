@@ -22,7 +22,12 @@ Hardware modes (touch the card):
            No SMC check, no flip, no SMC halt (--smc-halt adds the halt), and
            it runs with BAR5 dead, because the write needs no MMIO and a dead
            card is what a rescue rung is for. --quiesce runs radeon's
-           engine-halt preamble first (cik.c:5136).
+           engine-halt preamble first (cik.c:5136). --pc-trace surrounds the write
+           with counter samples (5 ms before, 500 ms after, and 50 ms after the halt
+           when one is planned); the poll inside is the untraced one and the trace
+           reports its milliseconds since the write. A traced reset holds longer
+           before its halt than the sequence the campaign has proven, and the report
+           says so.
   softreset  MMIO only, no config write: the quiesce preamble, then radeon's
            GRBM soft reset over the CP family (CP, RLC, GFX, CPF, CPC, CPG at
            0x8020) and its SRBM soft reset over the DMA engines (bits 20 and
@@ -222,6 +227,12 @@ S_STALLED2 = 0x8678
 S_STALLED3 = 0x8670
 
 BACO_WAIT_S = 5
+
+# the traced reset's three windows: 5 ms of counter samples before the write, 500 ms
+# after it, and 50 ms after the halt when one is planned
+PRE_TRACE_MS = 5
+POST_CFG_TRACE_MS = 500
+POST_HALT_TRACE_MS = 50
 
 
 def hx(v):
@@ -481,13 +492,16 @@ def pc_range(pcs):
     return "mixed"
 
 
-def trace_pc(bar, ms, period_ms=1.0):
+def trace_pc(bar, ms, period_ms=1.0, origin_ns=None):
     """Sample the SMC program counter every period_ms for ms, on absolute deadlines:
     the target for sample i is start plus i periods, so a sample that is late does not
     push the rest of the trace. Each sample carries its offset in milliseconds and the
-    wall-clock time it was taken, because a trace is evidence about ordering."""
+    wall-clock time it was taken, because a trace is evidence about ordering. Offsets
+    are measured from origin_ns when a caller names one, which is how a trace taken
+    after a trigger reports its milliseconds since that trigger."""
     period_ns = int(period_ms * 1_000_000)
     start = time.perf_counter_ns()
+    origin = start if origin_ns is None else origin_ns
     wall0 = time.time_ns()
     samples, i = [], 0
     while True:
@@ -498,9 +512,9 @@ def trace_pc(bar, ms, period_ms=1.0):
         if wait > 0:
             time.sleep(wait / 1_000_000_000)
         pc = bar.smc_rd(SMC_PC_C)
-        took = time.perf_counter_ns() - start
+        took = time.perf_counter_ns() - origin
         samples.append({"t_ms": round(took / 1_000_000, 3),
-                        "wall_ns": wall0 + took, "pc": hx(pc)})
+                        "wall_ns": wall0 + (took - (start - origin)), "pc": hx(pc)})
         i += 1
     pcs = [ival(s["pc"]) for s in samples]
     return {"window_ms": ms, "period_ms": period_ms, "samples": samples,
@@ -728,6 +742,10 @@ def mode_reset(a, rep):
     def body(dev, bar):
         live = rep["mmio_live"]
         rep["scope"] = a.scope
+        if a.pc_trace and not live:
+            raise Refused("--pc-trace refused: BAR5 is not live, so the program counter cannot be "
+                          "read. The config write itself needs no MMIO; ask for the trace on a card "
+                          "whose path answers.")
         if a.scope == "gfx":
             if not live:
                 raise Refused("BAR5 not live: the gfx scope reads the SMC first, as QEMU does")
@@ -751,6 +769,11 @@ def mode_reset(a, rep):
                 step(rep, "gfx-only scope left as is (a != b)")
         halt = not a.no_smc_halt and (a.scope == "gfx" or a.smc_halt)
         rep["smc_halt_planned"] = halt
+        if a.pc_trace:
+            rep["timing_note"] = ("a traced reset holds at least %d ms before its halt, where the "
+                                  "proven untraced sequence halts within %d ms of the write"
+                                  % (POST_CFG_TRACE_MS, a.poll_ms))
+            rep["trace_pre"] = trace_pc(bar, PRE_TRACE_MS)
         t0 = time.perf_counter_ns()
         rep["cfg_write_ret"] = dev.cfg_write(CFG_RESET_OFF, 4, RESET_MAGIC)
         step(rep, "wrote 0x39d5e86b at config 0x7c (ret=%d)" % rep["cfg_write_ret"])
@@ -774,14 +797,19 @@ def mode_reset(a, rep):
         rep["poll"] = {"reads": n, "first_value": hx(first), "ffffffff_reads": ffc,
                        "first_ff_ns": ff_ns, "recovered_ns": ok_ns,
                        "timed_out_in_ff": ff_ns is not None and ok_ns is None}
+        if a.pc_trace:
+            rep["trace_after_cfg"] = trace_pc(bar, POST_CFG_TRACE_MS, origin_ns=t0)
         live_after = record_liveness_after(bar, rep)
         if live_after:
             rep["after_cfg_reset"] = smc_state(bar)
         if halt:
             if live_after:
+                t_halt = time.perf_counter_ns()
                 smc_halt(bar)
                 step(rep, "SMC reset and clock disable")
                 rep["after_smc_halt"] = smc_state(bar)
+                if a.pc_trace:
+                    rep["trace_after_halt"] = trace_pc(bar, POST_HALT_TRACE_MS, origin_ns=t_halt)
             else:
                 rep["smc_halt_skipped"] = "MMIO not live after the poll"
         rep["verdict"] = {"magic_accepted_by_raw_path": rep["cfg_write_ret"] == 4,
@@ -2533,6 +2561,9 @@ def main():
     ap.add_argument("--poll-ms", type=int, default=250)
     ap.add_argument("--ms", type=int, default=200,
                     help="pc-trace, smc-start: the trace window in milliseconds, sampled every 1 ms")
+    ap.add_argument("--pc-trace", action="store_true",
+                    help="reset: sample the SMC program counter 5 ms before the write, 500 ms after "
+                         "it, and 50 ms after the halt when one is planned (the run takes longer)")
     ap.add_argument("--fresh")
     ap.add_argument("--dirty")
     ap.add_argument("--after")
