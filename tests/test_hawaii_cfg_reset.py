@@ -134,20 +134,39 @@ def test_the_regs_file_is_complete_and_inside_bar5():
     hcr = load_tool()
     regs = hcr.load_regs(str(REGS))
     names = {r["name"] for r in regs}
-    for r in json.loads(REGS.read_text())["regs"]:
-        assert ("off" in r) != ("smc" in r) and "TODO" not in (r.get("off"), r.get("smc")), r
+    raw = json.loads(REGS.read_text())["regs"]
+    assert len(raw) == 70 and len(regs) == 70                    # 22 carried, 48 added by v2.5
+    for r in raw:
+        assert r["tier"] in (1, 2), r                             # no entry reads without a tier
+        assert r.get("src"), r                                    # and none without a citation
+        assert sum(k in r for k in ("off", "smc", "pcie")) == 1, r
     for r in regs:
         if "off" in r:
             assert r["off"] % 4 == 0 and r["off"] < 0x40000, r
-    assert {"SCRATCH_REG0", "SCRATCH_REG1", "BIF_SCRATCH0"} <= names
+    assert {"SCRATCH_REG0", "SCRATCH_REG1", "BIF_SCRATCH0", "BIF_SCRATCH1"} <= names
+    assert {"SMC_SYSCON_RESET_CNTL", "SMC_IND_ACCESS_CNTL", "RCU_MISC_CTRL", "CC_RCU_FUSES",
+            "RCU_UC_EVENTS", "FIRMWARE_FLAGS", "BIOS_SCRATCH_0", "BIOS_SCRATCH_6",
+            "SDMA1_GFX_RB_WPTR", "CONFIG_CNTL"} <= names
+    assert {"BIF_RESET_EN", "BX_RESET_EN", "MC_SHARED_BLACKOUT_CNTL", "PCIE_STRAP_PI",
+            "SRBM_STATUS2", "CP_RB0_RPTR"} <= {r["name"] for r in regs if r["tier"] == 2}
     domains = {r["domain"] for r in regs}
-    assert {"gfx", "sdma", "smc", "mc", "ih", "display", "srbm", "bios_scratch", "bif"} <= domains
+    assert {"gfx", "sdma", "smc", "mc", "ih", "display", "srbm", "bios_scratch", "bif",
+            "pcie"} <= domains
+
+
+def test_an_untiered_regs_entry_is_refused(tmp_path):
+    root = build(tmp_path)
+    broken = tmp_path / "broken.json"
+    broken.write_text(json.dumps({"regs": [{"name": "X", "domain": "gfx", "off": "0x100"}]}))
+    code, report = tool(root, tmp_path / "o.json", "snap", "--regs", str(broken))
+    assert code == 2 and "declares no tier" in report["refused"]
 
 
 def test_snap_refuses_a_regs_file_with_a_todo(tmp_path):
     root = build(tmp_path)
     broken = tmp_path / "broken.json"
-    broken.write_text(json.dumps({"regs": [{"name": "X", "domain": "gfx", "off": "TODO"}]}))
+    broken.write_text(json.dumps({"regs": [{"name": "X", "domain": "gfx", "tier": 1,
+                                            "off": "TODO"}]}))
     code, report = tool(root, tmp_path / "o.json", "snap", "--regs", str(broken))
     assert code == 2 and "no byte offset yet" in report["refused"]
 
@@ -769,7 +788,8 @@ def test_snap_mark_unmark_and_diff_judge_a_cleared_sentinel(tmp_path):
     assert code == 0 and dirty["regs"]["SCRATCH_REG0"]["marked"] is True
     assert dirty["regs"]["BIOS_SCRATCH_7"].get("marked") is None       # read only, never marked
     assert dword(res, 0x30100) == 0x5EED6F00 and dword(res, 0x5438) == 0x5EED0B1F
-    for off in (0x30100, 0x30104, 0x5438):                              # a reset that cleared them
+    assert dword(res, 0x543C) == 0x5EED0B20                            # the scratch pair both marked
+    for off in (0x30100, 0x30104, 0x5438, 0x543C):                     # a reset that cleared them
         put(res, off, 0)
     code, after = tool(root, ev / "post.json", "snap", "--regs", str(REGS), "--label", "post")
     assert code == 0 and after["regs"]["SCRATCH_REG0"]["value"] == "0x00000000"
@@ -803,3 +823,72 @@ def test_snap_refuses_to_mark_a_dead_card(tmp_path):
     root = build(tmp_path, "--mmio-dead")
     code, report = tool(root, tmp_path / "o.json", "snap", "--regs", str(REGS), "--mark")
     assert code == 2 and "--mark refused" in report["refused"]
+
+
+# ---------------------------------------------------------------- the two tiers
+
+def test_a_snap_leaves_the_smc_index_where_it_found_it(tmp_path):
+    """An indirect read addresses a window: what a snap leaves behind changes what
+    the next reader sees, so the snap that uses 42 registers restores the index."""
+    root = build(tmp_path)
+    res = dev_path(root) / "resource5"
+    put(res, 0x200, 0xC00C0000)               # as if a fuse read had left the index here
+    code, report = tool(root, tmp_path / "o.json", "snap", "--regs", str(REGS))
+    assert code == 0 and report["smc_index_restored"] is True
+    assert dword(res, 0x200) == 0xC00C0000
+
+
+def test_the_pcie_strap_reads_leave_the_pcie_index(tmp_path):
+    root = build(tmp_path)
+    res = dev_path(root) / "resource5"
+    put(res, 0x38, 0x14000b0)                 # the pair left pointing at a strap
+    code, report = tool(root, tmp_path / "o.json", "snap", "--regs", str(REGS), "--tier2")
+    assert code == 0, report
+    assert dword(res, 0x38) == 0x14000b0
+    assert {"PCIE_STRAP_F0", "PCIE_STRAP_MISC", "PCIE_STRAP_MISC2", "PCIE_STRAP_PI"} \
+        <= set(report["regs_tier2"])
+
+
+def test_tier_2_waits_for_the_flag_and_is_recorded_apart(tmp_path):
+    root = build(tmp_path)
+    code, narrow = tool(root, tmp_path / "narrow.json", "snap", "--regs", str(REGS))
+    assert code == 0 and "regs_tier2" not in narrow and len(narrow["regs"]) == 42
+    assert all(e["tier"] == 1 for e in narrow["regs"].values())
+    code, wide = tool(root, tmp_path / "wide.json", "snap", "--regs", str(REGS), "--tier2")
+    assert code == 0 and len(wide["regs"]) == 42 and len(wide["regs_tier2"]) == 28
+    assert wide["regs"]["CONFIG_MEMSIZE"]["tier"] == 1 and wide["regs_tier2"]["CP_STAT"]["tier"] == 2
+    assert any("read 42 tier 1 and 28 tier 2" in s for s in wide["steps"])
+
+
+def test_a_snap_that_finds_auto_increment_set_names_the_anomaly(tmp_path):
+    """The text tells the reader what the values above are worth, so it is tested."""
+    root = build(tmp_path)
+    put(dev_path(root) / "resource5", 0x240, 0x00000001)
+    code, report = tool(root, tmp_path / "o.json", "snap", "--regs", str(REGS))
+    assert code == 0
+    assert "AUTO_INCREMENT_IND_0 is set" in report["smc_auto_increment"]
+    assert "ci_smc.c:42" in report["smc_auto_increment"]
+    assert any("AUTO_INCREMENT" in s for s in report["steps"])
+
+
+def test_diff_judges_the_tier_2_readings_and_lists_the_ones_that_moved(tmp_path):
+    """The promotion question the two tiers exist to ask: which wide witnesses changed."""
+    root = build(tmp_path)
+    res = dev_path(root) / "resource5"
+    ev = tmp_path / "ev"
+    ev.mkdir()
+    put(res, 0x8680, 0x000000AA)                                     # CP_STAT on the fresh card
+    code, _ = tool(root, ev / "fresh.json", "snap", "--regs", str(REGS), "--tier2")
+    assert code == 0
+    put(res, 0x8680, 0)                                              # and at the trial's start
+    code, _ = tool(root, ev / "pre.json", "snap", "--regs", str(REGS), "--tier2")
+    put(res, 0x8680, 0x000000BB)                                     # and after the rung
+    code, _ = tool(root, ev / "post.json", "snap", "--regs", str(REGS), "--tier2")
+    code, diff = tool(root, ev / "diff.json", "diff", "--fresh", str(ev / "fresh.json"),
+                      "--dirty", str(ev / "pre.json"), "--after", str(ev / "post.json"))
+    assert code == 0, diff
+    assert diff["registers_tier2"]["CP_STAT"]["class"] == "changed-other"
+    assert diff["tier2_changed"] == ["CP_STAT"]                      # a constant that never moved
+    assert diff["registers_tier2"]["CP_MEC_CNTL"]["class"] == "no-signal"
+    assert diff["registers"]["CP_RB0_WPTR"]["class"] == "no-signal"   # tier 1 judged as before
+    assert not set(diff["registers"]) & set(diff["registers_tier2"])  # and the two never overlap

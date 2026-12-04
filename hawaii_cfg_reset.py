@@ -41,8 +41,13 @@ Hardware modes (touch the card):
            failing row is named. FUSESTRAP0 and BACO_CNTL are read before and
            after. Needs a live BAR5, because BACO drives the chip's clock and
            power state machines.
-  snap     fingerprint every register in --regs; with --mark, then writes the
-           sentinel of each register that declares one and reads it back.
+  snap     fingerprint every tier 1 register in --regs, the tier 2 ones too with --tier2,
+           and with --mark, writes the sentinel of each register that declares one
+           and reads it back. Tier 2 readings are recorded apart, as regs_tier2. An
+           entry's tier is declared in the file and an entry without one is refused.
+           The SMC and PCIE index windows are left as they were found, and a snap
+           that finds AUTO_INCREMENT_IND_0 set says so: the indirect values of such
+           a snap name the wrong registers.
   unmark   for every register marked in --pre: if it still holds its
            sentinel, write the original value back. ALWAYS run after the
            post-reset snap, so leftover sentinels never reach the next boot.
@@ -79,6 +84,10 @@ Hardware modes (touch the card):
 Offline mode (no hardware):
   diff     --fresh F --dirty D --after A: per-register and per-domain verdict
            of what a reset cleared. D is the marked pre-reset snap of the trial.
+           When both sides are wide snaps, the tier 2 readings are judged the same
+           way and the ones that moved are listed as tier2_changed: that list is the
+           candidate set for promotion, and promotion is a committed edit of the
+           entry's tier, never a runtime choice.
 
 Every hardware mode: forces D0 via power/control=on, sets COMMAND=MEMORY,
 restores both, refuses on ffff identity, and refuses MMIO writes when the BIF
@@ -114,6 +123,11 @@ BIOS_SCRATCH_7 = 0x1740        # bif_4_1_d.h mmBIOS_SCRATCH_7 0x5d0 x4
 ASIC_INIT_COMPLETE = 1 << 9    # the VBIOS sets it when posting ends
 SMC_IND_INDEX = 0x200
 SMC_IND_DATA = 0x204
+PCIE_INDEX = 0x38              # radeon cikd.h:419, already a byte address
+PCIE_DATA = 0x3C               # radeon cikd.h:420
+SMC_IND_ACCESS_CNTL = 0x240    # smu_7_0_0_d.h:89 mmSMC_IND_ACCESS_CNTL 0x90 x4
+AUTO_INCREMENT_IND_0 = 1       # smu_7_0_0_sh_mask.h:343; radeon clears it for single
+                               # accesses (ci_smc.c:42) and sets it for a burst (ci_smc.c:230)
 FUSESTRAP0 = 0x535C        # mmCC_BIF_BX_FUSESTRAP0 0x14d7 x4
 BACO_CNTL = 0x5394         # mmBACO_CNTL 0x14e5 x4
 BACO_MODE = 0x40           # mmBACO_CNTL bit 6, smu7_baco_get_state's test
@@ -276,6 +290,16 @@ class Bar:
     def smc_rd(self, idx):
         self.wr(SMC_IND_INDEX, idx)
         return self.rd(SMC_IND_DATA)
+
+    def pcie_rd(self, idx):
+        """A read of the PCIE block through its index pair (radeon's PCIE_INDEX
+        0x38 and PCIE_DATA 0x3C, cikd.h:419 and 420), with the index left exactly
+        as found: a snap must not strand the card on a strap index."""
+        saved = self.rd(PCIE_INDEX)
+        self.wr(PCIE_INDEX, idx)
+        val = self.rd(PCIE_DATA)
+        self.wr(PCIE_INDEX, saved)
+        return val
 
     def close(self):
         self.mm.close()
@@ -453,29 +477,45 @@ def pulse(bar, off, bits, rep, name):
 
 
 def load_regs(path):
+    """The snap list. Every entry declares its tier: tier 1 is read by every snap and
+    is the set the runbook reasons from; tier 2 is read only by a snap given --tier2,
+    so the wide witness set is measured without becoming the default. An entry names
+    one of three access paths: "off" (a direct MMIO byte offset), "smc" (an SMC
+    indirect index) or "pcie" (the PCIE block's index pair). Only an "off" entry can
+    carry a sentinel, because that is the path --mark writes."""
     with open(path) as f:
         spec = json.load(f)
     regs = []
     for r in spec["regs"]:
         name, dom = r["name"], r["domain"]
+        if r.get("tier") not in (1, 2):
+            raise Refused("regs file: %s declares no tier (1 or 2)" % name)
         if "smc" in r:
             if r["smc"] in (None, "TODO"):
                 raise Refused("regs file: %s has no SMC index yet" % name)
-            regs.append({"name": name, "domain": dom, "smc": ival(r["smc"])})
+            e = {"name": name, "domain": dom, "tier": r["tier"], "smc": ival(r["smc"])}
+        elif "pcie" in r:
+            if r["pcie"] in (None, "TODO"):
+                raise Refused("regs file: %s has no PCIE index yet" % name)
+            e = {"name": name, "domain": dom, "tier": r["tier"], "pcie": ival(r["pcie"])}
         else:
             if r.get("off") in (None, "TODO"):
                 raise Refused("regs file: %s has no byte offset yet" % name)
-            e = {"name": name, "domain": dom, "off": ival(r["off"])}
+            e = {"name": name, "domain": dom, "tier": r["tier"], "off": ival(r["off"])}
             if e["off"] % 4:
                 raise Refused("regs file: %s offset not dword aligned" % name)
             if r.get("sentinel") not in (None, "TODO"):
                 e["sentinel"] = ival(r["sentinel"])
-            regs.append(e)
+        regs.append(e)
     return regs
 
 
 def read_reg(bar, r):
-    return bar.smc_rd(r["smc"]) if "smc" in r else bar.rd(r["off"])
+    if "smc" in r:
+        return bar.smc_rd(r["smc"])
+    if "pcie" in r:
+        return bar.pcie_rd(r["pcie"])
+    return bar.rd(r["off"])
 
 
 def liveness(bar):
@@ -2174,23 +2214,47 @@ def mode_snap(a, rep):
     regs = load_regs(a.regs)
 
     def body(dev, bar):
+        # An indirect read addresses a window, so a snap that uses one leaves it as it
+        # found it: save the SMC index before anything is read, restore it at the end.
+        # Bar.pcie_rd saves and restores the PCIE index around each of its own reads.
+        saved_idx = bar.rd(SMC_IND_INDEX) if any("smc" in r for r in regs) else None
         rep["config_hex"] = dev.cfg_bytes(256).hex()
         if rep["mmio_live"]:
             rep["smc"] = smc_state(bar)
-        out = {}
+        out, out2 = {}, {}
         for r in regs:
-            out[r["name"]] = {"domain": r["domain"], "value": hx(read_reg(bar, r))}
+            if r["tier"] == 2 and not a.tier2:
+                continue
+            entry = {"domain": r["domain"], "tier": r["tier"], "value": hx(read_reg(bar, r))}
+            (out if r["tier"] == 1 else out2)[r["name"]] = entry
+        if saved_idx is not None:
+            bar.wr(SMC_IND_INDEX, saved_idx)
+            rep["smc_index_restored"] = bar.rd(SMC_IND_INDEX) == saved_idx
         rep["regs"] = out
+        if a.tier2:
+            rep["regs_tier2"] = out2
+            step(rep, "read %d tier 1 and %d tier 2 registers" % (len(out), len(out2)))
+        else:
+            step(rep, "read %d tier 1 registers (the tier 2 witnesses wait for --tier2)" % len(out))
+        acc = out.get("SMC_IND_ACCESS_CNTL")
+        if acc and ival(acc["value"]) & AUTO_INCREMENT_IND_0:
+            rep["smc_auto_increment"] = (
+                "SMC_IND_ACCESS_CNTL reads %s: AUTO_INCREMENT_IND_0 is set, so the SMC index "
+                "steps forward on its own after every data read and the indirect values in this "
+                "snap are not the registers they name. radeon clears the bit for single accesses "
+                "(ci_smc.c:42) and sets it only for a burst (ci_smc.c:230)." % acc["value"])
+            step(rep, rep["smc_auto_increment"])
         if a.mark:
             if not rep["mmio_live"]:
                 raise Refused("--mark refused: BAR5 not live")
             for r in regs:
-                if "sentinel" not in r:
+                if "sentinel" not in r or (r["tier"] == 2 and not a.tier2):
                     continue
+                dest = out if r["tier"] == 1 else out2
                 bar.wr(r["off"], r["sentinel"])
                 rb = bar.rd(r["off"])
-                out[r["name"]].update({"sentinel": hx(r["sentinel"]),
-                                       "orig": out[r["name"]]["value"],
+                dest[r["name"]].update({"sentinel": hx(r["sentinel"]),
+                                       "orig": dest[r["name"]]["value"],
                                        "marked": rb == r["sentinel"],
                                        "readback": hx(rb)})
     run_hw(a, rep, body)
@@ -2206,9 +2270,9 @@ def mode_unmark(a, rep):
             rep["unmark"] = "skipped: BAR5 not live (nothing can be restored)"
             return
         res = {}
-        for name, e in pre.get("regs", {}).items():
-            if not e.get("marked"):
-                continue
+        marked = [(name, e) for field in ("regs", "regs_tier2")
+                  for name, e in pre.get(field, {}).items() if e.get("marked")]
+        for name, e in marked:
             r = regs[name]
             cur = bar.rd(r["off"])
             if cur == ival(e["sentinel"]):
@@ -2235,12 +2299,13 @@ def classify(fresh, dirty, after, e_dirty):
     return "changed-other"
 
 
-def mode_diff(a, rep):
-    F, D, A = (json.load(open(p)) for p in (a.fresh, a.dirty, a.after))
+def diff_set(F, D, A, field):
+    """Per-register and per-domain verdict for one tier's readings, keyed on the
+    report field that holds them ("regs", or "regs_tier2" for a wide snap)."""
     per, dom = {}, {}
-    for name, ed in D.get("regs", {}).items():
-        f = F.get("regs", {}).get(name)
-        af = A.get("regs", {}).get(name)
+    for name, ed in D.get(field, {}).items():
+        f = F.get(field, {}).get(name)
+        af = A.get(field, {}).get(name)
         if af is None:
             continue
         c = classify(ival(f["value"]) if f else None, None, ival(af["value"]), ed)
@@ -2259,12 +2324,27 @@ def mode_diff(a, rep):
             verdict[d] = "untouched"
         else:
             verdict[d] = "partial %d/%d" % (good, len(ev))
+    return per, verdict
+
+
+def mode_diff(a, rep):
+    F, D, A = (json.load(open(p)) for p in (a.fresh, a.dirty, a.after))
+    per, verdict = diff_set(F, D, A, "regs")
     cd = bytes.fromhex(D.get("config_hex", "")) if D.get("config_hex") else b""
     ca = bytes.fromhex(A.get("config_hex", "")) if A.get("config_hex") else b""
     rep["config_bytes_changed"] = [hex(i) for i in range(min(len(cd), len(ca))) if cd[i] != ca[i]]
     rep["smc"] = {"dirty": D.get("smc"), "after": A.get("smc")}
     rep["registers"] = per
     rep["domains"] = verdict
+    if D.get("regs_tier2") and A.get("regs_tier2"):
+        per2, verdict2 = diff_set(F, D, A, "regs_tier2")
+        rep["registers_tier2"] = per2
+        rep["domains_tier2"] = verdict2
+        # A tier 2 witness that moved is a candidate for the default set. Promotion is a
+        # committed edit of its tier in the regs file, so the wide set stays an evidence
+        # question and never silently becomes the set a verdict is reasoned from.
+        rep["tier2_changed"] = sorted(n for n, e in per2.items()
+                                      if e["class"] not in ("no-signal", "kept"))
 
 
 def main():
@@ -2276,6 +2356,9 @@ def main():
     ap.add_argument("--bdf", default="0000:02:00.0")
     ap.add_argument("--regs", help="register list JSON (snap, unmark)")
     ap.add_argument("--mark", action="store_true", help="snap: write sentinels after reading")
+    ap.add_argument("--tier2", action="store_true",
+                    help="snap: read the tier 2 witnesses too, into regs_tier2; diff compares "
+                         "them whenever both sides carry them")
     ap.add_argument("--pre", help="unmark: the marked snap JSON")
     ap.add_argument("--scope", choices=["gfx", "full"], default="gfx",
                     help="reset: QEMU's sequence (gfx) or amdgpu's (full)")
