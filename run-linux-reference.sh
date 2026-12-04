@@ -27,12 +27,12 @@ REF=$RIG/linux-reference
 MON=${MON:-$RIG/mon.sock}
 KERNEL=${REF_KERNEL:-/boot/vmlinuz-linux-zen}
 INITRD=${REF_INITRD:-$RIG/work/linux-reference/initramfs-radeon.img}
-HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 KARGS=() QEMU_DATA= WITH_AUDIO=0 GPU_ONLY=0 SMC_RESET=0 SMC_LEAVE=0 TOPO=default
+HOLD=180 DRY=0 NO_MMAP=0 NO_VGA=0 OVMF=0 VERBOSE=0 IOMMUFD=0 DRIVER=amdgpu TRACE= QEMU_BIN=qemu-system-x86_64 KARGS=() QEMU_DATA= WITH_AUDIO=0 GPU_ONLY=0 SMC_RESET=0 SMC_LEAVE=0 TOPO=default PRE_START_RESET=0
 VFIO_PROPS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--gpu-only] [--smc-reset] [--smc-leave-running] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]'; exit 0;;
+    -h|--help) printf 'usage: %s\n' 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--gpu-only] [--smc-reset] [--smc-leave-running] [--vfio-prop KEY=VAL] [--trace PATTERN] [--pre-start-reset] [--driver NAME] [--hold SECONDS]'; exit 0;;
     --dry-run) DRY=1; shift;;
     --no-mmap) NO_MMAP=1; shift;;
     --no-vga) NO_VGA=1; shift;;
@@ -52,9 +52,10 @@ while [ $# -gt 0 ]; do
     --vfio-prop) VFIO_PROPS+=("${2:?--vfio-prop needs KEY=VAL}"); shift 2;;
     --karg) KARGS+=("${2:?--karg needs a kernel command line argument}"); shift 2;;
     --trace) TRACE=${2:?--trace needs an event pattern}; shift 2;;
+    --pre-start-reset) PRE_START_RESET=1; shift;;
     --hold) HOLD=${2:?--hold needs a number}; shift 2;;
     --driver) DRIVER=${2:?--driver needs a name}; shift 2;;
-    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--gpu-only] [--smc-reset] [--smc-leave-running] [--vfio-prop KEY=VAL] [--trace PATTERN] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
+    *) printf 'unknown argument: %s\nusage: %s\n' "$1" 'run-linux-reference.sh [--dry-run] [--no-mmap] [--no-vga] [--ovmf] [--verbose-console] [--iommufd] [--qemu PATH] [--qemu-data DIR] [--with-audio] [--q35] [--root-port] [--root-port-posted] [--port-chain] [--gpu-only] [--smc-reset] [--smc-leave-running] [--vfio-prop KEY=VAL] [--trace PATTERN] [--pre-start-reset] [--driver NAME] [--hold SECONDS]' >&2; exit 2;;
   esac
 done
 
@@ -68,6 +69,18 @@ if "$RIG/guest-running.sh" check >/dev/null; then
 fi
 if "$RIG/kdc-running.sh" check >/dev/null; then
   printf 'a kdc.py collector is already running; refusing to race it\n' >&2; exit 2
+fi
+if [ "$PRE_START_RESET" = 1 ] && [ "$DRY" = 1 ]; then
+  printf 'dry run: the pre-start step would run here, and it writes\n'
+fi
+if [ "$PRE_START_RESET" = 1 ] && [ "$DRY" = 0 ]; then
+  # The pre-start step of plan/0011#put-the-reset-in-the-launcher-s-pre-start-path: it reads the card,
+  # takes the registered branch (the config write, a release then the write, or one suspend), and logs
+  # the branch it took every time. It runs here, past the two guards above, so no QEMU holds the device
+  # while it writes. A refusal means the card is dead and the boot must not start.
+  "$RIG/pre-start-reset.sh"
+  code=$?
+  [ "$code" -eq 0 ] || { printf 'the pre-start step refused the boot (exit %d)\n' "$code" >&2; exit 4; }
 fi
 
 RUN=${REF_RUN:-$RIG/work/runs/linux-reference-$(date -u +%Y%m%dT%H%M%SZ)}

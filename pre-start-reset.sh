@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# The launcher's pre-start step: read the card, take the branch, act, and log every run
+# (plan/0011#put-the-reset-in-the-launcher-s-pre-start-path).
+#
+# The decision tree is the reviewer's, in the reviewer's order:
+#
+#   dead path               refuse the boot; nothing is retried
+#   not posted              S3
+#   clock on, PC in the ROM S3        (the ROM carries nothing: X1 and X1-O)
+#   clock off               smc-start, then the write if firmware came back, else S3
+#   clock on, firmware run  the write (X6 and X6-O)
+#
+# The write is `reset --scope gfx`, untraced, which is the command the six acting runs, the acceptance
+# gate and all four rescues used. It is untraced on purpose: the tool holds 250 ms between the trigger
+# and its SMC halt, and that gap is what lets the executor finish. The patched quirk halts within
+# microseconds of the same trigger and reports `changed=0 of 8` on a card that does clear, which is
+# the reading §5 of the findings gives (plan/0011-amdgpu-vm-path/research/reset-gate/
+# reset-executor-findings.md). No sentinel marks are written here, so nothing can be left marked for
+# the next boot.
+#
+# One line is appended to the log per run, whether or not anything was written: the branch, the state
+# read before and after, each command with its exit code, the milliseconds since the SMC was halted,
+# and the pins the step ran under.
+#
+# Usage: pre-start-reset.sh [--sysfs-root DIR] [--log FILE] [--suspend-cmd CMD]
+# Exit: 0 the boot may start, 4 the card is dead, 5 the step could not act.
+set -uo pipefail
+cd "$(dirname "$0")"
+LOG=work/evidence/pre-start-reset.jsonl
+SUSPEND='sudo rtcwake -m mem -s 20'
+SYSROOT=
+ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --sysfs-root) SYSROOT=$2; ARGS+=(--sysfs-root "$2"); shift 2;;
+    --log) LOG=$2; shift 2;;
+    --suspend-cmd) SUSPEND=$2; shift 2;;
+    *) printf 'unknown argument: %s\n' "$1" >&2; exit 2;;
+  esac
+done
+
+# Real hardware needs root; a fake tree does not, and the tests and the dryrun must not prompt.
+# PRE_START_TOOL names the tool to drive, which is how a test substitutes one whose smc-start fails.
+TOOL_PATH=${PRE_START_TOOL:-hawaii_cfg_reset.py}
+if [ -n "$SYSROOT" ]; then TOOL=(python3 -I "$TOOL_PATH"); else TOOL=(sudo python3 -I "$TOOL_PATH"); fi
+WORK=$(mktemp -d /tmp/opencode/pre-start.XXXXXX)
+ACTIONS=$WORK/actions.tsv
+: > "$ACTIONS"
+
+run_tool() {   # run_tool <name> <mode and options...>; sets CODE and REPORT
+  local name=$1; shift
+  CODE=0; REPORT=$WORK/$name.json
+  "${TOOL[@]}" "$@" "${ARGS[@]}" --label "pre-start-$name" --out "$REPORT" >/dev/null 2>"$WORK/$name.stderr" || CODE=$?
+  printf '%s\t%s\n' "$*" "$CODE" >> "$ACTIONS"
+}
+
+field() {      # field <report> <key>: the tool's own field, or empty
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get(sys.argv[2]); print("" if v is None else v)' "$1" "$2" 2>/dev/null
+}
+
+finish() {     # finish <branch> <exit-code>
+  python3 - "$LOG" "$1" "$2" "$WORK" "$ACTIONS" "${TOOL[2]}" >> "$WORK/log.stderr" 2>&1 <<'PY'
+import json, os, subprocess, sys, time
+log, branch, code, work, actions, tool = sys.argv[1:7]
+
+def read(name):
+    p = os.path.join(work, name)
+    return json.load(open(p)) if os.path.exists(p) else {}
+
+def state(rep):
+    if not rep:
+        return None
+    smc = rep.get("smc") or {}
+    keys = ("mmio_live", "posted", "config_id_after")
+    out = {k: rep.get(k) for k in keys}
+    for k in ("smc_clock_on", "smc_firmware", "smc_dead_index", "smc_pc_c"):
+        out[k] = rep.get(k, smc.get(k))
+    return out
+
+before = read("before.json")
+res = read("reset.json")
+after = read("after.json") if os.path.exists(os.path.join(work, "after.json")) else before
+acts = []
+for line in open(actions):
+    cmd, _, exit_code = line.rstrip("\n").partition("\t")
+    acts.append({"cmd": cmd, "exit": int(exit_code or 1)})
+commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+halted_ms = int((time.time() - os.path.getmtime(os.path.join(work, "reset.json"))) * 1000) \
+    if os.path.exists(os.path.join(work, "reset.json")) else None
+entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": branch,
+         "exit": int(code), "before": state(before), "actions": acts, "after": state(after),
+         "poll_ffffffff_reads": (res.get("poll") or {}).get("ffffffff_reads"),
+         "scope_at_write": res.get("scope_at_write"), "forced_over": res.get("forced_over"),
+         "halted_ms": halted_ms, "tool": tool, "rig_commit": commit}
+os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
+with open(log, "a") as f:
+    f.write(json.dumps(entry, sort_keys=True) + "\n")
+print("branch=%s exit=%s before=%s after=%s" % (
+    branch, code, json.dumps(state(before)), json.dumps(state(after))))
+PY
+  cat "$WORK/log.stderr" >&2
+}
+
+# The reading that decides everything. A dead path is refused rather than retried.
+run_tool before probe
+case $CODE in
+  0) ;;
+  3|1) finish dead-card 4; exit 4;;
+  *) finish "probe-failed-$CODE" 5; exit 5;;
+esac
+case "$(field "$REPORT" config_id_after)" in
+  ffff:ffff|ffff*) finish dead-card 4; exit 4;;
+esac
+[ "$(field "$REPORT" mmio_live)" = "True" ] || { finish dead-card 4; exit 4; }
+[ "$(field "$REPORT" smc_dead_index)" != "True" ] || { finish dead-card 4; exit 4; }
+
+POSTED=$(field "$REPORT" posted)
+CLOCK=$(field "$REPORT" smc_clock_on)
+FIRMWARE=$(field "$REPORT" smc_firmware)
+
+do_s3() {
+  local code=0
+  bash -c "$SUSPEND" >/dev/null 2>&1 || code=$?
+  printf 'rtcwake -m mem -s 20\t%s\n' "$code" >> "$ACTIONS"
+  [ "$code" -eq 0 ] || { finish s3-failed 5; exit 5; }
+  run_tool after probe
+  if [ "$CODE" -ne 0 ]; then finish dead-card 4; exit 4; fi
+  finish s3 0
+  exit 0
+}
+
+if [ "$POSTED" != "True" ]; then do_s3; fi
+if [ "$CLOCK" = "True" ] && [ "$FIRMWARE" != "True" ]; then do_s3; fi
+
+BRANCH=reset
+if [ "$CLOCK" != "True" ]; then
+  run_tool smc-start smc-start
+  if [ "$CODE" -ne 0 ]; then do_s3; fi
+  run_tool check probe
+  if [ "$(field "$REPORT" smc_firmware)" != "True" ]; then do_s3; fi
+  BRANCH=release-reset
+fi
+
+run_tool reset reset --scope gfx
+case $CODE in
+  0) run_tool after probe; finish "$BRANCH" 0; exit 0;;
+  2) do_s3;;
+  3) finish dead-card 4; exit 4;;
+  *) finish "reset-failed-$CODE" 5; exit 5;;
+esac

@@ -55,6 +55,19 @@ run live fresh                snap --regs "$R"
 run live pre                  snap --regs "$R" --mark
 run live post                 snap --regs "$R"
 run live unmark               unmark --regs "$R" --pre "$DEST/pre.json"
+step() {   # step <tree> <name>: the pre-start step against one fake shape, exit recorded
+  local tree=$1 name=$2 code=0
+  ./pre-start-reset.sh --sysfs-root "$DEST/$tree" --log "$DEST/pre-start.jsonl" \
+    --suspend-cmd true >"$DEST/$name.out" 2>&1 || code=$?
+  printf '%-26s exit %d\n' "$name" "$code" | tee -a "$DEST/exits.txt"
+}
+
+step live       step-live
+step stopped    step-stopped
+step rom        step-rom
+step unposted   step-unposted
+step index-dead step-index-dead
+
 python3 -I hawaii_cfg_reset.py diff --fresh "$DEST/fresh.json" --dirty "$DEST/pre.json" \
   --after "$DEST/post.json" --label dryrun-diff --out "$DEST/diff.json" >/dev/null 2>"$DEST/diff.stderr"
 printf '%-26s exit 0\n' diff | tee -a "$DEST/exits.txt"
@@ -103,7 +116,8 @@ run dead baco-dead            baco
 run gone probe-gone           probe
 run held reset-held           reset
 
-sha256sum "$DEST"/*.json "$DEST"/*.csv "$DEST"/*.stderr "$DEST"/exits.txt hawaii_cfg_reset.py \
+sha256sum "$DEST"/*.json "$DEST"/*.jsonl "$DEST"/step-*.out "$DEST"/*.csv "$DEST"/*.stderr \
+  "$DEST"/exits.txt hawaii_cfg_reset.py pre-start-reset.sh run-linux-reference.sh \
   fake-hawaii-sysroot.py regs-hawaii.json tests/test_hawaii_cfg_reset.py \
-  dryrun-reset-tool.sh > "$DEST/SHA256SUMS"
+  tests/test_pre_start_reset.py dryrun-reset-tool.sh > "$DEST/SHA256SUMS"
 echo "evidence: $DEST ($(wc -l < "$DEST/SHA256SUMS") hashes)"

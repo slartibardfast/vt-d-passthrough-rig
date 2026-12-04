@@ -1,0 +1,164 @@
+"""pre-start-reset.sh on a fake sysfs tree: the decision tree, the log, and the refusals.
+
+The step is the reviewer's branch table (plan/0011#put-the-reset-in-the-launcher-s-pre-start-path),
+so each fake shape stands for one row of it and the test asserts the branch named in the log. The
+suspend is stubbed by --suspend-cmd, so no test can sleep the machine. The write is asserted to be
+the untraced proven command, because the 250 ms gap before the SMC halt is the property the step
+exists to keep (reset-executor-findings.md §5).
+"""
+import json
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+RIG = Path(__file__).resolve().parent.parent
+FAKE = RIG / "fake-hawaii-sysroot.py"
+STEP = RIG / "pre-start-reset.sh"
+REGS = json.load(open(RIG / "regs-hawaii.json"))
+BDF = "0000:02:00.0"
+CFG_RESET_OFF = 0x7C
+OFFSETS = {r["name"]: int(r["off"], 16) for r in REGS["regs"] if "off" in r}
+
+
+def build(tmp_path, *options):
+    root = tmp_path / ("root-%s" % "-".join(options) if options else "root")
+    subprocess.run([sys.executable, str(FAKE), str(root), *options], check=True,
+                   stdout=subprocess.DEVNULL)
+    return root
+
+
+def cfg_bytes(root, off, n=4):
+    with open(dev_path(root) / "config", "rb") as f:
+        f.seek(off)
+        return f.read(n)
+
+
+def bar5(root, off):
+    with open(dev_path(root) / "resource5", "rb") as f:
+        f.seek(off)
+        return struct.unpack("<I", f.read(4))[0]
+
+
+def dev_path(root):
+    return root / "sys/bus/pci/devices" / BDF
+
+
+def run_step(root, tmp_path, extra=(), env=None, tag="x"):
+    """One step run, with its own log and its own suspend marker.
+
+    The marker is per tag on purpose: a loop over several shapes must not read an earlier run's
+    suspend as this run's.
+    """
+    log = tmp_path / ("log-%s.jsonl" % tag)
+    marker = tmp_path / ("suspended-%s" % tag)
+    import os
+    run_env = dict(os.environ)
+    run_env.update(env or {})
+    proc = subprocess.run([str(STEP), "--sysfs-root", str(root), "--log", str(log),
+                           "--suspend-cmd", "echo x >> %s" % marker, *extra],
+                          capture_output=True, text=True, timeout=180, env=run_env)
+    entries = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+    return proc, (entries[-1] if entries else None), marker.exists()
+
+
+@pytest.mark.parametrize("options,branch,exit_code", [
+    ((), "reset", 0),
+    (("--smc-stopped",), "release-reset", 0),
+    (("--smc-rom",), "s3", 0),
+    (("--unposted",), "s3", 0),
+    (("--smc-index-dead",), "dead-card", 4),
+    (("--mmio-dead",), "dead-card", 4),
+    (("--card-gone",), "dead-card", 4),
+])
+def test_each_shape_takes_its_registered_branch(tmp_path, options, branch, exit_code):
+    root = build(tmp_path, *options)
+    proc, entry, suspended = run_step(root, tmp_path)
+    assert proc.returncode == exit_code, proc.stderr
+    assert entry is not None, "every run must write a log line"
+    assert entry["branch"] == branch
+    assert entry["exit"] == exit_code
+    assert suspended is (branch == "s3")
+
+
+def test_only_the_s3_branch_suspends_the_host(tmp_path):
+    for options in ((), ("--smc-stopped",)):
+        root = build(tmp_path, *options)
+        _, entry, suspended = run_step(root, tmp_path, tag="s3-" + (options[0] if options else "live"))
+        assert not suspended
+        assert not any("rtcwake" in a["cmd"] for a in entry["actions"])
+
+
+def test_the_write_is_the_untraced_proven_command(tmp_path):
+    root = build(tmp_path)
+    _, entry, _ = run_step(root, tmp_path)
+    writes = [a for a in entry["actions"] if a["cmd"].startswith("reset")]
+    assert writes == [{"cmd": "reset --scope gfx", "exit": 0}]
+    assert "--pc-trace" not in json.dumps(entry["actions"])
+    assert entry["scope_at_write"] == "gfx"
+    assert entry["poll_ffffffff_reads"] == 0
+
+
+def test_a_dead_card_is_refused_without_a_write(tmp_path):
+    for options in (("--card-gone",), ("--mmio-dead",)):
+        root = build(tmp_path, *options)
+        before = cfg_bytes(root, CFG_RESET_OFF)
+        proc, entry, suspended = run_step(root, tmp_path, tag="dead-" + options[0].strip("-"))
+        assert proc.returncode == 4
+        assert entry["branch"] == "dead-card"
+        assert not suspended
+        assert cfg_bytes(root, CFG_RESET_OFF) == before
+        assert all(a["cmd"] != "reset --scope gfx" for a in entry["actions"])
+
+
+def test_the_step_marks_no_sentinels(tmp_path):
+    root = build(tmp_path)
+    offs = [OFFSETS["SCRATCH_REG0"], OFFSETS["SCRATCH_REG1"]]
+    before = [bar5(root, off) for off in offs]
+    run_step(root, tmp_path)
+    assert [bar5(root, off) for off in offs] == before
+
+
+def test_the_log_names_the_state_read_on_both_sides_of_the_action(tmp_path):
+    root = build(tmp_path)
+    _, entry, _ = run_step(root, tmp_path)
+    for key in ("ts", "branch", "exit", "before", "actions", "after", "halted_ms", "tool",
+                "rig_commit"):
+        assert key in entry, key
+    for key in ("posted", "smc_clock_on", "smc_firmware", "smc_dead_index", "mmio_live",
+                "config_id_after"):
+        assert key in entry["before"], key
+        assert key in entry["after"], key
+    assert entry["before"]["smc_firmware"] is True
+    assert entry["after"]["smc_clock_on"] is False, "the sequence's tail leaves the SMC halted"
+    assert entry["halted_ms"] is not None and entry["halted_ms"] < 5 * 60 * 1000
+
+
+def test_a_release_that_does_not_take_falls_through_to_s3(tmp_path):
+    """The tree's "else S3" for the release row, driven by a tool whose smc-start refuses.
+
+    A release that returns firmware is the `--smc-stopped` case above; a release that does not
+    take, for any reason, must reach the same fall-through and must never write the config.
+    """
+    root = build(tmp_path, "--smc-stopped")
+    tool = tmp_path / "stub" / "hawaii_cfg_reset.py"
+    tool.parent.mkdir()
+    src = (RIG / "hawaii_cfg_reset.py").read_text()
+    patched = src.replace('        {"probe": mode_probe,',
+                          '        def _release_refused(a, rep):\n'
+                          '            raise Refused("stub: the release did not take")\n'
+                          '        {"probe": mode_probe,', 1)
+    patched = patched.replace('"smc-halt": mode_smc_halt, "smc-start": mode_smc_start,',
+                              '"smc-halt": mode_smc_halt, "smc-start": _release_refused,', 1)
+    assert patched.count("_release_refused") == 2, "the stub did not land in the tool copy"
+    tool.write_text(patched)
+    before = cfg_bytes(root, CFG_RESET_OFF)
+    proc, entry, suspended = run_step(root, tmp_path, env={"PRE_START_TOOL": str(tool)})
+    assert proc.returncode == 0, proc.stderr
+    assert entry["branch"] == "s3" and suspended
+    releases = [a for a in entry["actions"] if a["cmd"].startswith("smc-start")]
+    assert releases and releases[0]["exit"] == 2
+    assert all(a["cmd"] != "reset --scope gfx" for a in entry["actions"])
+    assert cfg_bytes(root, CFG_RESET_OFF) == before
