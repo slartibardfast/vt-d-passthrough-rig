@@ -55,7 +55,13 @@ if [ "$held" = 1 ]; then
   chromium --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/opencode/chrome-glkvm \
     --no-sandbox --disable-gpu --ignore-certificate-errors --autoplay-policy=no-user-gesture-required \
     about:blank > /tmp/opencode/chromium-glkvm.log 2>&1 &
-  sleep 4
+  # A fixed sleep raced the DevTools port: on 2026-12-04 17:49Z chromium opened it after the
+  # 4 s wait, so the eyes got Connection refused and the capture lost the observation. Wait
+  # for the endpoint to answer instead, up to 30 s.
+  for _ in $(seq 1 30); do
+    python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9222/json/version', timeout=2).read()" >/dev/null 2>&1 && break
+    sleep 1
+  done
   GLKVM_PASS=password timeout 120 python3 glkvm-eyes.py "$GL.png" 10 > "$GL.out" 2>&1
   printf 'glkvm-eyes exit=%s\n' "$?"
   ps -C chromium -o pid= 2>/dev/null | xargs -r kill 2>/dev/null
