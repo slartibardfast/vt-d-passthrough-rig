@@ -50,7 +50,7 @@ if [ -n "$SYSROOT" ]; then TOOL=(python3 -I "$TOOL_PATH"); else TOOL=(sudo pytho
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/pre-start.XXXXXX")
 # The register list the sentinels come from, the one sentinel the completion poll reads, and a seam so a
 # test can bound the sample window instead of waiting out the real 2 s.
-REGS=${PRE_START_REGS:-regs-hawaii.json}
+REGS=${PRE_START_REGS:-regs-sentinel.json}
 SENTINEL=${PRE_START_SENTINEL:-SCRATCH_REG0}
 COMPLETE_MS=${PRE_START_COMPLETE_MS:-2000}
 ACTIONS=$WORK/actions.tsv

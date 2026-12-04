@@ -1,0 +1,21 @@
+{
+ "_readme": "The sentinel list the launcher's pre-start step marks, and nothing else (call/0039). Two scratch-class GFX registers, the pair the campaign's depth readings already use as its gfx-domain witness: marked before the write, polled at 1 ms during the hold, put back before QEMU can start. Entries are copied verbatim from regs-hawaii.json, so the mark values and offsets are the ones every other row read.",
+ "regs": [
+  {
+   "name": "SCRATCH_REG0",
+   "domain": "gfx",
+   "tier": 1,
+   "off": "0x30100",
+   "sentinel": "0x5EED6F00",
+   "src": "gfx_7_2_d.h mmSCRATCH_REG0 0xc040 x4"
+  },
+  {
+   "name": "SCRATCH_REG1",
+   "domain": "gfx",
+   "tier": 1,
+   "off": "0x30104",
+   "sentinel": "0x5EED6F01",
+   "src": "gfx_7_2_d.h:417 mmSCRATCH_REG1 0xc041 x4"
+  }
+ ]
+}
