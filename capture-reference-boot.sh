@@ -37,7 +37,10 @@ GL=/tmp/opencode/glkvm-$(basename "$EV" .txt)
 rm -rf /tmp/opencode/chrome-glkvm "$GL.out"
 ./host-mark.sh launching "driver=$DRIVER ${FLAGS[*]:-no flags}"
 START=$(date '+%Y-%m-%d %H:%M:%S')
-./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" "${FLAGS[@]}" > "$LOG" 2>&1 &
+# setsid puts the launcher in a process group of its own, so the failure path below can stop the
+# whole tree. `kill $launcher` reaches only the launcher shell and leaves a child that has already
+# begun writing to the card running on, which is the one outcome a pre-flight step must not have.
+setsid ./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" "${FLAGS[@]}" > "$LOG" 2>&1 &
 launcher=$!
 # The launcher prints its run directory once its guards pass, and the pre-start step can sit in front
 # of that line for seconds when the card needs the release, and for the length of a suspend when it
@@ -56,7 +59,7 @@ if [ -z "$RUN" ]; then
   wait "$launcher" 2>/dev/null
   printf 'no run directory; the launcher exited %s with:\n' "$?" >&2
   cat "$LOG" >&2
-  kill "$launcher" 2>/dev/null
+  kill -- -"$launcher" 2>/dev/null || kill "$launcher" 2>/dev/null
   exit 1
 fi
 printf 'run: %s   flags: %s\n' "${RUN##*/}" "${FLAGS[*]:-none}"

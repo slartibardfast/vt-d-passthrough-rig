@@ -163,3 +163,21 @@ def test_a_release_that_does_not_take_falls_through_to_s3(tmp_path):
     assert releases and releases[0]["exit"] == 2
     assert all(a["cmd"] != "reset --scope gfx" for a in entry["actions"])
     assert cfg_bytes(root, CFG_RESET_OFF) == before
+
+
+def test_the_launcher_announces_the_run_before_it_touches_the_card():
+    """The runner waits for the launcher's run-directory line and kills the launch when it does not come.
+
+    A step that acts on the card before that line is announced is therefore acted on inside the window
+    where a runner gives up, and the kill reaches the shell while the step is already writing. The order
+    of the launcher's own lines is the property, and it is asserted here because no offline test can
+    start a QEMU to observe it.
+    """
+    body = (RIG / "run-linux-reference.sh").read_text()
+    announced = body.index(r"printf 'run directory: %s\n'")
+    step = body.index('"$RIG/pre-start-reset.sh"')
+    guards = body.index('guest-running.sh" check')
+    started = body.index('"${QEMU[@]}" > "$RUN/qemu-stdout.log"')
+    assert guards < announced, "the no-holder guards must run before the step"
+    assert announced < step, "the run directory must be announced before the step can write"
+    assert step < started, "the step must finish before QEMU is started"

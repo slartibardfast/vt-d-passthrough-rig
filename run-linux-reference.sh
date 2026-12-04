@@ -73,16 +73,6 @@ fi
 if [ "$PRE_START_RESET" = 1 ] && [ "$DRY" = 1 ]; then
   printf 'dry run: the pre-start step would run here, and it writes\n'
 fi
-if [ "$PRE_START_RESET" = 1 ] && [ "$DRY" = 0 ]; then
-  # The pre-start step of plan/0011#put-the-reset-in-the-launcher-s-pre-start-path: it reads the card,
-  # takes the registered branch (the config write, a release then the write, or one suspend), and logs
-  # the branch it took every time. It runs here, past the two guards above, so no QEMU holds the device
-  # while it writes. A refusal means the card is dead and the boot must not start.
-  "$RIG/pre-start-reset.sh"
-  code=$?
-  [ "$code" -eq 0 ] || { printf 'the pre-start step refused the boot (exit %d)\n' "$code" >&2; exit 4; }
-fi
-
 RUN=${REF_RUN:-$RIG/work/runs/linux-reference-$(date -u +%Y%m%dT%H%M%SZ)}
 # One delta per boot: --no-mmap makes every guest access to the card trap to QEMU and reach it as
 # a single region access, instead of letting KVM map the BAR into the guest. QEMU documents it as
@@ -206,6 +196,18 @@ fi
 printf 'qemu-argv: %s\n' "${QEMU[*]}"
 printf 'run directory: %s\n' "$RUN"
 [ "$DRY" = 1 ] && { printf 'dry run: nothing started\n'; exit 0; }
+
+# The pre-start step of plan/0011#put-the-reset-in-the-launcher-s-pre-start-path: it reads the card,
+# takes the registered branch (the config write, a release then the write, or one suspend), and logs the
+# branch it took every time. It runs past the guards, which are above, and past the run directory above
+# it, so a runner that gives up on the launch can stop it before any of its writes begin. QEMU starts
+# further down, so nothing holds the device while the step acts, and a refusal means the boot must not
+# start.
+if [ "$PRE_START_RESET" = 1 ]; then
+  "$RIG/pre-start-reset.sh"
+  code=$?
+  [ "$code" -eq 0 ] || { printf 'the pre-start step refused the boot (exit %d)\n' "$code" >&2; exit 4; }
+fi
 
 # THP handling, the clause the November rig carried and the refactor lost (plan/0011 launch G/H).
 # With THP=always, this host kernel's VFIO domain PTEs for THP-backed guest RAM are rejected by
