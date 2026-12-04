@@ -2639,7 +2639,9 @@ def mode_unmark(a, rep):
         if not rep["mmio_live"]:
             rep["unmark"] = "skipped: BAR5 not live (nothing can be restored)"
             return
-        record_smc_witnesses(bar, rep)
+        # The restore is the safety action; a dead SMC index is recorded, not
+        # refused, so a sentinel is never left behind for the next boot.
+        rep["smc"] = smc_state(bar)
         res = {}
         marked = [(name, e) for field in ("regs", "regs_tier2")
                   for name, e in pre.get(field, {}).items() if e.get("marked")]
