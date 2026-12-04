@@ -276,13 +276,74 @@ def test_gfx_scope_toggles_when_the_bits_compare_equal(tmp_path, monkeypatch, ca
     assert dword(dev_path(root) / "config", 0x7C) == MAGIC
 
 
-def test_gfx_scope_skips_when_the_smc_is_stopped_unless_forced(tmp_path):
+def test_the_three_smc_fields_read_the_same_witness_three_ways(tmp_path):
+    """One dword at 0x204, sampled eight times: the fields separate the clock from the
+    range the counter fetches from, and on a flat file nothing moves."""
+    shapes = (("plain", [], (True, True, False, True)),
+              ("clock-off", ["--smc-stopped"], (False, True, False, False)),
+              ("rom", ["--smc-rom"], (True, False, False, False)))
+    for name, opts, want in shapes:
+        root = build(tmp_path / name, *opts)
+        code, report = tool(root, tmp_path / (name + ".json"), "probe")
+        assert code == 0, report
+        got = (report["smc_clock_on"], report["smc_firmware"],
+               report["smc_pc_moving"], report["smc_running"])
+        assert got == want, (name, got, want)
+        assert len(report["smc_pc_samples"]) == 8
+        assert report["smc_pc_low"] == report["smc_pc_high"] == report["smc_pc_c"]
+
+
+def test_eight_counter_samples_cost_one_index_write(tmp_path, monkeypatch, capsys):
+    """The claim behind smc_pc_moving: the fetch is caught moving without eight index
+    writes disturbing the card, so no mode's timing changes."""
+    hcr = load_tool()
+    root = build(tmp_path)
+    pcs = [0x20100, 0x20104, 0x20108, 0x20110, 0x20118, 0x20120, 0x20128, 0x20130]
+    seen = []
+    orig_rd = hcr.Bar.rd
+
+    def rd(bar_self, off):
+        if off == hcr.SMC_IND_DATA:
+            seen.append(off)
+            if len(seen) == 1:
+                return 0x00000000                  # the first data read is the clock: bit 0 clear
+            return pcs[len(seen) - 2]
+        return orig_rd(bar_self, off)
+
+    monkeypatch.setattr(hcr.Bar, "rd", rd)
+    code, report, log, _ = inprocess(hcr, monkeypatch, capsys, root, ["probe"])
+    assert code == 0
+    assert len(seen) == 9                          # one clock read, then eight counter samples
+    assert report["smc_pc_moving"] is True and report["smc_firmware"] is True
+    assert report["smc_pc_low"] == "0x00020100" and report["smc_pc_high"] == "0x00020130"
+    assert mmio_writes(log) == [(0x200, 0x80000004), (0x200, 0x80000370)]
+
+
+def test_gfx_scope_refuses_a_stopped_clock_even_when_forced(tmp_path):
+    """The clock field is not overridable: with no fetch running the write finds
+    nothing, and the refusal names the primitive that turns the clock on."""
     root = build(tmp_path, "--smc-stopped")
     config = dev_path(root) / "config"
-    code, report = tool(root, tmp_path / "a.json", "reset")
-    assert code == 0 and "no_smc" in report["skipped"] and dword(config, 0x7C) == 0
-    code, report = tool(root, tmp_path / "b.json", "reset", "--force")
-    assert code == 0 and "skipped" not in report and dword(config, 0x7C) == MAGIC
+    code, report = tool(root, tmp_path / "plain.json", "reset")
+    assert code == 2 and "the SMC clock is off" in report["refused"]
+    assert "smc-start" in report["refused"]
+    assert dword(config, 0x7C) == 0
+    code, report = tool(root, tmp_path / "forced.json", "reset", "--force")
+    assert code == 2 and "the SMC clock is off" in report["refused"]
+    assert dword(config, 0x7C) == 0
+
+
+def test_gfx_scope_skips_a_rom_running_smc_unless_forced(tmp_path):
+    """The firmware field is the overridable one, and the force says what it overrode."""
+    root = build(tmp_path, "--smc-rom")
+    config = dev_path(root) / "config"
+    code, report = tool(root, tmp_path / "plain.json", "reset")
+    assert code == 0 and "boot ROM" in report["skipped"] and dword(config, 0x7C) == 0
+    assert report["before"]["smc_clock_on"] is True and report["before"]["smc_firmware"] is False
+    root = build(tmp_path / "fresh", "--smc-rom")
+    code, report = tool(root, tmp_path / "forced.json", "reset", "--force")
+    assert code == 0 and "skipped" not in report and report["forced_over"] == "smc_firmware"
+    assert dword(dev_path(root) / "config", 0x7C) == MAGIC
 
 
 def test_gfx_scope_refuses_a_dead_card(tmp_path):
@@ -525,13 +586,16 @@ def test_mirror_reset_writes_the_magic_through_the_simulated_mirror(tmp_path, mo
     assert_command_restored(config)
 
 
-def test_mirror_reset_skips_when_the_smc_is_stopped(tmp_path):
-    root = build(tmp_path, "--smc-stopped")
-    config = dev_path(root) / "config"
-    res = dev_path(root) / "resource5"
-    code, report = tool(root, tmp_path / "o.json", "mirror-reset")
-    assert code == 0 and "SMC not running" in report["skipped"]
-    assert dword(config, 0x7C) == 0 and dword(res, 0x407C) == 0      # nothing was written
+def test_mirror_reset_shares_the_gfx_scope_s_smc_guard(tmp_path):
+    """One guard for both paths that deliver the magic: a stopped clock refuses, a
+    ROM-running SMC skips, and nothing reaches config space or the mirror window."""
+    for shape, expect in (("smc-stopped", 2), ("smc-rom", 0)):
+        root = build(tmp_path / shape, "--" + shape)
+        config = dev_path(root) / "config"
+        res = dev_path(root) / "resource5"
+        code, report = tool(root, tmp_path / (shape + ".json"), "mirror-reset")
+        assert code == expect, (shape, report)
+        assert dword(config, 0x7C) == 0 and dword(res, 0x407C) == 0   # nothing was written
 
 
 def test_mirror_reset_refuses_a_dead_card(tmp_path):

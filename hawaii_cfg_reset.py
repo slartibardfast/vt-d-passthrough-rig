@@ -10,8 +10,12 @@ Hardware modes (touch the card):
            skipped, because both write the SMC index register.
   reset    the PCI config reset, 0x39d5e86b at 0x7c, in one of two sequences.
            --scope gfx (default) is QEMU's vfio_radeon_reset: it needs a live
-           BAR5, skips when the SMC is not running (--force to run anyway),
-           flips the GFX-only bit when misc bit 1 equals fuse bit 6, writes
+           BAR5 and the SMC's three fields. A clock that is off is refused
+           outright (--force does not override it: no fetch is running to see
+           the write, and smc-start is the way to turn the clock on). A clock on
+           with every program-counter sample in the boot ROM range is what QEMU
+           skips; --force runs the write then and records forced_over. It flips
+           the GFX-only bit when misc bit 1 equals fuse bit 6, writes
            the magic, polls CONFIG_MEMSIZE, and then always resets the SMC
            and disables its clock. --scope full is amdgpu's
            cik_asic_pci_config_reset: the magic and the poll, nothing else.
@@ -55,7 +59,8 @@ Hardware modes (touch the card):
            MM_WR_TO_CFG_EN, writes 0x39d5e86b through MMIO 0x407C (config
            0x7c), polls CONFIG_MEMSIZE as the reset does, reads config 0x7c
            back and clears the enable bit. The SMC guard is the gfx scope's:
-           it skips when the SMC is not running unless --force. Depth is
+           it refuses a stopped clock and skips the boot-ROM range unless
+           --force. Depth is
            judged by snap/diff around the trial, as for every rung.
   mirror-write  the write side of the mirror, with the function selector
            set explicitly (the pre-registration of 2026-12-03, trial B):
@@ -123,6 +128,8 @@ MM_MIRROR_BASE = 0x4000    # MMIO 0x4000+n maps config offset n while the mirror
 SMC_SYSCON_RESET_CNTL = 0x80000000
 SMC_SYSCON_CLOCK_CNTL_0 = 0x80000004
 SMC_PC_C = 0x80000370
+SMC_FIRMWARE_PC = 0x20100      # the bottom of the SMC's SRAM: below it the chip fetches its ROM
+SMC_PC_SAMPLES = 8             # back-to-back data reads over one index write, about 30 us
 FUSE_IDX = 0xC00C0000
 MISC_IDX = 0xC0000010
 
@@ -325,10 +332,52 @@ def step(rep, msg):
 
 
 def smc_state(bar):
+    """The SMC's state in three fields, read with the fewest index writes that
+    still show movement: the clock register once, then the program counter eight
+    times back to back over the one index write (~30 us, so no mode's timing
+    changes). smc_clock_on is SMC_SYSCON_CLOCK_CNTL_0 bit 0 clear. smc_firmware
+    says every sample was at or above 0x20100, the bottom of the SMC's SRAM:
+    below that the chip is fetching from its boot ROM. smc_pc_moving says the
+    samples differ, which is the fetch alive. smc_running, the compound QEMU's
+    quirk tests, stays beside them: clock on and firmware. The range is recorded
+    because the 1 ms trace, not this reading, is the evidence."""
     clk = bar.smc_rd(SMC_SYSCON_CLOCK_CNTL_0)
-    pc = bar.smc_rd(SMC_PC_C)
-    return {"smc_clock_cntl_0": hx(clk), "smc_pc_c": hx(pc),
-            "smc_running": (not (clk & 1)) and pc >= 0x20100}
+    bar.wr(SMC_IND_INDEX, SMC_PC_C)
+    pcs = [bar.rd(SMC_IND_DATA) for _ in range(SMC_PC_SAMPLES)]
+    low, high = min(pcs), max(pcs)
+    return {"smc_clock_cntl_0": hx(clk), "smc_pc_c": hx(pcs[-1]),
+            "smc_pc_samples": [hx(v) for v in pcs],
+            "smc_pc_low": hx(low), "smc_pc_high": hx(high),
+            "smc_clock_on": not clk & 1,
+            "smc_firmware": low >= SMC_FIRMWARE_PC,
+            "smc_pc_moving": low != high,
+            "smc_running": (not clk & 1) and low >= SMC_FIRMWARE_PC}
+
+
+def smc_guard(bar, rep, force):
+    """The SMC gate for a mode that delivers the config reset: QEMU's own test,
+    stated in the three fields. A clock that is off is a refusal, not a skip:
+    --force cannot make a halted SMC fetch anything, and smc-start is the way to
+    turn it on. A clock on with every sample in the ROM range is what QEMU skips;
+    --force runs the write anyway and the report names what it overrode. Returns
+    the reading, or None when the mode is to skip.
+
+    Shared by the gfx scope and the mirror reset, which have the same guard."""
+    state = smc_state(bar)
+    rep["before"] = state
+    if not state["smc_clock_on"]:
+        raise Refused("the SMC clock is off (SMC_SYSCON_CLOCK_CNTL_0 bit 0 set, PC %s): the config "
+                      "reset would find no fetch running. smc-start turns the clock on and "
+                      "releases the reset." % state["smc_pc_c"])
+    if not state["smc_firmware"]:
+        if not force:
+            rep["skipped"] = ("the SMC clock runs but every program-counter sample is below 0x20100 "
+                              "(%s), so the chip is fetching its boot ROM, not firmware: QEMU would "
+                              "skip (vfio_quirk_ati_bonaire_reset_no_smc). --force to test anyway."
+                              % state["smc_pc_c"])
+            return None
+        rep["forced_over"] = "smc_firmware"
+    return state
 
 
 def smc_halt(bar):
@@ -538,11 +587,7 @@ def mode_reset(a, rep):
         if a.scope == "gfx":
             if not live:
                 raise Refused("BAR5 not live: the gfx scope reads the SMC first, as QEMU does")
-            before = smc_state(bar)
-            rep["before"] = before
-            if not before["smc_running"] and not a.force:
-                rep["skipped"] = ("SMC not running; QEMU would skip "
-                                  "(vfio_quirk_ati_bonaire_reset_no_smc). --force to test anyway.")
+            if smc_guard(bar, rep, a.force) is None:
                 return
         if a.quiesce:
             if not live:
@@ -682,11 +727,7 @@ def mode_mirror_reset(a, rep):
         if not rep["mmio_live"]:
             raise Refused("BAR5 not live: the mirror reset writes through MMIO")
         rep["scope"] = "mirror"
-        before = smc_state(bar)
-        rep["before"] = before
-        if not before["smc_running"] and not a.force:
-            rep["skipped"] = ("SMC not running; the config reset acts only then "
-                              "(--force to test anyway).")
+        if smc_guard(bar, rep, a.force) is None:
             return
         rep["cfg7c_before"] = hx(dev.cfg(0x7C, 4))
         cntl = mirror_enable(bar, rep)
