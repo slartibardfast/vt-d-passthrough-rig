@@ -43,7 +43,9 @@ done
 # PRE_START_TOOL names the tool to drive, which is how a test substitutes one whose smc-start fails.
 TOOL_PATH=${PRE_START_TOOL:-hawaii_cfg_reset.py}
 if [ -n "$SYSROOT" ]; then TOOL=(python3 -I "$TOOL_PATH"); else TOOL=(sudo python3 -I "$TOOL_PATH"); fi
-WORK=$(mktemp -d /tmp/opencode/pre-start.XXXXXX)
+# The scratch dir follows TMPDIR, so the tests and CI can run the step wherever the runner puts
+# the temp tree; the probes and reports live only here, and the one durable record is the log line.
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/pre-start.XXXXXX")
 ACTIONS=$WORK/actions.tsv
 : > "$ACTIONS"
 
