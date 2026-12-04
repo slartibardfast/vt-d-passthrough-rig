@@ -157,6 +157,8 @@ def main():
             "console": (measures.get(f.name) or {}).get("console", "unmeasured"),
             "text_rows": (measures.get(f.name) or {}).get("text_rows"),
             "crop": (measures.get(f.name) or {}).get("crop"),
+            "video_w": (measures.get(f.name) or {}).get("video_w"),
+            "video_h": (measures.get(f.name) or {}).get("video_h"),
             "crop_sha256": (measures.get(f.name) or {}).get("crop_sha256"),
         })
 
