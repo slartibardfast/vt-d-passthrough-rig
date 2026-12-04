@@ -1,25 +1,34 @@
 #!/usr/bin/env python3
-"""Judge the Linux reference evidence: a working CP, or the wedge reproduced by a second driver.
+"""Judge the Linux reference evidence: a working CP, a failed init, or the wedge by a second driver.
 
 The evidence file is read-hw-state.py's transcript with appended `guest` and `glkvm` lines.
 The check recomputes everything from the register words, and passes only when the evidence is
-self-consistent and names one of two outcomes:
+self-consistent and names one of four outcomes:
 
 - working: the ring is armed, `GUI_ACTIVE` (bit 31 of `GRBM_STATUS`) is clear in every sample,
-  no fault is latched, and the driver's log carries no ring-test failure. A working reference
-  must also report a DRM connector connected and enabled;
+  no fault is latched, and the driver's log carries no failure line. A working reference
+  must also report a DRM connector connected and enabled, and the GLKVM observation with a
+  live signal;
 - wedge: the ring is armed, `GUI_ACTIVE` is set in every sample, `CP_STAT` reads `0x84008000`,
   the read and write pointers are equal, and the driver's log carries a ring-test failure. That
-  is the Catalyst hang's signature under another driver, and a wedged driver may never have
-  created a DRM connector, so only the GLKVM signal is required.
+  is the Catalyst hang's signature under another driver;
+- stalled: the ring is armed and busy, no fault is latched, and the driver's log carries a
+  ring-test failure;
+- init failed: the driver's log carries `hw_init of IP block <name> failed <code>` beside
+  `Fatal error during GPU init`, and the samples name none of the three outcomes above. The
+  class is the block's (`cik_sdma` is sdma, `gfx_v7_0` is compute, any other block is named
+  as it reads) and the stage is that line's kernel timestamp. The ring-test line is optional:
+  it names the exact ring when the capture carries it.
 
-Every outcome requires the GLKVM line to be present and to report a live signal. Anything else
-fails.
+The GLKVM observation is required for a pass only. A named failure is accepted without it,
+because a driver that died at its init brings up no display. Every accepted run prints its
+outcome class, `pass` or `failure`, so no named failure reads as a pass.
 
 Usage: check-linux-reference.py <evidence.txt> [--expect any|working|wedge|stalled|not-working]
 
 `--expect` turns the judge into a gate for one named outcome: the run fails when the evidence names
-another (plan/0010). Without it any self-consistent outcome passes.
+another (plan/0010). Without it any self-consistent outcome passes. `not-working` covers the
+three failure outcomes.
 """
 import os
 import re
@@ -33,8 +42,14 @@ REQUIRED = ("GRBM_STATUS", "CP_STAT", "CP_STALLED_STAT1", "CP_STALLED_STAT2", "C
             "MC_VM_FB_LOCATION")
 WEDGE_CP_STAT = 0x84008000
 FAULT_STATUS = ("VM_0x14D8", "VM_CONTEXT1_PROTECTION_FAULT_STATUS")
-FAILURE = re.compile(r"(ring \d+ test failed|ib ring test failed|ring test failed|gfx ring test failed"
-                     r"|ring gfx test failed|ring gfx timeout|GPU reset|Fatal error during GPU init)", re.I)
+FAILURE = re.compile(r"(ring \S+ test failed|ring \d+ test failed|ib ring test failed|ring test failed"
+                     r"|gfx ring test failed|ring gfx test failed|ring gfx timeout|GPU reset"
+                     r"|Fatal error during GPU init|hw_init of IP block <\S+> failed)", re.I)
+HW_INIT = re.compile(r"hw_init of IP block <(\S+)> failed (-?\d+)")
+FATAL = re.compile(r"Fatal error during GPU init", re.I)
+KMSG_TIME = re.compile(r"\[\s*(\d+\.\d+)\]")
+GFX_BLOCK = "gfx_v7_0"
+INIT_CLASS = {"cik_sdma": "sdma", GFX_BLOCK: "compute"}
 
 
 def parse(path):
@@ -103,7 +118,12 @@ def main(argv):
         print("FAIL CP_RB0_BASE is zero, the CP ring was never armed")
         return 1
     failed = [g for g in guest if FAILURE.search(g)]
-    wedge = all(busy) and equal and all(v == WEDGE_CP_STAT for v in stat)
+    init = [(m.group(1), m.group(2), m.string) for g in guest for m in [HW_INIT.search(g)] if m]
+    # A failure of another block's init is not the GFX wedge, whatever the samples read: the
+    # log names the class.
+    other = [i for i in init if i[0] != GFX_BLOCK]
+    wedge = all(busy) and equal and all(v == WEDGE_CP_STAT for v in stat) and not other
+    stalled = armed and all(busy) and not any(faults) and not other
     outcome = None
     if wedge and failed:
         outcome = "wedge reproduced"
@@ -116,19 +136,29 @@ def main(argv):
     elif not any(busy) and not any(faults) and not failed:
         outcome = "working"
         print("outcome: working. The driver's CP is started, idle and fault-free.")
-    elif armed and all(busy) and not any(faults) and failed:
+    elif stalled and failed:
         outcome = "stalled"
         print("outcome: stalled. The CP accepted the ring and did not retire it before the "
               "driver's test gave up; no scratch write landed.")
         print("  WPTR 0x%x RPTR 0x%x CP_STAT 0x%08x" % (
             samples[-1]["CP_RB0_WPTR"][1], samples[-1]["CP_RB0_RPTR"][1], samples[-1]["CP_STAT"][1]))
+    elif init and any(FATAL.search(g) for g in guest):
+        block, code, line = init[0]
+        stamp = KMSG_TIME.search(line)
+        outcome = "init failed: %s (%s)%s" % (
+            INIT_CLASS.get(block, block), code, " at %.3f s" % float(stamp.group(1)) if stamp else "")
+        print("outcome: %s. The driver's %s block failed its init and the guest aborted the GPU "
+              "init; the GFX CP samples name no wedge. The ring-test line follows when the capture "
+              "carries it." % (outcome, block))
+        for line in failed[:3]:
+            print("  " + line[:160])
     else:
         print("FAIL the evidence is not self-consistent: busy=%s equal=%s CP_STAT=%s faults=%s failure=%s" % (
             busy, equal, ["0x%08x" % v for v in stat], ["0x%08x" % v for v in faults], bool(failed)))
         return 1
     live = [g for g in guest if "status=connected" in g and "enabled=enabled" in g]
     print("guest connectors: %s" % ("; ".join(live) or "none connected and enabled"))
-    if not busy and not live:
+    if outcome == "working" and not live:
         print("FAIL a working reference must report a connector connected and enabled")
         return 1
     if outcome == "working":
@@ -143,13 +173,14 @@ def main(argv):
             return 1
     signal = [g for g in glkvm if "No HDMI signal" not in g]
     print("glkvm: %s" % (" ".join(signal)[:300] if glkvm else "no observation"))
-    if not signal:
+    if outcome == "working" and not signal:
         print("FAIL the GLKVM observation is missing or reports no HDMI signal")
         return 1
+    print("outcome class: %s" % ("pass" if outcome == "working" else "failure"))
     print("ok: the reference evidence is self-consistent and names its outcome")
-    wanted = {"not-working": ("wedge reproduced", "stalled")}
+    wanted = {"not-working": ("wedge reproduced", "stalled", "init failed")}
     ok = (outcome.startswith(expect) if expect not in wanted
-          else outcome in wanted[expect])
+          else any(outcome.startswith(w) for w in wanted[expect]))
     if expect != "any" and not ok:
         print("FAIL the outcome is %s; %s was expected" % (outcome, expect))
         return 1

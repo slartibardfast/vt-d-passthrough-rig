@@ -4,9 +4,10 @@
 #
 # Every boot of the Hawaii separation is one delta, and every one is captured the same way: the
 # launcher's flags are passed through untouched, the card is read twice at the hold, the guest's
-# report lines, the GLKVM observation and this boot's journal lines for the device are appended,
-# and check-linux-reference.py names the outcome. The journal window opens before QEMU starts and
-# closes after it exits, so the IOMMU faults counted are this boot's alone.
+# whole dmesg section and its connector lines, the GLKVM observation, the launcher's exit code
+# and this boot's journal lines for the device are appended, and check-linux-reference.py names
+# the outcome. The capture is lossless: the filter lives in the judge. The journal window opens
+# before QEMU starts and closes after it exits, so the IOMMU faults counted are this boot's alone.
 #
 # Usage: capture-reference-boot.sh --evidence FILE [--driver NAME] [--hold SECONDS] [--expect OUTCOME]
 #                                  [-- LAUNCHER FLAGS]
@@ -60,12 +61,13 @@ if [ "$held" = 1 ]; then
   ps -C chromium -o pid= 2>/dev/null | xargs -r kill 2>/dev/null
 fi
 wait "$launcher"
-printf 'launcher exit=%s\n' "$?"
+XC=$?
+printf 'launcher exit=%s\n' "$XC"
 ./host-mark.sh qemu-exited "$RUN"
 END=$(date '+%Y-%m-%d %H:%M:%S')
-/usr/bin/python3 - "$RUN" "$EV" "$GL.out" "$START" "$END" <<'PY'
+/usr/bin/python3 - "$RUN" "$EV" "$GL.out" "$START" "$END" "$XC" <<'PY'
 import json, os, re, subprocess, sys
-run, ev, gl, start, end = sys.argv[1:7]
+run, ev, gl, start, end, code = sys.argv[1:7]
 rep = ''
 p = os.path.join(run, 'report.txt')
 if os.path.exists(p):
@@ -89,15 +91,23 @@ with open(ev, 'a') as f:
     f.write('run %s\n' % os.path.basename(run))
     for l in dev:
         f.write('journal %s\n' % l)
+    # The report is sectioned (=== name ===). The dmesg section lands whole, so a later judge
+    # can read a line nobody filtered for; the connector lines and the guest's PCI list are kept
+    # as before.
+    section = None
     for l in rep.splitlines():
-        if l.startswith('/sys/class/drm/card') and 'status=' in l:
+        m = re.match(r'^=== (.*) ===$', l)
+        if m:
+            section = m.group(1)
+        elif section == 'dmesg':
+            f.write('guest dmesg %s\n' % l)
+        elif l.startswith('/sys/class/drm/card') and 'status=' in l:
             f.write('guest %s\n' % l)
         elif re.match(r'^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7] ', l):
             # The guest's PCI list: each device with its sysfs path, the topology as the guest sees it
             # (plan/0011).
             f.write('guest pci %s\n' % l)
-        elif re.search(r'(ring \d+ test failed|ib ring test failed|ring test failed|gfx ring test failed|ring gfx test failed|ring gfx timeout|GPU reset|Fatal error|Initialized (radeon|amdgpu)|GPU not posted|ATOM BIOS|detected ip block|hw_init of IP block|Fetched VBIOS|VFCT|pcieport)', l):
-            f.write('guest dmesg %s\n' % l)
+    f.write('exit %s\n' % code)
     f.write('glkvm %s\n' % (kvm or 'no observation'))
 print('report bytes: %d | journal lines: %d | DMAR faults: %d | glkvm: %s' % (
     len(rep), len(dev), sum('DMAR' in l for l in dev), kvm[:120] or 'no observation'))
