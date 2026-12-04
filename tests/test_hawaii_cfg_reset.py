@@ -1033,3 +1033,57 @@ def test_diff_judges_the_tier_2_readings_and_lists_the_ones_that_moved(tmp_path)
     assert diff["registers_tier2"]["CP_MEC_CNTL"]["class"] == "no-signal"
     assert diff["registers"]["CP_RB0_WPTR"]["class"] == "no-signal"   # tier 1 judged as before
     assert not set(diff["registers"]) & set(diff["registers_tier2"])  # and the two never overlap
+
+
+# ---------------------------------------------------------------- reset --rst-mode
+
+def test_rst_mode_keep_is_the_rule_already_pinned(tmp_path, monkeypatch, capsys):
+    """Naming today's behaviour changes none of it: the logs are identical."""
+    root = build(tmp_path)
+    code_a, unpicked, log_a, _ = inprocess(load_tool(), monkeypatch, capsys, root, ["reset"])
+    root2 = build(tmp_path / "second")
+    code_b, kept, log_b, _ = inprocess(load_tool(), monkeypatch, capsys, root2,
+                                       ["reset", "--rst-mode", "keep"])
+    assert code_a == code_b == 0
+    assert mmio_writes(log_a) == mmio_writes(log_b)
+    assert kept["misc_before"] == "0x00020102" and kept["gfx_only_a_b"] == [True, False]
+    assert "misc_at_write" not in kept and "misc_restored" not in kept
+
+
+def test_rst_mode_clear_writes_the_bit_without_comparing_and_restores_it(tmp_path, monkeypatch, capsys):
+    """The whole-chip shape: the scope bit down, the config write, the original back."""
+    root = build(tmp_path)
+    code, report, log, _ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                     ["reset", "--rst-mode", "clear"])
+    assert code == 0, report
+    assert report["gfx_only_a_b"] == [True, False]           # unequal, so keep would have written nothing
+    assert report["misc_before"] == "0x00020102" and report["misc_at_write"] == "0x00020100"
+    assert report["gfx_only_toggled"] is False
+    data = [val for off, val in mmio_writes(log) if off == 0x204]
+    assert data[:2] == [0x00020100, 0x00020102]              # bit down for the write, then restored
+    assert report["misc_restored"] == "0x00020102" and report["misc_restore_ok"] is True
+    assert any("whole-chip" in s for s in report["steps"])
+    assert dword(dev_path(root) / "config", 0x7C) == MAGIC
+
+
+def test_rst_mode_refuses_a_value_the_tool_cannot_carry(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    hcr = load_tool()
+    monkeypatch.setattr(hcr, "time", FakeTime())
+    monkeypatch.setattr(sys, "argv", [str(TOOL), "reset", "--rst-mode", "both",
+                                      "--sysfs-root", str(root)])
+    with pytest.raises(SystemExit) as caught:
+        hcr.main()
+    assert caught.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+    assert dword(dev_path(root) / "config", 0x7C) == 0
+
+
+def test_rst_mode_refuses_a_scope_that_would_ignore_it(tmp_path):
+    """A flag carried but not acted on is worse than a refusal, so it is refused."""
+    root = build(tmp_path, "--mmio-dead")
+    config = dev_path(root) / "config"
+    code, report = tool(root, tmp_path / "o.json", "reset", "--scope", "full",
+                        "--rst-mode", "clear")
+    assert code == 2 and "do nothing" in report["refused"]
+    assert dword(config, 0x7C) == 0

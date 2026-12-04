@@ -17,7 +17,11 @@ Hardware modes (touch the card):
            skips; --force runs the write then and records forced_over. It flips
            the GFX-only bit when misc bit 1 equals fuse bit 6, writes
            the magic, polls CONFIG_MEMSIZE, and then always resets the SMC
-           and disables its clock. --scope full is amdgpu's
+           and disables its clock. --rst-mode says what happens to that scope bit
+           instead: keep is the rule just described, set and clear write bit 1 to 1
+           or 0 without comparing the fuse, and the value found before the write is
+           put back after the poll, with misc_at_write and misc_restored recorded
+           around it. --scope full is amdgpu's
            cik_asic_pci_config_reset: the magic and the poll, nothing else.
            No SMC check, no flip, no SMC halt (--smc-halt adds the halt), and
            it runs with BAR5 dead, because the write needs no MMIO and a dead
@@ -746,6 +750,10 @@ def mode_reset(a, rep):
             raise Refused("--pc-trace refused: BAR5 is not live, so the program counter cannot be "
                           "read. The config write itself needs no MMIO; ask for the trace on a card "
                           "whose path answers.")
+        if a.rst_mode != "keep" and a.scope != "gfx":
+            raise Refused("--rst-mode %s writes the SMC's scope bit, and only the gfx sequence "
+                          "touches the SMC at all: --scope full would carry the flag and do nothing "
+                          "with it. Drop one of the two." % a.rst_mode)
         if a.scope == "gfx":
             if not live:
                 raise Refused("BAR5 not live: the gfx scope reads the SMC first, as QEMU does")
@@ -755,18 +763,32 @@ def mode_reset(a, rep):
             if not live:
                 raise Refused("BAR5 not live: --quiesce is MMIO")
             quiesce(bar, rep)
+        scope_restore = None      # set when the scope bit was written, applied after the poll
         if a.scope == "gfx":
             fuse = bar.smc_rd(FUSE_IDX)
             misc = bar.smc_rd(MISC_IDX)
             a_b, b_b = bool(misc & 2), bool(fuse & 64)
-            rep["fuse"], rep["misc"], rep["gfx_only_a_b"] = hx(fuse), hx(misc), [a_b, b_b]
-            if a_b == b_b:
-                bar.wr(SMC_IND_DATA, misc ^ 2)
-                bar.rd(SMC_IND_DATA)
-                rep["gfx_only_toggled"] = True
-                step(rep, "gfx-only scope toggled (misc ^= 2)")
+            rep["fuse"], rep["misc_before"], rep["gfx_only_a_b"] = hx(fuse), hx(misc), [a_b, b_b]
+            if a.rst_mode == "keep":
+                if a_b == b_b:
+                    bar.wr(SMC_IND_DATA, misc ^ 2)
+                    bar.rd(SMC_IND_DATA)
+                    rep["gfx_only_toggled"] = True
+                    step(rep, "gfx-only scope toggled (misc ^= 2)")
+                else:
+                    step(rep, "gfx-only scope left as is (a != b)")
             else:
-                step(rep, "gfx-only scope left as is (a != b)")
+                want = misc | 2 if a.rst_mode == "set" else misc & ~2
+                bar.wr(SMC_IND_DATA, want)
+                back = bar.rd(SMC_IND_DATA)
+                rep["misc_at_write"] = hx(back)
+                rep["gfx_only_toggled"] = False
+                step(rep, "--rst-mode %s: bit 1 written to %s without comparing the fuse (misc %s "
+                          "reads %s); the config write that follows runs at %s scope"
+                     % (a.rst_mode, "1" if want & 2 else "0", hx(misc), hx(back),
+                        "GFX-only" if back & 2 else "whole-chip"))
+                if back != misc:
+                    scope_restore = misc      # returned after the poll, so the write saw it changed
         halt = not a.no_smc_halt and (a.scope == "gfx" or a.smc_halt)
         rep["smc_halt_planned"] = halt
         if a.pc_trace:
@@ -799,6 +821,13 @@ def mode_reset(a, rep):
                        "timed_out_in_ff": ff_ns is not None and ok_ns is None}
         if a.pc_trace:
             rep["trace_after_cfg"] = trace_pc(bar, POST_CFG_TRACE_MS, origin_ns=t0)
+        if scope_restore is not None:
+            bar.wr(SMC_IND_DATA, scope_restore)
+            back = bar.rd(SMC_IND_DATA)
+            rep["misc_restored"] = hx(back)
+            rep["misc_restore_ok"] = back == scope_restore
+            step(rep, "the scope bit is returned as found: misc was %s before the write and reads "
+                      "%s now" % (hx(scope_restore), hx(back)))
         live_after = record_liveness_after(bar, rep)
         if live_after:
             rep["after_cfg_reset"] = smc_state(bar)
@@ -2564,6 +2593,11 @@ def main():
     ap.add_argument("--pc-trace", action="store_true",
                     help="reset: sample the SMC program counter 5 ms before the write, 500 ms after "
                          "it, and 50 ms after the halt when one is planned (the run takes longer)")
+    ap.add_argument("--rst-mode", choices=["keep", "set", "clear"], default="keep",
+                    help="reset, gfx scope: what to do with RCU_MISC_CTRL bit 1, the scope bit. keep "
+                         "is QEMU's rule (flip it when misc bit 1 equals fuse bit 6); set and clear "
+                         "write it and do not compare the fuse. The original is written back after "
+                         "the poll")
     ap.add_argument("--fresh")
     ap.add_argument("--dirty")
     ap.add_argument("--after")
