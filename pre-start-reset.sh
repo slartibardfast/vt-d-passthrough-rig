@@ -26,6 +26,19 @@
 #
 # Usage: pre-start-reset.sh [--sysfs-root DIR] [--log FILE] [--suspend-cmd CMD]
 # Exit: 0 the boot may start, 4 the card is dead, 5 the step could not act.
+#
+# Two state classes are repaired here before anything else looks at the card, because both of them read as a
+# healthy card to a casual check and both make every boot fail.
+#
+#   Config alive, BAR dead. The BAR registers lose the values the kernel assigned (BAR0 and BAR2 high dwords,
+#   BAR5) and the function stops claiming its regions, so every read is rejected as an unsupported request.
+#   bar-check.py compares them against the resource map and restores them with decode off and on. Recorded
+#   2026-12-05, and the same signature is in the campaign's log for 2026-12-03.
+#
+#   Engine init failure with fresh scratch apart from BIOS_SCRATCH_6 bit 4. The card reads posted with clock
+#   and firmware running, the BARs agree, and every guest boot times out an engine ring test with -110, the
+#   engine moving between boots. Restoring BIOS_SCRATCH_6 to 0x20001010 followed by the full step and a boot
+#   was the rescue: recorded 2026-12-05 as I1.
 set -uo pipefail
 cd "$(dirname "$0")"
 LOG=work/evidence/pre-start-reset.jsonl
@@ -60,6 +73,10 @@ WATCH=${PRE_START_WATCH:-0}
 # step line the judge needs (call/0037), and a health boot has to avoid the stale-posting trap: the card is
 # released with smc-start if its clock is off, and no reset is written.
 BOOT_ONLY=${PRE_START_BOOT_ONLY:-0}
+# The ladder's instrument, inside the step, so a ladder row is the step's own reset: the three permitted reads for
+# the hold, a pattern test after the halt, and the line carrying both. That keeps the reviewer's rule (every boot
+# follows the full step) and the row design (the judged boot is the row's first boot) at the same time.
+RUNG=${PRE_START_RUNG:-0}
 HOLD=${PRE_START_HOLD:-fixed:250}
 COMPLETED=""
 S3_BRANCH=""""
@@ -157,6 +174,9 @@ entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": bra
                                   for w in (res.get("completion_watch") or {}).get("witnesses", [])],
          "halted_ms": halted_ms, "tool": tool, "rig_commit": commit,
          "bar_check": (lambda p: (json.load(open(p)) if os.path.exists(p) else None))(os.path.join(work, "bar-check.json")),
+         "rung": os.environ.get("PRE_START_RUNG") or "0",
+         "rung_watch": (res.get("rung_watch") if isinstance(res, dict) else None),
+         "pattern_test": (res.get("pattern_test") if isinstance(res, dict) else None),
          "boot_only": os.environ.get("PRE_START_BOOT_ONLY") or "0",
          "s3_save": s3_save()}
 os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
@@ -253,7 +273,9 @@ fi
 attempt() {   # attempt <suffix> <extra tool args...>: one mark / write / unmark cycle
   local suffix=$1; shift
   run_tool "mark$suffix" snap --mark --regs "$REGS"
-  if [ "$WATCH" = 1 ]; then
+  if [ "$RUNG" = 1 ]; then
+    run_tool "reset$suffix" reset --scope gfx --regs "$REGS" --rung-watch --hold "$HOLD" --pattern-test "$@"
+  elif [ "$WATCH" = 1 ]; then
     run_tool "reset$suffix" reset --scope gfx --regs "$REGS" --completion-watch --hold "$HOLD" "$@"
   else
     run_tool "reset$suffix" reset --scope gfx --regs "$REGS" --complete "$SENTINEL" --complete-ms "$COMPLETE_MS" "$@"

@@ -298,3 +298,18 @@ def test_boot_only_never_writes_a_reset_and_releases_a_halted_smc(tmp_path):
     cmds = [a["cmd"].split(" ")[0] for a in entry["actions"]]
     assert "reset" not in cmds, cmds
     assert "smc-start" in cmds, "a halted SMC is released before the boot, because a boot does not restart it"
+
+
+def test_the_step_can_be_the_ladder_row_itself(tmp_path):
+    """A ladder row is the step's own reset: the three permitted reads, the pattern test, and the line carrying
+    both, so the judged boot that follows is still the row's first boot."""
+    root = build(tmp_path)
+    proc, entry, _ = run_step(root, tmp_path, tag="rung",
+                              env={"PRE_START_RUNG": "1", "PRE_START_HOLD": "fixed:30"})
+    assert proc.returncode == 0, proc.stderr
+    assert entry["rung"] == "1"
+    rw = entry.get("rung_watch") or {}
+    assert rw.get("counter", {}).get("samples", 0) >= 10, rw
+    assert "pattern_test" in entry and entry["pattern_test"], entry
+    cmds = [a["cmd"] for a in entry["actions"]]
+    assert any("--rung-watch" in c for c in cmds), cmds
