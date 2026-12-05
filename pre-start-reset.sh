@@ -123,6 +123,17 @@ entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": bra
          "completed": (res.get("completion_watch") or {}).get("completed"),
          "hold": (res.get("completion_watch") or {}).get("hold"),
          "watch": os.environ.get("PRE_START_WATCH") or "0",
+         # The row carries its own witnesses. The step's reports sit in a temp dir the run does not keep,
+         # so naming the directory and copying the per-witness values is what makes the line a witness by
+         # itself: depth and timing both read out of here, with no second file to guess at.
+         "work_dir": work,
+         "first_sample_us": (res.get("completion_watch") or {}).get("first_sample_us"),
+         "witnesses_early": (res.get("completion_watch") or {}).get("witnesses_early"),
+         "completion_measured_ms": (res.get("completion_watch") or {}).get("completion_measured_ms"),
+         "completion_bound": (res.get("completion_watch") or {}).get("completion_bound"),
+         "completion_witnesses": [{k: w.get(k) for k in ("id", "name", "signal", "before", "early_ms",
+                                                         "first_change_ms", "final")}
+                                  for w in (res.get("completion_watch") or {}).get("witnesses", [])],
          "halted_ms": halted_ms, "tool": tool, "rig_commit": commit}
 os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
 with open(log, "a") as f:

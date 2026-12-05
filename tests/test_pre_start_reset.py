@@ -242,3 +242,23 @@ def test_the_watch_off_path_stays_the_sequence_the_acceptance_run_used(tmp_path)
     assert entry["branch"] == "reset"
     assert sum(1 for a in entry["actions"] if a["cmd"].startswith("reset ")) == 1
     assert entry["completion"] and entry["completion"]["period_ms"] == 1, "the one-witness poll still runs"
+
+
+def test_the_step_line_carries_its_own_witnesses(tmp_path):
+    """The line is the witness, so it has to hold the values a reader would otherwise chase into a temp dir.
+
+    The step's per-tool reports are written to a scratch directory the run does not keep. A row that
+    pointed only at those files would be a pointer into nothing the next day.
+    """
+    root = build(tmp_path)
+    proc, entry, _ = run_step(root, tmp_path, tag="witnesses",
+                              env={"PRE_START_WATCH": "1", "PRE_START_HOLD": "gated:20:120"})
+    assert proc.returncode == 0
+    assert entry["work_dir"], "the row names where its reports were written"
+    assert entry["first_sample_us"] is not None, entry
+    wits = entry["completion_witnesses"]
+    assert [w["id"] for w in wits][:2] == ["W0", "W1"], wits
+    w1 = next(w for w in wits if w["id"] == "W1")
+    assert w1["before"] == "0x5eed6f00", "the mark, read before the write, is on the line"
+    assert w1["signal"] is True, w1
+    assert entry["completion_bound"] in (True, False)
