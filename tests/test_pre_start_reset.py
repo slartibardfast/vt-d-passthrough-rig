@@ -262,3 +262,26 @@ def test_the_step_line_carries_its_own_witnesses(tmp_path):
     assert w1["before"] == "0x5eed6f00", "the mark, read before the write, is on the line"
     assert w1["signal"] is True, w1
     assert entry["completion_bound"] in (True, False)
+
+
+def test_the_step_checks_the_bar_registers_first_and_restores_them(tmp_path, monkeypatch):
+    """The step's first act is the decode check: a card whose BARs lost the kernel's assignment reads as dead."""
+    import struct
+    root = build(tmp_path)
+    dev = root / "sys/bus/pci/devices/0000:02:00.0"
+    # give the fake a resource map whose fifth line says where BAR5 belongs, and zero the register
+    (dev / "resource").write_text(
+        "0x0000000de0000000 0x0000000defffffff 0x0\n0 0 0\n0x0000000df0000000 0x0000000df07fffff 0x0\n"
+        "0 0 0\n0x000000000000d000 0x000000000000d0ff 0x0\n0x00000000efd00000 0x00000000efd3ffff 0x0\n"
+        "0x00000000efd40000 0x00000000efd5ffff 0x0\n")
+    cfg = bytearray((dev / "config").read_bytes())
+    struct.pack_into("<I", cfg, 0x24, 0x00000000)
+    (dev / "config").write_bytes(bytes(cfg))
+    proc, entry, _ = run_step(root, tmp_path, tag="barcheck")
+    assert proc.returncode == 0, proc.stderr
+    bc = entry.get("bar_check")
+    assert bc and bc["checked"] is True, bc
+    assert "BAR5" in bc["broken"], bc
+    assert bc["restored"] is True, bc
+    after = (dev / "config").read_bytes()
+    assert struct.unpack_from("<I", after, 0x24)[0] == 0xEFD00000, hex(struct.unpack_from("<I", after, 0x24)[0])

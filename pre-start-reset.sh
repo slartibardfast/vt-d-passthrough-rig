@@ -134,7 +134,8 @@ entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": bra
          "completion_witnesses": [{k: w.get(k) for k in ("id", "name", "signal", "before", "early_ms",
                                                          "first_change_ms", "final")}
                                   for w in (res.get("completion_watch") or {}).get("witnesses", [])],
-         "halted_ms": halted_ms, "tool": tool, "rig_commit": commit}
+         "halted_ms": halted_ms, "tool": tool, "rig_commit": commit,
+         "bar_check": (lambda p: (json.load(open(p)) if os.path.exists(p) else None))(os.path.join(work, "bar-check.json"))}
 os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
 with open(log, "a") as f:
     f.write(json.dumps(entry, sort_keys=True) + "\n")
@@ -143,6 +144,18 @@ print("branch=%s exit=%s before=%s after=%s" % (
 PY
   cat "$WORK/log.stderr" >&2
 }
+
+# The decode check, first, before anything reads the card. A device whose BAR registers lost the kernel's
+# assignment answers all-ones at every offset and reads as dead; bar-check compares them against the resource
+# map and puts them back, which is the rung that restored this card on 2026-12-05.
+BAR_CHECK=0
+BAR_REPORT=0
+if [ -f bar-check.py ]; then
+  bar_run() { python3 -I bar-check.py --out "$WORK/bar-check.json" "$@" > "$WORK/bar-check.txt" 2>&1; }
+  if [ -n "$SYSROOT" ]; then bar_run --sysfs-root "$SYSROOT"; else sudo python3 -I bar-check.py --out "$WORK/bar-check.json" > "$WORK/bar-check.txt" 2>&1; fi
+  BAR_CHECK=$?
+  cat "$WORK/bar-check.txt" >&2
+fi
 
 # The reading that decides everything. A dead path is refused rather than retried.
 run_tool before probe
