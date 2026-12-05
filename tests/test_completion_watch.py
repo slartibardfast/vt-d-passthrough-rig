@@ -343,3 +343,18 @@ def test_the_reset_records_its_write_to_halt_interval(tmp_path):
     assert rep.get("write_ns") is not None and rep.get("halt_ns") is not None, rep
     assert rep["halt_ns"] >= rep["write_ns"], rep
     assert rep.get("write_to_halt_us") is not None and rep["write_to_halt_us"] >= 0, rep
+
+
+def test_a_zero_hold_spans_almost_nothing_and_the_halt_follows_it(tmp_path):
+    """Z0's shape: `fixed:0` must not fall back to the poll, and the halt must follow the window directly."""
+    mod = tool_module()
+    after_pass = {0x5428: 0x40000000, 0x5438: 0x5EED0B1F, 0x30100: 0x5EED6F00}
+    bar = FakeBar(after_pass, clears_at=None)
+    args = Args()
+    args.hold = "fixed:0"
+    args.rung_watch = True
+    args.pattern_test = True
+    t0 = time.perf_counter_ns()
+    rw = mod.rung_window(bar, args, t0)
+    assert rw["span_ms"] < 5.0, rw              # no waiting, just one round
+    assert rw["counter"]["samples"] <= 2, rw

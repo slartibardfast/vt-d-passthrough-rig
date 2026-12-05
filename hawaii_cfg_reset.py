@@ -935,7 +935,13 @@ def rung_window(bar, a, t0):
     once a round. No GFX, SDMA, CP or MC register is touched, which is the rule the withdrawn instrument broke.
     """
     hold = parse_hold(a.hold) or {"mode": "fixed", "ms": a.poll_ms}
-    ms = hold.get("ms") or hold.get("timeout_ms") or a.poll_ms
+    # A zero hold is a hold: `fixed:0` asks for the halt with no waiting, and `0 or default` would silently
+    # turn it into the 250 ms poll. That is exactly the shape Z0 exists to test.
+    ms = hold.get("ms")
+    if ms is None:
+        ms = hold.get("timeout_ms")
+    if ms is None:
+        ms = a.poll_ms
     end = t0 + ms * 1_000_000
     pcs, pc_changes = [], []
     scratch_first = scratch_last = None
@@ -1411,7 +1417,9 @@ def mode_reset(a, rep):
                                  "timed_out": not cw["completed"]}
             first, ffc, ff_ns, ok_ns, n = (w0["before"] if w0 else None), cw["ffffffff_reads"], \
                 None, None, (w0["reads"] if w0 else 0)
-        else:
+        elif not a.rung_watch:
+            # The old posting poll. Skipped when the rung window ran, because the window is the wait and the
+            # halt has to follow it directly: otherwise the measured write-to-halt interval carries the poll.
             first, ffc, ff_ns, ok_ns, n = None, 0, None, None, 0
             deadline = t0 + a.poll_ms * 1_000_000
             comp = completion_init(a, a.complete) if a.complete else None
@@ -1484,6 +1492,8 @@ def mode_reset(a, rep):
             step(rep, "pattern test: %s (%s read back, restored %s)"
                  % ("returned" if rep["pattern_test"]["ok"] else "DID NOT return",
                     rep["pattern_test"]["read_back"], rep["pattern_test"]["restored"]))
+        if a.rung_watch:
+            first, ffc, ff_ns, ok_ns, n = None, 0, None, None, 0
         rep["verdict"] = {"magic_accepted_by_raw_path": rep["cfg_write_ret"] == 4,
                           "ffffffff_window_seen": ffc > 0,
                           "mmio_live_after": live_after,
