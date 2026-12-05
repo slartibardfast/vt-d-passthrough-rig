@@ -56,6 +56,10 @@ COMPLETE_MS=${PRE_START_COMPLETE_MS:-2000}
 # Brief v4's two window modes, and the switch that turns the witness loop on at all. Off, the sequence is
 # the one the acceptance run used, so an older row stays reproducible.
 WATCH=${PRE_START_WATCH:-0}
+# Boot-only: a boot that must not write. A ladder row's judged boot has to be its first boot and still carry the
+# step line the judge needs (call/0037), and a health boot has to avoid the stale-posting trap: the card is
+# released with smc-start if its clock is off, and no reset is written.
+BOOT_ONLY=${PRE_START_BOOT_ONLY:-0}
 HOLD=${PRE_START_HOLD:-fixed:250}
 COMPLETED=""
 S3_BRANCH=""""
@@ -102,6 +106,23 @@ def state(rep):
         out[k] = rep.get(k, smc.get(k))
     return out
 
+def s3_save():
+    """The fresh save taken before a suspend, or None when no suspend ran.
+
+    A change in the BAR registers across a resume is what a corrupt save looks like; a change with no power
+    event is what a device-side write looks like. The timestamp and the runtime status are the attribution.
+    """
+    if not os.environ.get("S3_SAVED_AT"):
+        return None
+    def load(name):
+        path = os.path.join(work, name)
+        return json.load(open(path)) if os.path.exists(path) else None
+    return {"at": os.environ.get("S3_SAVED_AT"),
+            "runtime_before": os.environ.get("S3_RUNTIME_BEFORE"),
+            "runtime_after": os.environ.get("S3_RUNTIME_AFTER"),
+            "bars_before": load("s3-bars-before.json"), "bars_after": load("s3-bars-after.json")}
+
+
 before = read("before.json")
 res = read("reset.json")
 after = read("after.json") if os.path.exists(os.path.join(work, "after.json")) else before
@@ -135,7 +156,9 @@ entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": bra
                                                          "first_change_ms", "final")}
                                   for w in (res.get("completion_watch") or {}).get("witnesses", [])],
          "halted_ms": halted_ms, "tool": tool, "rig_commit": commit,
-         "bar_check": (lambda p: (json.load(open(p)) if os.path.exists(p) else None))(os.path.join(work, "bar-check.json"))}
+         "bar_check": (lambda p: (json.load(open(p)) if os.path.exists(p) else None))(os.path.join(work, "bar-check.json")),
+         "boot_only": os.environ.get("PRE_START_BOOT_ONLY") or "0",
+         "s3_save": s3_save()}
 os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
 with open(log, "a") as f:
     f.write(json.dumps(entry, sort_keys=True) + "\n")
@@ -176,14 +199,39 @@ FIRMWARE=$(field "$REPORT" smc_firmware)
 
 do_s3() {
   local code=0
+  # A fresh save before the suspend: the BAR registers and the runtime power state, with the time, so a change
+  # after the resume can be attributed to the save rather than to a device-side write.
+  S3_SAVED_AT=$(date -u +%FT%TZ)
+  S3_RUNTIME_BEFORE=$(cat /sys/bus/pci/devices/0000:02:00.0/power/runtime_status 2>/dev/null)
+  export S3_SAVED_AT S3_RUNTIME_BEFORE
+  if [ -f bar-check.py ]; then
+    sudo python3 -I bar-check.py --dry-run --out "$WORK/s3-bars-before.json" >/dev/null 2>&1 || true
+  fi
   bash -c "$SUSPEND" >/dev/null 2>&1 || code=$?
   printf 'rtcwake -m mem -s 20\t%s\n' "$code" >> "$ACTIONS"
   [ "$code" -eq 0 ] || { finish s3-failed 5; exit 5; }
+  S3_RUNTIME_AFTER=$(cat /sys/bus/pci/devices/0000:02:00.0/power/runtime_status 2>/dev/null)
+  export S3_RUNTIME_AFTER
+  if [ -f bar-check.py ]; then
+    sudo python3 -I bar-check.py --dry-run --out "$WORK/s3-bars-after.json" >/dev/null 2>&1 || true
+  fi
   run_tool after probe
   if [ "$CODE" -ne 0 ]; then finish dead-card 4; exit 4; fi
   finish "${S3_BRANCH:-s3}" 0
   exit 0
 }
+
+if [ "$BOOT_ONLY" = 1 ]; then
+  if [ "$CLOCK" != "True" ]; then
+    # A boot does not restart a halted SMC; the first ladder run learned that the expensive way.
+    run_tool release smc-start
+    [ "$CODE" -eq 0 ] || { finish release-failed 5; exit 5; }
+    run_tool released probe
+    [ "$CODE" -eq 0 ] || { finish release-probe-failed 5; exit 5; }
+  fi
+  finish boot 0
+  exit 0
+fi
 
 # An unposted card boots directly (call/0038): the post-S3 boots and every cold first boot in the record
 # passed without a host write, and W2b showed the suspend is what did not post the card, the boot was.

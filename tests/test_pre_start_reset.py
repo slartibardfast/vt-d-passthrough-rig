@@ -285,3 +285,16 @@ def test_the_step_checks_the_bar_registers_first_and_restores_them(tmp_path, mon
     assert bc["restored"] is True, bc
     after = (dev / "config").read_bytes()
     assert struct.unpack_from("<I", after, 0x24)[0] == 0xEFD00000, hex(struct.unpack_from("<I", after, 0x24)[0])
+
+
+def test_boot_only_never_writes_a_reset_and_releases_a_halted_smc(tmp_path):
+    """A row's judged boot must be its first boot and still carry a witness, so boot-only releases and probes."""
+    root = build(tmp_path, "--smc-stopped")
+    proc, entry, suspended = run_step(root, tmp_path, tag="bootonly",
+                                      env={"PRE_START_BOOT_ONLY": "1"})
+    assert proc.returncode == 0, suspended
+    assert entry["branch"] == "boot"
+    assert entry["boot_only"] == "1"
+    cmds = [a["cmd"].split(" ")[0] for a in entry["actions"]]
+    assert "reset" not in cmds, cmds
+    assert "smc-start" in cmds, "a halted SMC is released before the boot, because a boot does not restart it"
