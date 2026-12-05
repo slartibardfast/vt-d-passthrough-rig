@@ -332,3 +332,14 @@ def test_the_rung_window_reads_only_the_three_permitted_registers(tmp_path):
     rep = {}
     mod.pattern_test(bar, rep)
     assert rep["pattern_test"]["ok"] is True and rep["pattern_test"]["restored_ok"] is True, rep
+
+
+def test_the_reset_records_its_write_to_halt_interval(tmp_path):
+    """The interval the quirk's mechanism turns on has to come from the tool's own clock, not a file's mtime."""
+    root = build(tmp_path)
+    armed(root, tmp_path)
+    proc, rep = run_tool(root, tmp_path / "halt.json", "reset", "--scope", "gfx", "--regs", str(REGS))
+    assert proc.returncode == 0, rep
+    assert rep.get("write_ns") is not None and rep.get("halt_ns") is not None, rep
+    assert rep["halt_ns"] >= rep["write_ns"], rep
+    assert rep.get("write_to_halt_us") is not None and rep["write_to_halt_us"] >= 0, rep

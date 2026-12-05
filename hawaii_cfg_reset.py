@@ -1467,6 +1467,11 @@ def mode_reset(a, rep):
                                            "left nothing to halt")
             elif live_after:
                 t_halt = time.perf_counter_ns()
+                # The reviewer's measure: the interval from the write to the halt, in the tool's own clock. At a
+                # zero hold it is the number the quirk's mechanism turns on; at any other hold it includes it.
+                rep["write_ns"] = t0
+                rep["halt_ns"] = t_halt
+                rep["write_to_halt_us"] = round((t_halt - t0) / 1e3, 1)
                 smc_halt(bar)
                 step(rep, "SMC reset and clock disable")
                 rep["after_smc_halt"] = smc_state(bar)
