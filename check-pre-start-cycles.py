@@ -54,6 +54,26 @@ def check(rows, steps, expect):
         if ffff not in ("0", ""):
             problems.append("cycle %s: %s config ffff reads" % (cycle, ffff))
         if branch in ACTING:
+            if str(step.get("watch")) == "1":
+                # Brief v4's rule: the step boots on a completion the witnesses established, so a row that
+                # ran the watch has to carry the answer the watch gave, and it has to be the passing one.
+                if step.get("completed") is not True:
+                    problems.append("cycle %s: the watch ran and did not report a completed reset (completed=%s)"
+                                    % (cycle, step.get("completed")))
+                got = step.get("witnesses_completed")
+                want = step.get("witnesses_with_signal")
+                if not got or got != want:
+                    problems.append("cycle %s: %s of %s signal witnesses completed" % (cycle, got, want))
+                if not step.get("completion_witnesses"):
+                    problems.append("cycle %s: the watch ran and the line carries no witness values" % cycle)
+                else:
+                    live = [w for w in step["completion_witnesses"]
+                            if w.get("id") != "W0" and w.get("signal")
+                            and w.get("before") == w.get("final")]
+                    if live:
+                        problems.append("cycle %s: %s signal witness(es) still on their pre-write value at "
+                                        "window end (%s)" % (cycle, len(live),
+                                                             ",".join(w["id"] for w in live)))
             comp = step.get("completion")
             if not comp:
                 problems.append("cycle %s: an acting branch with no completion sample recorded" % cycle)
