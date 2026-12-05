@@ -334,6 +334,7 @@ def test_a_rung_reads_the_wide_tier_before_the_write(tmp_path):
     snaps = tmp_path / "snaps"
     proc, entry, _ = run_step(root, tmp_path, tag="tier2",
                               env={"PRE_START_RUNG": "1", "PRE_START_HOLD": "fixed:20",
+                                   "PRE_START_REGS": str(RIG / "regs-hawaii.json"),
                                    "PRE_START_SNAP_DIR": str(snaps)})
     assert proc.returncode == 0, proc.stderr
     import json as _json
