@@ -18,7 +18,13 @@
 #   - a channel that is the golden, because a variant that shares its mutable artifact with
 #     read-only state is not a variant;
 #   - a raw disk as the golden, because a qcow2 overlay cannot back onto a raw file, and a
-#     runner that "helpfully" converted one would be silently making a second golden.
+#     runner that "helpfully" converted one would be silently making a second golden;
+#   - a boot the pre-start step refuses, or one whose step line it cannot find, because a card of
+#     unknown state turns the run into a measurement of whatever the launch before it left
+#     (call/0031, call/0037). Every boot this loop takes is a stepped boot; there is no flag to
+#     skip the step, and `--dry-run` only prints that the step would run;
+#   - a boot the host cannot take off huge pages, because THP-backed guest RAM gets PTEs this
+#     VT-d revision rejects, and the reason-0x0c faults that follow read as a wedge (call/0022).
 #
 # It never names a QEMU command line of its own. The plan it prints comes from run-driver.sh
 # with PRINT_ONLY=1, so a dry run cannot drift from a real boot, and the boot itself goes
@@ -30,6 +36,8 @@
 #                          [--display-dll FILE] [--dest DIR] [--force]
 #                          [--prepare-only] [--dry-run]
 #        run-experiment.sh --list-evidence <mounted-system-volume>
+#
+# Exit: 0 the run is recorded, 2 a guard or a bad argument refused it, 4 the card refused the boot.
 #
 # --hold is how a run ends. Nothing inside the guest closes it: the driver-install batch on
 # the channel REBOOTS, so a runner that waited for a self-shutdown would wait until its
@@ -310,6 +318,8 @@ if [ -n "$DRY" ]; then
     "$(basename "$DISPLAY_DLL")"
   [ -z "$CLASS_BINDING" ] || printf 'plan: the class node on the overlay volume is bound from %s\n' \
     "$(basename "$CLASS_BINDING")"
+  printf 'plan: the pre-start step puts the card in a known state, and its line is copied into run.json\n'
+  printf 'plan: guest memory is kept off huge pages for the boot, and the policy is restored after\n'
   printf 'plan: the run is held %ss, then closed through the monitor, so the hives flush\n' "$HOLD"
   printf 'plan: evidence is read back from a read-only nbd attachment with its timestamps\n'
   printf 'dry run: prepared and planned, and no QEMU was started\n'
@@ -362,6 +372,81 @@ if [ -z "$NO_BOOTLOG" ] || [ -n "$DISPLAY_DLL" ] || [ -n "$CLASS_BINDING" ]; the
       "class_binding_sha256=$(sha256sum "$CLASS_BINDING" | cut -d' ' -f1)"
   fi
 fi
+
+# The launcher's pre-start step (call/0035): the host acts on the card before QEMU is given it,
+# because no in-guest path to a reset exists and VFIO drops the one the PCI core would try
+# (call/0031). It runs past the guards and past prepare, so a run it refuses still names its own
+# directory, and it finishes before anything holds the device. Its exit code is the whole verdict
+# the loop needs, since the step owns the branch table: 0 the boot may start, 4 the card is dead,
+# 5 the step could not act. The loop does not re-read the branch. That judgment belongs to the
+# judge, and a second copy of a rule in a second script is how the two come to disagree.
+STEP_LOG="$RIG/work/evidence/pre-start-reset.jsonl"
+STEP_BEFORE=$(wc -l < "$STEP_LOG" 2>/dev/null || printf '0')
+"$RIG/pre-start-reset.sh" --log "$STEP_LOG"
+STEP_CODE=$?
+[ "$STEP_CODE" -eq 0 ] || {
+  printf 'the pre-start step refused the boot (exit %d), so nothing was started: the card state is unknown\n' "$STEP_CODE" >&2
+  printf 'its own reason is in the last line of %s; clear the card and re-run this command\n' "$STEP_LOG" >&2
+  exit 4
+}
+# The step appends exactly one line per launch, so the line after the count taken above is this
+# launch's witness (call/0037). Carrying it into the run record is what keeps a stepped boot and
+# a boot on carried state from being read as one another, and what lets a later reader name the
+# branch, the actions and the card state a verdict rests on without the campaign log in hand.
+python3 - "$STEP_LOG" "$STEP_BEFORE" "$RUN_JSON" <<'PY'
+import hashlib, json, os, sys
+log, before, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+try:
+    lines = open(log, errors="replace").read().splitlines()
+except OSError:
+    raise SystemExit("no step log at %s" % log)
+if before >= len(lines):
+    raise SystemExit("the step log %s holds %d line(s); line %d would be this launch's"
+                     % (log, len(lines), before + 1))
+line = lines[before]
+try:
+    witness = json.loads(line)
+except ValueError:
+    raise SystemExit("step line %d of %s is not JSON" % (before + 1, log))
+data = json.load(open(out))
+data["pre_start_reset"] = witness
+data["pre_start_reset_sha256"] = hashlib.sha256(line.encode("utf-8", "replace")).hexdigest()
+data["pre_start_reset_log"] = os.path.abspath(log)
+json.dump(data, open(out, "w"), indent=2, sort_keys=True)
+print("step: branch %s, line %d of %s" % (witness.get("branch"), before + 1, log))
+PY
+WITNESS_CODE=$?
+[ "$WITNESS_CODE" -eq 0 ] || {
+  printf 'the step exited 0 but left no witness line, so this boot cannot be bound to a card state; nothing was started\n' >&2
+  printf 'read its failure by running the step alone: %s/pre-start-reset.sh --log %s\n' "$RIG" "$STEP_LOG" >&2
+  exit 4
+}
+
+# Guest memory must not be huge-page-backed while this VM runs: this host's VT-d rejects the
+# VFIO domain PTEs built for THP-backed RAM as reason 0x0c, non-zero reserved fields, and the
+# dropped DMA reads look like a wedged engine (call/0022). The policy is set for the boot and
+# restored on every exit path, and a policy the loop cannot set stops the boot instead of
+# confounding it.
+THP=/sys/kernel/mm/transparent_hugepage/enabled
+THP_SAVED=$(sed -E 's/.*\[([a-z]+)\].*/\1/' "$THP" 2>/dev/null || echo unknown)
+if [ "$THP_SAVED" != never ] && [ -w "$THP" ]; then
+  printf 'never\n' > "$THP" && printf 'thp: saved=%s set=never\n' "$THP_SAVED"
+  trap 'printf "%s\n" "$THP_SAVED" > "$THP" 2>/dev/null || true' EXIT
+elif [ "$THP_SAVED" != never ]; then
+  sudo sh -c "printf 'never\n' > $THP" && printf 'thp: saved=%s set=never (sudo)\n' "$THP_SAVED"
+  # echo piped through tee: an earlier form put printf escapes inside this single-quoted
+  # string, where the shell strips them before printf runs, so the restore wrote garbage.
+  trap 'echo "$THP_SAVED" | sudo tee "$THP" >/dev/null || true' EXIT
+else
+  printf 'thp: already never, restoring afterwards is skipped\n'
+fi
+if [ "$(sed -E 's/.*\[([a-z]+)\].*/\1/' "$THP" 2>/dev/null || echo unknown)" != never ]; then
+  printf 'guest memory would be huge-page-backed: %s reads %s, and this VT-d rejects those PTEs (call/0022)\n' \
+    "$THP" "$(cat "$THP" 2>/dev/null || printf 'unreadable')" >&2
+  printf 'set it by hand and re-run: echo never | sudo tee %s\n' "$THP" >&2
+  exit 4
+fi
+amend "thp_before=$THP_SAVED" "thp_set=never"
 
 KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
   KDC_MODULES="$RUN/modules.txt" KDC_CATCHES="$COLLECTOR_CATCHES" \

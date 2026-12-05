@@ -13,6 +13,7 @@ second: the volatile video device map must be written by the guest during the ru
 no offline read of an overlay can supply a key that never existed on disk.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -314,3 +315,126 @@ def test_a_relative_golden_still_yields_an_overlay_that_backs_onto_it(tmp_path):
     info = json.loads(subprocess.run(["qemu-img", "info", "--output=json", str(overlay)],
                                      capture_output=True, text=True, check=True).stdout)
     assert Path(info["backing-filename"]).resolve() == golden.resolve(), info
+
+
+# --- the pre-start reset step and the huge-page policy (plan/0007#wire-the-reset-step-into-the-experiment-loop)
+#
+# The XP loop carries neither of the two host conditions the Linux reference boots under: the step
+# that puts the card in a known state before QEMU is given it (call/0035), and the clause that keeps
+# guest memory off huge pages for the boot (call/0022). Without them a boot changes the driver and
+# the card state together, and its journal carries reason-0x0c PTE rejections that read as a wedge.
+#
+# Checks on the script's text rather than its behaviour are the ones about order, and they are the
+# rig's standing answer for a property no offline test can observe: the real step writes to the card
+# and may suspend the host, and no test may start a QEMU. Everything with a separable body is run.
+
+STEP_CALL = '"$RIG/pre-start-reset.sh"'
+BOOT_CALL = '"$RIG/start-boot-detached.sh"'
+
+
+def _after(source, needle):
+    """`source` from the first occurrence of `needle` onward."""
+    return source[source.index(needle):]
+
+
+def _witness_block():
+    """The python that copies the step's line into the run record, taken from the loop's own text."""
+    tail = _after((ROOT / "run-experiment.sh").read_text(), STEP_CALL)
+    match = re.search(r"<<'PY'\n(.*?)\nPY", tail, re.S)
+    assert match, "no python block after the step call to copy the witness"
+    return match.group(1)
+
+
+def _run_witness_block(tmp_path, lines, before, record):
+    """Drive the block against a fake step log and a fake run record."""
+    log = tmp_path / "pre-start-reset.jsonl"
+    log.write_text("".join(l + "\n" for l in lines))
+    out = tmp_path / "run.json"
+    out.write_text(json.dumps(record))
+    body = tmp_path / "witness.py"
+    body.write_text(_witness_block())
+    return subprocess.run([sys.executable, str(body), str(log), str(before), str(out)],
+                          capture_output=True, text=True), log, out
+
+
+def test_the_loop_runs_the_step_after_the_guards_and_before_the_boot():
+    """The step must act while nothing holds the device, and must finish before QEMU is given it."""
+    src = (ROOT / "run-experiment.sh").read_text()
+    guards = src.index('guest-running.sh" check')
+    collector = src.index('kdc-running.sh" check')
+    prepared = src.index("prepare || {")
+    step = src.index(STEP_CALL)
+    boot = src.index(BOOT_CALL)
+    assert guards < step, "the step must not act on a card a running guest already holds"
+    assert collector < step, "a live collector means this boot is not the rig's only one"
+    assert prepared < step, "a run that the step refuses should still have named its run directory"
+    assert step < boot, "the step must finish before QEMU is handed the device"
+
+
+def test_the_loop_refuses_the_boot_when_the_step_refuses():
+    """A non-zero step exit stops the launch: the card state is unknown, so the boot proves nothing."""
+    between = _after((ROOT / "run-experiment.sh").read_text(), STEP_CALL)
+    between = between[: between.index(BOOT_CALL)]
+    assert re.search(r"STEP_CODE=\$[\?{]", between), "the step's exit code must be captured"
+    refusal = re.search(r'\[ "\$STEP_CODE" -eq 0 \] \|\| \{.*?exit (\d+);?\s*\}', between, re.S)
+    assert refusal, "the step's refusal must exit the run before the launcher is reached"
+    assert int(refusal.group(1)) != 0, "a refused boot cannot exit clean"
+    assert "refused" in between.lower()
+
+
+def test_the_run_record_carries_the_step_line_and_its_digest(tmp_path):
+    """The line is chosen by position, since the step appends exactly one per launch (call/0037)."""
+    earlier = json.dumps({"branch": "reset", "actions": [{"cmd": "reset --scope gfx"}]})
+    mine = json.dumps({"branch": "release-reset", "actions": [{"cmd": "smc-start"},
+                                                              {"cmd": "reset --scope gfx"}]})
+    proc, log, out = _run_witness_block(tmp_path, [earlier, mine], 1, {"outcome": "prepared"})
+    assert proc.returncode == 0, proc.stderr
+    record = json.loads(out.read_text())
+    assert record["pre_start_reset"] == json.loads(mine)
+    assert record["pre_start_reset_sha256"] == hashlib.sha256(mine.encode()).hexdigest()
+    assert record["pre_start_reset_log"] == str(log)
+    assert record["outcome"] == "prepared", "the record's own fields survive the copy"
+    assert "release-reset" in proc.stdout, "the loop prints the branch it is booting on"
+
+
+def test_a_missing_step_line_refuses_before_anything_is_recorded(tmp_path):
+    """A witness that cannot be found is a refusal, and the run record must not claim one anyway."""
+    record = {"outcome": "prepared"}
+    proc, _, out = _run_witness_block(tmp_path, ['{"branch": "reset"}'], 4, record)
+    assert proc.returncode != 0, "a step that exited clean without its line has not witnessed anything"
+    assert "line 5" in proc.stderr, proc.stderr
+    assert json.loads(out.read_text()) == record, "a refused witness must leave the record untouched"
+
+
+def test_a_step_line_that_is_not_json_is_refused(tmp_path):
+    """Half a line means the step died mid-write; the run must not inherit it as a witness."""
+    proc, _, out = _run_witness_block(tmp_path, ['{"branch": "reset"'], 0, {"outcome": "prepared"})
+    assert proc.returncode != 0
+    assert "not JSON" in proc.stderr, proc.stderr
+
+
+def test_the_loop_restores_the_huge_page_policy_on_exit(tmp_path):
+    """Both branches' EXIT trap writes back the saved value; the sudo branch once wrote garbage."""
+    src = (ROOT / "run-experiment.sh").read_text()
+    for marker, expected in (("set=never (sudo)", "always"), (r"set=never\n", "madvise")):
+        match = re.compile(r"trap '([^']+)' EXIT").search(src, src.index(marker))
+        assert match, "no EXIT trap after: " + marker
+        target = tmp_path / ("enabled-%s" % expected)
+        target.write_text("never\n")
+        script = 'sudo() { "$@"; }; THP_SAVED=%s; THP=%s; %s' % (expected, target, match.group(1))
+        subprocess.run(["bash", "-c", script], check=True)
+        assert target.read_text() == expected + "\n", marker
+
+
+def test_the_dry_run_announces_the_step_and_the_huge_page_policy(golden_dir, tmp_path):
+    """A dry run must print what a real boot will do to the card and to the host's policy."""
+    out, manifest, _, _, _ = golden_dir
+    channel = tmp_path / "gpudrv.img"
+    synthetic_raw(channel, signature=0x0000aaaa, partition_sectors=2048, size=1 << 16)
+    r = run([ROOT / "run-experiment.sh", "--golden", manifest["golden"], "--channel", channel,
+             "--name", "stepped", "--runs", tmp_path / "runs", "--dry-run"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    plan = r.stdout.lower()
+    assert "pre-start" in plan and "step" in plan, r.stdout
+    assert "huge page" in plan or "hugepage" in plan, r.stdout
+    assert "restor" in plan, "the policy is set for the boot, not left set"
