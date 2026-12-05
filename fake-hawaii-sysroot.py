@@ -7,7 +7,7 @@ exercised on the card.
 Usage: fake-hawaii-sysroot.py DEST [options]
 
 The tree holds one Hawaii at 0000:02:00.0 the way the live card presents after
-a cold boot: config identity 1002:67b0, COMMAND 0x0140, reset_method bus, the
+a cold boot: config identity 1002:67b0, COMMAND 0x0142 (memory decode on), reset_method bus, the
 vfio-pci driver link, IOMMU group 17, an empty vfio-dev directory, an empty
 proc directory, and a 256 KB resource5 file. Power control reads on and the
 power state D0, because a static file cannot model the D3hot to D0 transition
@@ -73,7 +73,9 @@ def build(dest, smc_stopped=False, toggle=False, mmio_dead=False, unposted=False
     ident = b"\xff\xff" if card_gone else b"\x02\x10"
     cfg[0:2] = ident
     cfg[2:4] = ident if card_gone else b"\xb0\x67"
-    struct.pack_into("<H", cfg, hcr.PCI_COMMAND, 0x0140)
+    # Memory decode is on in the default fixture, because a BAR read needs it: without it every read is
+    # all-ones, which the tool now refuses by name rather than reporting as a dead card.
+    struct.pack_into("<H", cfg, hcr.PCI_COMMAND, 0x0142)
     (dev / "config").write_bytes(bytes(cfg))
     (dev / "power").mkdir()
     (dev / "power/control").write_text("on\n")

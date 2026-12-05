@@ -57,8 +57,8 @@ def put(path, off, val):
 
 
 def assert_command_restored(config):
-    """The tool leaves COMMAND as it found it: 0x0140 in the fake tree."""
-    assert struct.unpack_from("<H", config.read_bytes(), 4)[0] == 0x0140
+    """The tool leaves COMMAND as it found it: 0x0142 in the fake tree, memory decode on."""
+    assert struct.unpack_from("<H", config.read_bytes(), 4)[0] == 0x0142
 
 
 class FakeTime:
@@ -392,7 +392,7 @@ def test_full_scope_refuses_a_dead_card_whose_scope_cannot_be_read(tmp_path, mon
                                      ["reset", "--scope", "full"])
     assert code == 2 and "scope" in report["refused"]
     assert report["scope_at_write"] == "dead-index"
-    assert [e for e in log if e[0] == "config"] == [("config", 4, 0x0002), ("config", 4, 0x0140)]
+    assert [e for e in log if e[0] == "config"] == [("config", 4, 0x0002), ("config", 4, 0x0142)]
     assert dword(config, 0x7C) == 0
     assert mmio_writes(log) == [(0x200, hcr.FUSE_IDX), (0x200, hcr.MISC_IDX)]
 
@@ -1250,3 +1250,35 @@ def test_allow_clock_off_is_refused_outside_x1n_s_shape(tmp_path):
         assert ("row only" in report["refused"]
                 or "no scope or clock control" in report["refused"]), (argv, report)
         assert dword(dev_path(root) / "config", 0x7C) == 0
+
+
+def test_a_disabled_device_is_refused_by_name_and_not_called_dead(tmp_path):
+    """An undecoded BAR reads all-ones, which is this campaign's dead-card signature.
+
+    On 2026-12-05 a lost host-side enable reference made the BAR answer 0xffffffff, and the reading was taken
+    for a dead card. The two states must not look alike, so the refusal names the state and the three commands
+    that clear it: a message that says only "dead" invites a power cycle for a host problem.
+    """
+    hcr = _tool_module()
+    resource = tmp_path / "0000:02:00.0" / "resource5"
+    resource.parent.mkdir(parents=True)
+    resource.write_bytes(b"\x00" * 64)
+    config = resource.parent / "config"
+    config.write_bytes(b"\x02\x10\xb0\x67" + b"\x40\x01" + b"\x00" * 58)   # memory decode clear
+    with pytest.raises(hcr.Refused) as exc:
+        hcr.require_memory_decode(str(resource))
+    msg = str(exc.value)
+    assert "does not decode memory cycles" in msg, msg
+    assert "not a dead card" in msg, msg
+    assert "echo 1 > /sys/bus/pci/devices/0000:02:00.0/enable" in msg, msg
+    assert "vfio-pci/unbind" in msg and "vfio-pci/bind" in msg, msg
+
+    config.write_bytes(b"\x02\x10\xb0\x67" + b"\x42\x01" + b"\x00" * 58)   # memory decode on
+    hcr.require_memory_decode(str(resource))      # no raise
+
+
+def _tool_module():
+    spec = importlib.util.spec_from_file_location("hawaii_cfg_reset", str(TOOL))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod

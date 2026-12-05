@@ -329,8 +329,40 @@ class Dev:
             os.close(fd)
 
 
+# A BAR read while the device is not decoding memory cycles returns 0xffffffff at every offset, which is
+# the same picture a dead card gives. On 2026-12-05 that cost a session: vfio's reset recovery dropped the
+# enable reference, the host read an undecoded BAR, and the readings were taken for a dead device while the
+# only wrong thing was the host's own state. The remedy is three commands and it needs the device's driver
+# unbound, so it is spelled out rather than summarised.
+DECODE_REMEDY = """the device does not decode memory cycles, so BAR reads return 0xffffffff at every offset.
+That is the disabled state, not a dead card. Restore it with these three commands:
+  echo {bdf} > /sys/bus/pci/drivers/vfio-pci/unbind
+  echo 1 > /sys/bus/pci/devices/{bdf}/enable
+  echo {bdf} > /sys/bus/pci/drivers/vfio-pci/bind
+Then read the device again, and check `cat /sys/bus/pci/devices/{bdf}/enable` reads a positive count."""
+
+
+def require_memory_decode(resource_path):
+    """Refuse to read a BAR the device is not decoding, naming the state and the commands that clear it.
+
+    Reads of an undecoded BAR are all-ones, and all-ones is this campaign's dead-card signature, so the two
+    must not be allowed to look alike. The config file next to the resource carries the command register;
+    when it cannot be read the check stands down rather than refusing a device it cannot judge.
+    """
+    dev_dir = os.path.dirname(resource_path)
+    try:
+        with open(os.path.join(dev_dir, "config"), "rb") as f:
+            header = f.read(6)
+        cmd = int.from_bytes(header[4:6], "little")
+    except OSError:
+        return
+    if not cmd & 0x2:
+        raise Refused(DECODE_REMEDY.format(bdf=os.path.basename(dev_dir)))
+
+
 class Bar:
     def __init__(self, path):
+        require_memory_decode(path)
         self.size = os.path.getsize(path)
         self.fd = os.open(path, os.O_RDWR | os.O_SYNC)
         self.mm = mmap.mmap(self.fd, self.size, mmap.MAP_SHARED,
@@ -799,6 +831,14 @@ def run_hw(a, rep, body):
         if rep["power_state_active"] not in (None, "D0"):
             raise Refused("device not in D0 after power/control=on")
         dev.cfg_write(PCI_COMMAND, 2, PCI_COMMAND_MEMORY)
+        # The enable write is not always taken: on 2026-12-05 vfio held the device's enable reference and the
+        # write left memory decode clear, so every read returned all-ones and the card was reported dead.
+        # Read the register back and refuse by name, because all-ones here means "disabled", not "dead".
+        cmd = dev.cfg(PCI_COMMAND, 2)
+        if not cmd & PCI_COMMAND_MEMORY:
+            raise Refused(DECODE_REMEDY.format(bdf=os.path.basename(dev.path))
+                          + "\nThe enable write this tool makes was not taken; the command register still "
+                            "reads 0x%04x." % cmd)
         bar = Bar(os.path.join(dev.path, "resource5"))
         rep["bar5_size"] = hex(bar.size)
         rep.update(liveness(bar))
