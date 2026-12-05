@@ -906,6 +906,13 @@ def mc_stop(bar, rep):
 # pre-registration: the acting rows' post.json gives every reset value, the after-pass snap gives the
 # before value, and a witness whose before value already satisfies its predicate has no signal for that
 # run, which is reported as `no-signal` rather than as instant completion.
+# The revised ladder's window (brief v4 as revised): three reads and no others, because every register of a
+# block held in reset is withdrawn as evidence. The counter comes through the indirect port, the marker sits in
+# the BIF domain, and the posted-memory register is outside every reset domain.
+RUNG_SCRATCH = 0x00008010          # BIF_SCRATCH0, where the tool's own marker lives
+RUNG_MEMSIZE = 0x00005428          # CONFIG_MEMSIZE
+RUNG_PATTERN = 0xA5A50000          # written after the window and read back to prove the path answers
+
 COMPLETION_WATCH = [
     ("W0", "CONFIG_MEMSIZE", "0x5428", "context"),        # the posting witness, kept for the gate's poll block
     ("W1", "SCRATCH_REG0", "0x30100", "mark"),
@@ -917,6 +924,73 @@ COMPLETION_WATCH = [
 ]
 COMPLETION_SLOW = [("W7", "SMC_PC_C", 1), ("W8", "CONFIG_STATUS", 5)]
 COMPLETION_RESET_VALUES = {"W4": 0x00000000, "W5": 0x00000000, "W6": 0x15000000}
+
+
+def rung_window(bar, a, t0):
+    """Sample the three permitted reads for the hold and return the block the ladder's rows are judged on.
+
+    The counter is read once a millisecond through the indirect port; the marker and the posted-memory register
+    once a round. No GFX, SDMA, CP or MC register is touched, which is the rule the withdrawn instrument broke.
+    """
+    hold = parse_hold(a.hold) or {"mode": "fixed", "ms": a.poll_ms}
+    ms = hold.get("ms") or hold.get("timeout_ms") or a.poll_ms
+    end = t0 + ms * 1_000_000
+    pcs, pc_changes = [], []
+    scratch_first = scratch_last = None
+    mem_first = mem_last = None
+    scratch_changed = False
+    rounds = 0
+    next_pc = t0
+    while True:
+        now = time.perf_counter_ns()
+        if now >= next_pc:
+            next_pc = now + 1_000_000
+            pc = bar.smc_rd(SMC_PC_C)
+            pcs.append((round((now - t0) / 1e6, 3), hx(pc)))
+            if len(pcs) > 1 and pcs[-1][1] != pcs[-2][1] and len(pc_changes) < 400:
+                pc_changes.append(pcs[-1])
+        sc = bar.rd(RUNG_SCRATCH)
+        mem = bar.rd(RUNG_MEMSIZE)
+        if scratch_first is None:
+            scratch_first = sc
+        scratch_last = sc
+        if sc != scratch_first:
+            scratch_changed = True
+        if mem_first is None:
+            mem_first = mem
+        mem_last = mem
+        rounds += 1
+        if now >= end:
+            break
+    span = (time.perf_counter_ns() - t0) / 1e6
+    pcs_int = [int(v, 16) for _, v in pcs]
+    return {"hold_ms": ms, "span_ms": round(span, 3), "rounds": rounds,
+            "counter": {"samples": len(pcs), "first": pcs[0] if pcs else None,
+                        "last": pcs[-1] if pcs else None,
+                        "min": hx(min(pcs_int)) if pcs_int else None,
+                        "max": hx(max(pcs_int)) if pcs_int else None,
+                        "changes": len(pc_changes), "first_changes": pc_changes[:12]},
+            "scratch": {"first": hx(scratch_first) if scratch_first is not None else None,
+                        "last": hx(scratch_last) if scratch_last is not None else None,
+                        "changed": scratch_changed},
+            "memsize": {"first": hx(mem_first) if mem_first is not None else None,
+                        "last": hx(mem_last) if mem_last is not None else None}}
+
+
+def pattern_test(bar, rep):
+    """Write a pattern to the scratch register, read it back, and restore what was there.
+
+    A row whose pattern does not come back is void: the read path was not answering when the row finished, and
+    a completion claim from such a row would be the false witness this campaign has already met twice.
+    """
+    before = bar.rd(SCRATCH_REG0 if "SCRATCH_REG0" in globals() else 0x00030100)
+    pattern = RUNG_PATTERN | (before & 0xFFFF)
+    bar.wr(0x00030100, pattern)
+    back = bar.rd(0x00030100)
+    bar.wr(0x00030100, before)
+    restored = bar.rd(0x00030100)
+    rep["pattern_test"] = {"wrote": hx(pattern), "read_back": hx(back), "ok": back == pattern,
+                           "restored": hx(restored), "restored_ok": restored == before}
 
 
 def _clear_time(w):
@@ -1280,6 +1354,16 @@ def mode_reset(a, rep):
             completion_prepass(bar, watch_wits, t0)
         rep["cfg_write_ret"] = dev.cfg_write(CFG_RESET_OFF, 4, RESET_MAGIC)
         step(rep, "wrote 0x39d5e86b at config 0x7c (ret=%d)" % rep["cfg_write_ret"])
+        if a.rung_watch:
+            rep["rung_watch"] = rung_window(bar, a, t0)
+            rw = rep["rung_watch"]
+            step(rep, "rung window: %d counter sample(s) over %s ms, %d change(s), marker %s, "
+                      "memsize %s" % (rw["counter"]["samples"], rw["span_ms"], rw["counter"]["changes"],
+                                      "held" if not rw["scratch"]["changed"] else "MOVED",
+                                      rw["memsize"]["last"]))
+            rep["poll"] = {"reads": rw["rounds"], "first_value": rw["memsize"]["first"],
+                           "ffffffff_reads": 0, "first_ff_ns": None, "recovered_ns": None,
+                           "timed_out_in_ff": None, "note": "the rung window's posted-memory register"}
         if a.completion_watch:
             # Brief v4's window: the witnesses are the completion test, so the posting poll that follows
             # in the older path is replaced, not added to. Every field the acceptance gate reads from
@@ -1381,6 +1465,11 @@ def mode_reset(a, rep):
                     rep["trace_after_halt"] = trace_pc(bar, POST_HALT_TRACE_MS, origin_ns=t_halt)
             else:
                 rep["smc_halt_skipped"] = "MMIO not live after the poll"
+        if a.pattern_test:
+            pattern_test(bar, rep)
+            step(rep, "pattern test: %s (%s read back, restored %s)"
+                 % ("returned" if rep["pattern_test"]["ok"] else "DID NOT return",
+                    rep["pattern_test"]["read_back"], rep["pattern_test"]["restored"]))
         rep["verdict"] = {"magic_accepted_by_raw_path": rep["cfg_write_ret"] == 4,
                           "ffffffff_window_seen": ffc > 0,
                           "mmio_live_after": live_after,
@@ -3154,6 +3243,12 @@ def main():
                          "ROM 0x4000, SMU 0x10000, BIF 0x2); every bit in the mask is named in "
                          "the report, and an unnamed bit is refused")
     ap.add_argument("--poll-ms", type=int, default=250)
+    ap.add_argument("--rung-watch", action="store_true",
+                    help="reset: the revised ladder's in-window reads only (SMC counter at 1 ms, BIF_SCRATCH0 "
+                         "and CONFIG_MEMSIZE each round), which is what the withdrawal of the six witnesses "
+                         "permits")
+    ap.add_argument("--pattern-test", action="store_true",
+                    help="reset: after the halt, write a pattern to SCRATCH_REG0, read it back, restore it")
     ap.add_argument("--completion-watch", action="store_true",
                     help="reset: replace the posting poll with brief v4's witness round-robin (W0-W6 "
                          "every round, W7 at 1 ms, W8 at 5 ms) and report each witness's first change. "

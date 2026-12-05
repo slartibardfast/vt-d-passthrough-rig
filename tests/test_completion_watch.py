@@ -306,3 +306,28 @@ def test_the_pre_pass_baseline_comes_from_before_the_write(tmp_path):
     assert by["W4"]["before"] == "0x00000440", by["W4"]
     assert by["W5"]["before"] == "0x000000c0", by["W5"]
     assert by["W1"]["before"] == "0x5eed6f00", by["W1"]      # the mark, still down before the write
+
+
+def test_the_rung_window_reads_only_the_three_permitted_registers(tmp_path):
+    """The revised ladder's instrument: the counter, the marker, the posted-memory register, and nothing else."""
+    mod = tool_module()
+    after_pass = {0x5428: 0x40000000, 0x8010: 0x5EED0B1F, 0x30100: 0x5EED6F00}
+    bar = FakeBar(after_pass, clears_at=None)
+    args = Args()
+    args.hold = "fixed:20"
+    args.rung_watch = True
+    args.pattern_test = True
+    t0 = time.perf_counter_ns()
+    rw = mod.rung_window(bar, args, t0)
+    assert rw["counter"]["samples"] >= 10, rw          # one a millisecond over twenty
+    assert rw["scratch"]["first"] == "0x5eed0b1f" and rw["scratch"]["changed"] is False, rw
+    assert rw["memsize"]["first"] == "0x40000000", rw
+    touched = set(bar.reads)
+    # Only the counter's indirect pair, the marker and the posted-memory register were read. The counter goes
+    # through SMC_IND_INDEX/SMC_IND_DATA, which are the two offsets the fake answers for smc_rd.
+    allowed = {0x8010, 0x5428, mod.SMC_IND_INDEX, mod.SMC_IND_DATA}
+    assert touched <= allowed, sorted(hex(x) for x in touched - allowed)
+
+    rep = {}
+    mod.pattern_test(bar, rep)
+    assert rep["pattern_test"]["ok"] is True and rep["pattern_test"]["restored_ok"] is True, rep
