@@ -313,3 +313,16 @@ def test_the_step_can_be_the_ladder_row_itself(tmp_path):
     assert "pattern_test" in entry and entry["pattern_test"], entry
     cmds = [a["cmd"] for a in entry["actions"]]
     assert any("--rung-watch" in c for c in cmds), cmds
+
+
+def test_a_rung_can_keep_its_depth_snaps(tmp_path):
+    """The row diffs its depth outside the window, so the step hands over the marked snap and a clean one."""
+    root = build(tmp_path)
+    snaps = tmp_path / "snaps"
+    proc, entry, _ = run_step(root, tmp_path, tag="snaps",
+                              env={"PRE_START_RUNG": "1", "PRE_START_HOLD": "fixed:20",
+                                   "PRE_START_SNAP_DIR": str(snaps)})
+    assert proc.returncode == 0, proc.stderr
+    names = sorted(p.name for p in snaps.iterdir())
+    assert any(n.endswith("-dirty.json") for n in names), names
+    assert any(n.endswith("-after.json") for n in names), names

@@ -77,6 +77,8 @@ BOOT_ONLY=${PRE_START_BOOT_ONLY:-0}
 # the hold, a pattern test after the halt, and the line carrying both. That keeps the reviewer's rule (every boot
 # follows the full step) and the row design (the judged boot is the row's first boot) at the same time.
 RUNG=${PRE_START_RUNG:-0}
+# Where a rung's snapshots go, so the row can diff its depth outside the window. Empty on an ordinary boot.
+SNAP_DIR=${PRE_START_SNAP_DIR:-}
 HOLD=${PRE_START_HOLD:-fixed:250}
 COMPLETED=""
 S3_BRANCH=""""
@@ -281,6 +283,17 @@ attempt() {   # attempt <suffix> <extra tool args...>: one mark / write / unmark
     run_tool "reset$suffix" reset --scope gfx --regs "$REGS" --complete "$SENTINEL" --complete-ms "$COMPLETE_MS" "$@"
   fi
   local rcode=$CODE
+  if [ -n "$SNAP_DIR" ]; then
+    # The depth pair, taken outside the window: the marked snap from before the write and a clean one after it,
+    # before the unmark puts the sentinels back. The row diffs these against a fresh baseline.
+    mkdir -p "$SNAP_DIR"
+    cp "$WORK/mark$suffix.json" "$SNAP_DIR/$BRANCH-dirty$suffix.json" 2>/dev/null
+    # run_tool appends its own --out, so the hand-off calls the tool directly and records the action itself.
+    local scode=0
+    "${TOOL[@]}" snap --tier2 --regs "$REGS" "${ARGS[@]}" --label "pre-start-snap$suffix" \
+      --out "$SNAP_DIR/$BRANCH-after$suffix.json" >/dev/null 2>&1 || scode=$?
+    printf 'snap --tier2 -> %s\t%s\n' "$SNAP_DIR/$BRANCH-after$suffix.json" "$scode" >> "$ACTIONS"
+  fi
   run_tool "unmark$suffix" unmark --pre "$WORK/mark$suffix.json" --regs "$REGS"
   COMPLETED=$(field "$WORK/reset$suffix.json" completion_watch.completed)
   CODE=$rcode
