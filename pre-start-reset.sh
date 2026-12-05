@@ -79,7 +79,10 @@ BOOT_ONLY=${PRE_START_BOOT_ONLY:-0}
 RUNG=${PRE_START_RUNG:-0}
 # Where a rung's snapshots go, so the row can diff its depth outside the window. Empty on an ordinary boot.
 SNAP_DIR=${PRE_START_SNAP_DIR:-}
-HOLD=${PRE_START_HOLD:-fixed:250}
+# The production hold: fifty milliseconds, ten times the measured one-millisecond floor on the after-pass path and
+# fifty times the registered five, with the rescue path equivalent at one. Registered before it was applied; the
+# line records the interval actually measured, so the hold in force and the wait achieved are both on the record.
+HOLD=${PRE_START_HOLD:-fixed:50}
 COMPLETED=""
 S3_BRANCH=""""
 ACTIONS=$WORK/actions.tsv
