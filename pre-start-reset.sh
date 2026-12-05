@@ -181,6 +181,8 @@ entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": bra
          "bar_check": (lambda p: (json.load(open(p)) if os.path.exists(p) else None))(os.path.join(work, "bar-check.json")),
          "rung": os.environ.get("PRE_START_RUNG") or "0",
          "write_to_halt_us": (res.get("write_to_halt_us") if isinstance(res, dict) else None),
+         "smc_image": (lambda p: (json.load(open(p)).get("smc_image") if os.path.exists(p) else None))
+                      (os.path.join(work, "smc-image.json")),
          "rung_watch": (res.get("rung_watch") if isinstance(res, dict) else None),
          "pattern_test": (res.get("pattern_test") if isinstance(res, dict) else None),
          "boot_only": os.environ.get("PRE_START_BOOT_ONLY") or "0",
@@ -205,6 +207,24 @@ if [ -f bar-check.py ]; then
   BAR_CHECK=$?
   cat "$WORK/bar-check.txt" >&2
 fi
+
+# The SMC image check, before any smc-start. D3 could not compare the SRAM with hawaii_smc.bin (no alignment), so
+# what is checked is what can be: the region answers, answers the same way twice, and is neither all-zero nor
+# all-ones. A card with no image, or a dead index path, refuses the release instead of running whatever is there.
+IMAGE_OK=no
+smc_image_check() {
+  if [ -f hawaii_cfg_reset.py ]; then
+    sudo python3 -I hawaii_cfg_reset.py smc-image --out "$WORK/smc-image.json" >/dev/null 2>&1 || true
+    IMAGE_OK=$(python3 -c '
+import json, sys
+try:
+    d = (json.load(open(sys.argv[1])) or {}).get("smc_image") or {}
+except Exception:
+    d = {}
+ok = d.get("stable") and not d.get("blank_zero") and not d.get("blank_ones")
+print("yes" if ok else "no")' "$WORK/smc-image.json" 2>/dev/null)
+  fi
+}
 
 # The reading that decides everything. A dead path is refused rather than retried.
 run_tool before probe
@@ -250,6 +270,8 @@ do_s3() {
 if [ "$BOOT_ONLY" = 1 ]; then
   if [ "$CLOCK" != "True" ]; then
     # A boot does not restart a halted SMC; the first ladder run learned that the expensive way.
+    smc_image_check
+    [ "$IMAGE_OK" = "yes" ] || { finish image-invalid 5; exit 5; }
     run_tool release smc-start
     [ "$CODE" -eq 0 ] || { finish release-failed 5; exit 5; }
     run_tool released probe
@@ -266,6 +288,8 @@ if [ "$CLOCK" = "True" ] && [ "$FIRMWARE" != "True" ]; then do_s3; fi
 
 BRANCH=reset
 if [ "$CLOCK" != "True" ]; then
+  smc_image_check
+  [ "$IMAGE_OK" = "yes" ] || { finish image-invalid 5; exit 5; }
   run_tool smc-start smc-start
   if [ "$CODE" -ne 0 ]; then do_s3; fi
   run_tool check probe

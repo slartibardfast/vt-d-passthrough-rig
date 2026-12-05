@@ -140,6 +140,8 @@ ci_baco.c and common_baco.c.
 """
 import argparse
 import ctypes
+import hashlib
+import struct
 import json
 import mmap
 import os
@@ -3087,6 +3089,30 @@ def mode_baco(a, rep):
     run_hw(a, rep, body)
 
 
+def mode_smc_image(a, rep):
+    """Read the SMC's image region through the indirect port and say whether it is stable and non-blank.
+
+    D3 measured the SRAM against hawaii_smc.bin and found no alignment: the only sixteen-byte coincidences are a
+    repeated instruction word, and the best shift agrees on thirteen percent of bytes. So the file is not a byte
+    image of what the SMC runs, and a compare cannot be built on it. What can be checked is that the region
+    answers, answers the same way twice, and is neither all-zero nor all-ones, which is what a card with no image
+    or a dead index path looks like.
+    """
+    dev = Dev(a.sysfs_root, a.bdf)
+    bar = Bar(os.path.join(dev.path, "resource5"))
+    try:
+        def span():
+            return b"".join(struct.pack("<I", bar.smc_rd(4 * i)) for i in range(64))
+        first, second = span(), span()
+        digest = hashlib.sha256(first).hexdigest()
+        rep["smc_image"] = {"at": "0x00000000", "bytes": len(first), "stable": first == second,
+                            "blank_zero": first == b"\x00" * len(first),
+                            "blank_ones": first == b"\xff" * len(first),
+                            "digest": digest, "first_words": [hx(w) for w in struct.unpack("<8I", first[:32])]}
+    finally:
+        bar.close()
+
+
 def mode_snap(a, rep):
     regs = load_regs(a.regs)
 
@@ -3231,7 +3257,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["probe", "reset", "softreset", "baco", "snap", "unmark",
-                                     "diff", "mirror-probe", "mirror-reset", "mirror-write",
+                                     "diff", "mirror-probe", "mirror-reset", "mirror-write", "smc-image",
                                      "smc-halt", "smc-start", "pc-trace"])
     ap.add_argument("--bdf", default="0000:02:00.0")
     ap.add_argument("--regs", help="register list JSON (snap, unmark)")
@@ -3319,7 +3345,7 @@ def main():
             raise Refused("--fresh, --dirty and --after are required")
         {"probe": mode_probe, "reset": mode_reset, "softreset": mode_softreset,
          "baco": mode_baco, "snap": mode_snap, "unmark": mode_unmark,
-         "diff": mode_diff, "mirror-probe": mode_mirror_probe,
+         "smc-image": mode_smc_image, "diff": mode_diff, "mirror-probe": mode_mirror_probe,
          "mirror-reset": mode_mirror_reset, "mirror-write": mode_mirror_write,
          "smc-halt": mode_smc_halt, "smc-start": mode_smc_start,
          "pc-trace": mode_pc_trace}[a.mode](a, rep)

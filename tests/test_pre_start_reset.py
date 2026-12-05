@@ -341,3 +341,16 @@ def test_a_rung_reads_the_wide_tier_before_the_write(tmp_path):
     dirty = next(p for p in snaps.iterdir() if p.name.endswith("-dirty.json"))
     report = _json.loads(dirty.read_text())
     assert report.get("regs_tier2"), "the dirty snap carries the wide tier"
+
+
+def test_the_release_is_gated_on_a_stable_non_blank_image(tmp_path):
+    """smc-start on a poisoned SMC would run whatever is there, so the image is checked first and logged."""
+    root = build(tmp_path, "--smc-stopped")
+    proc, entry, suspended = run_step(root, tmp_path, tag="image")
+    assert proc.returncode == 0, suspended
+    img = entry.get("smc_image")
+    assert img and img.get("stable") is True, entry
+    assert img.get("blank_zero") is False and img.get("blank_ones") is False, img
+    assert img.get("digest"), img
+    cmds = [a["cmd"].split(" ")[0] for a in entry["actions"]]
+    assert "smc-start" in cmds, cmds
