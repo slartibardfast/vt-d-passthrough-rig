@@ -966,7 +966,7 @@ def rung_window(bar, a, t0):
             break
     span = (time.perf_counter_ns() - t0) / 1e6
     pcs_int = [int(v, 16) for _, v in pcs]
-    return {"hold_ms": ms, "span_ms": round(span, 3), "rounds": rounds,
+    return {"hold_ms": ms, "span_ms": round(span, 3), "rounds": rounds, "_pairs": pcs,
             "counter": {"samples": len(pcs), "first": pcs[0] if pcs else None,
                         "last": pcs[-1] if pcs else None,
                         "min": hx(min(pcs_int)) if pcs_int else None,
@@ -1358,6 +1358,13 @@ def mode_reset(a, rep):
         step(rep, "wrote 0x39d5e86b at config 0x7c (ret=%d)" % rep["cfg_write_ret"])
         if a.rung_watch:
             rep["rung_watch"] = rung_window(bar, a, t0)
+            if a.out:
+                # The whole counter trace, because the landmark is a move inside it and twelve changes is not
+                # enough to find one. Two columns, the same shape the campaign's other traces use.
+                with open(a.out + ".counter.csv", "w") as fh:
+                    fh.write("t_ms,pc\n")
+                    for t_ms, pc in rep["rung_watch"].pop("_pairs", []):
+                        fh.write("%s,%s\n" % (t_ms, pc))
             rw = rep["rung_watch"]
             step(rep, "rung window: %d counter sample(s) over %s ms, %d change(s), marker %s, "
                       "memsize %s" % (rw["counter"]["samples"], rw["span_ms"], rw["counter"]["changes"],

@@ -319,7 +319,8 @@ def test_the_rung_window_reads_only_the_three_permitted_registers(tmp_path):
     args.pattern_test = True
     t0 = time.perf_counter_ns()
     rw = mod.rung_window(bar, args, t0)
-    assert rw["counter"]["samples"] >= 10, rw          # one a millisecond over twenty
+    assert rw["counter"]["samples"] >= 10, rw
+    assert len(rw["_pairs"]) == rw["counter"]["samples"], "every sample is kept for the landmark analysis"          # one a millisecond over twenty
     assert rw["scratch"]["first"] == "0x5eed0b1f" and rw["scratch"]["changed"] is False, rw
     assert rw["memsize"]["first"] == "0x40000000", rw
     touched = set(bar.reads)
