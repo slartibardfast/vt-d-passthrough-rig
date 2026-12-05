@@ -53,6 +53,12 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/pre-start.XXXXXX")
 REGS=${PRE_START_REGS:-regs-sentinel.json}
 SENTINEL=${PRE_START_SENTINEL:-SCRATCH_REG0}
 COMPLETE_MS=${PRE_START_COMPLETE_MS:-2000}
+# Brief v4's two window modes, and the switch that turns the witness loop on at all. Off, the sequence is
+# the one the acceptance run used, so an older row stays reproducible.
+WATCH=${PRE_START_WATCH:-0}
+HOLD=${PRE_START_HOLD:-fixed:250}
+COMPLETED=""
+S3_BRANCH=""""
 ACTIONS=$WORK/actions.tsv
 : > "$ACTIONS"
 
@@ -63,8 +69,18 @@ run_tool() {   # run_tool <name> <mode and options...>; sets CODE and REPORT
   printf '%s\t%s\n' "$*" "$CODE" >> "$ACTIONS"
 }
 
-field() {      # field <report> <key>: the tool's own field, or empty
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get(sys.argv[2]); print("" if v is None else v)' "$1" "$2" 2>/dev/null
+field() {      # field <report> <key>: the tool's own field, dotted for a nested one, or empty
+  python3 -c 'import json,sys
+try:
+    v = json.load(open(sys.argv[1]))
+except Exception:
+    raise SystemExit
+for part in sys.argv[2].split("."):
+    if not isinstance(v, dict):
+        v = None
+        break
+    v = v.get(part)
+print("" if v is None else v)' "$1" "$2" 2>/dev/null
 }
 
 finish() {     # finish <branch> <exit-code>
@@ -101,6 +117,12 @@ entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": bra
          "poll_ffffffff_reads": (res.get("poll") or {}).get("ffffffff_reads"),
          "scope_at_write": res.get("scope_at_write"), "forced_over": res.get("forced_over"),
          "completion": res.get("completion"), "sentinel": os.environ.get("PRE_START_SENTINEL") or "SCRATCH_REG0",
+         "completion_ms": (res.get("completion_watch") or {}).get("completion_ms"),
+         "witnesses_completed": (res.get("completion_watch") or {}).get("witnesses_completed"),
+         "witnesses_with_signal": (res.get("completion_watch") or {}).get("witnesses_with_signal"),
+         "completed": (res.get("completion_watch") or {}).get("completed"),
+         "hold": (res.get("completion_watch") or {}).get("hold"),
+         "watch": os.environ.get("PRE_START_WATCH") or "0",
          "halted_ms": halted_ms, "tool": tool, "rig_commit": commit}
 os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
 with open(log, "a") as f:
@@ -135,7 +157,7 @@ do_s3() {
   [ "$code" -eq 0 ] || { finish s3-failed 5; exit 5; }
   run_tool after probe
   if [ "$CODE" -ne 0 ]; then finish dead-card 4; exit 4; fi
-  finish s3 0
+  finish "${S3_BRANCH:-s3}" 0
   exit 0
 }
 
@@ -153,17 +175,53 @@ if [ "$CLOCK" != "True" ]; then
   BRANCH=release-reset
 fi
 
-# The completion witness (call/0039): mark one scratch-class GFX sentinel, act, sample it and MC RUN at
-# 1 ms inside the tool's own hold, then unmark before anything can boot. The unmark runs whatever the
-# write did, because a mark left behind would be read as a clearing by the next row.
-run_tool mark snap --mark --regs "$REGS"
-run_tool reset reset --scope gfx --regs "$REGS" --complete "$SENTINEL" --complete-ms "$COMPLETE_MS"
-RCODE=$CODE
-run_tool unmark unmark --pre "$WORK/mark.json" --regs "$REGS"
-CODE=$RCODE
+# The completion witness (call/0039, brief v4): mark the GFX sentinels, act, watch the witnesses until the
+# hold policy says stop, then unmark before anything can boot. The unmark runs whatever the write did,
+# because a mark left behind would be read as a clearing by the next row.
+attempt() {   # attempt <suffix> <extra tool args...>: one mark / write / unmark cycle
+  local suffix=$1; shift
+  run_tool "mark$suffix" snap --mark --regs "$REGS"
+  if [ "$WATCH" = 1 ]; then
+    run_tool "reset$suffix" reset --scope gfx --regs "$REGS" --completion-watch --hold "$HOLD" "$@"
+  else
+    run_tool "reset$suffix" reset --scope gfx --regs "$REGS" --complete "$SENTINEL" --complete-ms "$COMPLETE_MS" "$@"
+  fi
+  local rcode=$CODE
+  run_tool "unmark$suffix" unmark --pre "$WORK/mark$suffix.json" --regs "$REGS"
+  COMPLETED=$(field "$WORK/reset$suffix.json" completion_watch.completed)
+  CODE=$rcode
+}
+
+attempt ""
 case $CODE in
-  0) run_tool after probe; finish "$BRANCH" 0; exit 0;;
+  0) ;;
   2) do_s3;;
   3) finish dead-card 4; exit 4;;
   *) finish "reset-failed-$CODE" 5; exit 5;;
 esac
+
+# Brief v4's decision rule. With the watch on, an unfinished reset is not booted on: one retry, then the
+# suspend. With it off, nothing is known about completion and the older behaviour stands, because
+# refusing on an unmeasured value would be a claim dressed as a guard.
+if [ "$WATCH" = 1 ] && [ "$COMPLETED" != "True" ]; then
+  if [ "$CLOCK" = "True" ]; then
+    run_tool release2 smc-start
+  fi
+  attempt "-retry"
+  case $CODE in
+    0) ;;
+    3) finish dead-card 4; exit 4;;
+    *) finish "reset-failed-$CODE" 5; exit 5;;
+  esac
+  if [ "$COMPLETED" != "True" ]; then
+    # Named for what happened: the suspend here is the fallback for a reset the witnesses say did not
+    # finish, which is a different fact from the unposted card's own suspend branch.
+    S3_BRANCH=reset-incomplete-s3
+    do_s3
+  fi
+  BRANCH="$BRANCH-retry"
+fi
+
+run_tool after probe
+finish "$BRANCH" 0
+exit 0

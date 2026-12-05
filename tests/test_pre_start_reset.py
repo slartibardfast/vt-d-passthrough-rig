@@ -213,3 +213,32 @@ def test_the_launcher_announces_the_run_before_it_touches_the_card():
     assert guards < announced, "the no-holder guards must run before the step"
     assert announced < step, "the run directory must be announced before the step can write"
     assert step < started, "the step must finish before QEMU is started"
+
+
+def test_an_unfinished_reset_is_retried_once_and_then_suspended(tmp_path):
+    """Brief v4's rule, exercised on a card that cannot complete.
+
+    The fake models no reset, so with the watch on every cycle reads `completed: false`. That is the
+    honest way to drive the rule offline: the expectation is the sequence, not a passing verdict.
+    """
+    root = build(tmp_path)
+    proc, entry, suspended = run_step(root, tmp_path, tag="watch",
+                                      env={"PRE_START_WATCH": "1", "PRE_START_HOLD": "gated:20:120"})
+    assert proc.returncode == 0, suspended
+    assert entry["watch"] == "1"
+    assert entry["completed"] is False
+    assert entry["hold"] == {"mode": "gated", "settle_ms": 20, "timeout_ms": 120}, entry["hold"]
+    assert entry["branch"] == "reset-incomplete-s3"
+    cmds = [a["cmd"] for a in entry["actions"]]
+    assert sum(1 for c in cmds if c.startswith("reset ")) == 2, cmds
+    assert sum(1 for c in cmds if c.startswith("unmark")) == 2, "both attempts put their marks back"
+    assert any("rtcwake" in c for c in cmds), cmds
+
+
+def test_the_watch_off_path_stays_the_sequence_the_acceptance_run_used(tmp_path):
+    root = build(tmp_path)
+    proc, entry, _ = run_step(root, tmp_path, tag="nowatch")
+    assert entry["watch"] == "0" and entry["completed"] is None
+    assert entry["branch"] == "reset"
+    assert sum(1 for a in entry["actions"] if a["cmd"].startswith("reset ")) == 1
+    assert entry["completion"] and entry["completion"]["period_ms"] == 1, "the one-witness poll still runs"

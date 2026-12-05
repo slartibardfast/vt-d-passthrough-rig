@@ -861,6 +861,185 @@ def mc_stop(bar, rep):
     return out
 
 
+# Brief v4's witnesses. Each entry: id, name, byte offset in BAR5, and how completion is judged.
+# The predicates and the reset values come from the campaign's own snaps, recorded in the row's
+# pre-registration: the acting rows' post.json gives every reset value, the after-pass snap gives the
+# before value, and a witness whose before value already satisfies its predicate has no signal for that
+# run, which is reported as `no-signal` rather than as instant completion.
+COMPLETION_WATCH = [
+    ("W0", "CONFIG_MEMSIZE", "0x5428", "context"),        # the posting witness, kept for the gate's poll block
+    ("W1", "SCRATCH_REG0", "0x30100", "mark"),
+    ("W2", "SCRATCH_REG1", "0x30104", "mark"),
+    ("W3", "MC_SEQ_SUP_CNTL", hex(MC_SEQ_SUP_CNTL), "mc-run-clear"),
+    ("W4", "SDMA0_GFX_RB_RPTR", "0xD20C", "equals:0x00000000"),
+    ("W5", "SDMA1_GFX_RB_RPTR", "0xDA0C", "equals:0x00000000"),
+    ("W6", "CP_ME_CNTL", hex(0x86D8), "equals:0x15000000"),
+]
+COMPLETION_SLOW = [("W7", "SMC_PC_C", 1), ("W8", "CONFIG_STATUS", 5)]
+COMPLETION_RESET_VALUES = {"W4": 0x00000000, "W5": 0x00000000, "W6": 0x15000000}
+
+
+def _sentinel_value(regs_path, name):
+    """The mark value the list declares for a sentinel register, or None when it declares none."""
+    if not regs_path:
+        return None
+    for r in load_regs(regs_path):
+        if r["name"] == name:
+            return _as_int(r["sentinel"]) if r.get("sentinel") else None
+    return None
+
+
+def parse_hold(spec):
+    """`fixed:<ms>` or `gated:<settle_ms>:<timeout_ms>`, the two window modes brief v4 asks for."""
+    if not spec:
+        return None
+    parts = spec.split(":")
+    try:
+        if parts[0] == "fixed" and len(parts) == 2:
+            return {"mode": "fixed", "ms": int(parts[1])}
+        if parts[0] == "gated" and len(parts) == 3:
+            return {"mode": "gated", "settle_ms": int(parts[1]), "timeout_ms": int(parts[2])}
+    except ValueError:
+        pass
+    raise Refused("--hold %r is neither fixed:<ms> nor gated:<settle_ms>:<timeout_ms>" % spec)
+
+
+def completed_predicate(kind, mark):
+    """The test that says a witness has finished, in the form the loop can call on a raw read."""
+    if kind == "mark":
+        return lambda v, m=mark: v != m
+    if kind == "mc-run-clear":
+        return lambda v: not (v & 1)
+    if kind.startswith("equals:"):
+        want = int(kind.split(":", 1)[1], 16)
+        return lambda v, w=want: v == w
+    return None
+
+
+def completion_window(bar, dev, a, t0_ref, marks):
+    """Round-robin the MMIO witnesses until the hold policy says stop. Returns the report block.
+
+    Nothing is written here. The only writes in the sequence are the config trigger, the scope bit the
+    guard owns, and the sentinels `--mark` put down beforehand, and the witness values depend on the mark
+    being the thing that gives W1 and W2 their signal.
+    """
+    hold = parse_hold(a.hold) or {"mode": "fixed", "ms": a.poll_ms}
+    ns = lambda ms: ms * 1_000_000
+    wits = []
+    for wid, name, off, kind in COMPLETION_WATCH:
+        o = int(off, 16) if isinstance(off, str) else off
+        mark = marks.get(name)
+        wits.append({"id": wid, "name": name, "off": o, "kind": kind,
+                     "mark": hx(mark) if mark is not None else None,
+                     "predicate": completed_predicate(kind, mark), "has_signal": None,
+                     "before": None, "first_change_ns": None, "first_change": None,
+                     "changed_to": None, "final": None, "reads": 0, "ff": 0})
+    slow = [{"id": wid, "name": name, "every_ms": every, "before": None, "last": None, "first": None,
+             "reads": 0} for wid, name, every in COMPLETION_SLOW]
+    events = []
+    t0 = time.perf_counter_ns()
+    gaps = []
+    last_t = None
+    pc_next = smc_next = cfg_next = t0
+    ff_total = 0
+    mem_reads = 0
+    mem_first = None
+    deadline = t0 + ns(hold.get("ms") or hold.get("timeout_ms") or a.poll_ms)
+    all_done_at = None
+    rounds = 0
+    while True:
+        now = time.perf_counter_ns()
+        if last_t is not None:
+            gaps.append(now - last_t)
+        last_t = now
+        for w in wits:
+            v = bar.rd(w["off"])
+            w["reads"] += 1
+            if v == 0xFFFFFFFF:
+                w["ff"] += 1
+                ff_total += 1
+            if w["before"] is None:
+                w["before"] = v
+                if w["predicate"] is not None:
+                    w["has_signal"] = not w["predicate"](v)
+                else:
+                    w["has_signal"] = False
+            elif (w["predicate"] is not None and w["has_signal"] and w["first_change_ns"] is None
+                  and w["predicate"](v)):
+                w["first_change_ns"] = now - t0
+                w["first_change"] = round((now - t0) / 1e6, 3)
+                w["changed_to"] = hx(v)
+                events.append((now - t0, w["id"], hx(v)))
+            w["final"] = v
+            if w["name"] == "CONFIG_MEMSIZE":
+                mem_reads += 1
+                if mem_first is None:
+                    mem_first = v
+        if now >= pc_next:
+            # W7 is the context witness: the counter moving through the firmware range is the picture of
+            # firmware working, and it is read through the same indirect port the guard uses, so it is
+            # sampled once a millisecond rather than every round.
+            pc_next = now + ns(1)
+            for w in slow:
+                if w["name"] == "SMC_PC_C":
+                    w["reads"] += 1
+                    pc = hx(bar.smc_rd(SMC_PC_C))
+                    if w["before"] is None:
+                        w["before"] = pc
+                    w["last"] = pc
+                    if w["first"] is None and pc != w["before"]:
+                        w["first"] = pc
+                        events.append((now - t0, w["id"], pc))
+        if now >= cfg_next:
+            # W8 is the config byte the diff reports on every acting row. sysfs pread is slow, so 5 ms.
+            cfg_next = now + ns(5)
+            for w in slow:
+                if w["name"] == "CONFIG_STATUS":
+                    w["reads"] += 1
+                    v = hx(dev.cfg(0x06, 1))      # cfg returns the byte as an int
+                    if w["before"] is None:
+                        w["before"] = v
+                    w["last"] = v
+                    if w["first"] is None and v != w["before"]:
+                        w["first"] = v
+                        events.append((now - t0, w["id"], v))
+        signal = [w for w in wits if w["has_signal"] and w["predicate"] is not None]
+        if signal and all(w["first_change_ns"] is not None for w in signal):
+            if all_done_at is None:
+                all_done_at = now
+            elif hold["mode"] == "gated" and now - all_done_at >= ns(hold["settle_ms"]):
+                break
+        if hold["mode"] == "fixed" and now - t0 >= ns(hold["ms"]):
+            break
+        if now >= deadline:
+            break
+        rounds += 1
+    span = time.perf_counter_ns() - t0
+    for w in wits:
+        w.pop("predicate", None)
+    gaps.sort()
+    out = {
+        "hold": hold, "span_ms": round(span / 1e6, 3), "rounds": rounds,
+        "loop_period_us_median": round(gaps[len(gaps) // 2] / 1e3, 1) if gaps else None,
+        "loop_period_us_max": round(gaps[-1] / 1e3, 1) if gaps else None,
+        "ffffffff_reads": ff_total,
+        "completed": bool([w for w in wits if w["has_signal"]]) and all(
+            w["first_change_ns"] is not None for w in wits if w["has_signal"]),
+        "timed_out": hold["mode"] == "gated" and all_done_at is None,
+        "witnesses_completed": sum(1 for w in wits if w["first_change_ns"] is not None),
+        "witnesses_with_signal": sum(1 for w in wits if w["has_signal"]),
+        "completion_ms": max((w["first_change"] for w in wits if w["first_change"] is not None),
+                             default=None),
+        "witnesses": [{"id": w["id"], "name": w["name"], "kind": w["kind"], "mark": w["mark"],
+                       "signal": w["has_signal"], "before": hx(w["before"]) if w["before"] is not None else None,
+                       "first_change_ms": w["first_change"], "changed_to": w["changed_to"],
+                       "final": hx(w["final"]) if w["final"] is not None else None,
+                       "reads": w["reads"], "ffffffff_reads": w["ff"]} for w in wits],
+        "slow_witnesses": slow,
+    }
+    return out, events
+
+
 def _as_int(v):
     """A register's offset or mark, whether the list carried it as text or the loader parsed it."""
     return int(v, 16) if isinstance(v, str) else int(v)
@@ -993,39 +1172,80 @@ def mode_reset(a, rep):
         t0 = time.perf_counter_ns()
         rep["cfg_write_ret"] = dev.cfg_write(CFG_RESET_OFF, 4, RESET_MAGIC)
         step(rep, "wrote 0x39d5e86b at config 0x7c (ret=%d)" % rep["cfg_write_ret"])
-        first, ffc, ff_ns, ok_ns, n = None, 0, None, None, 0
-        deadline = t0 + a.poll_ms * 1_000_000
-        comp = completion_init(a, a.complete) if a.complete else None
-        comp_next = t0
-        while True:
-            v = bar.rd(CONFIG_MEMSIZE)
-            t = time.perf_counter_ns()
-            n += 1
-            if comp is not None and t >= comp_next:
-                completion_sample(bar, comp, t0, t)
-                comp_next = t + comp["period_ms"] * 1_000_000
-            if first is None:
-                first = v
-            if v == 0xFFFFFFFF:
-                ffc += 1
-                if ff_ns is None:
-                    ff_ns = t - t0
-            elif ff_ns is not None:
-                ok_ns = t - t0
-                break
-            if t > deadline:
-                break
-        if comp is not None:
-            bound = t0 + a.complete_ms * 1_000_000
-            comp["timed_out"] = comp["both_cleared_ms"] is None and time.perf_counter_ns() > bound
-            comp.pop("_off", None), comp.pop("_mark", None)
-            rep["completion"] = comp
-            step(rep, "completion: sentinel %s and MC RUN %s, both cleared %s ms (deadline %d ms)"
-                 % (comp["sentinel_cleared_ms"], comp["mc_run_clear_ms"], comp["both_cleared_ms"],
-                    a.complete_ms))
-        rep["poll"] = {"reads": n, "first_value": hx(first), "ffffffff_reads": ffc,
-                       "first_ff_ns": ff_ns, "recovered_ns": ok_ns,
-                       "timed_out_in_ff": ff_ns is not None and ok_ns is None}
+        if a.completion_watch:
+            # Brief v4's window: the witnesses are the completion test, so the posting poll that follows
+            # in the older path is replaced, not added to. Every field the acceptance gate reads from
+            # `poll` is still filled, from W0's samples, so the gate keeps its contract either way.
+            marks = {}
+            for _, name, _, kind in COMPLETION_WATCH:
+                if kind == "mark":
+                    marks[name] = _sentinel_value(a.regs, name)
+            cw, events = completion_window(bar, dev, a, t0, marks)
+            rep["completion_watch"] = cw
+            step(rep, "completion watch: %d of %d signal witness(es) completed, last at %s ms, "
+                      "%d rounds, %s us median period, %d ffff read(s)"
+                 % (cw["witnesses_completed"], cw["witnesses_with_signal"], cw["completion_ms"],
+                    cw["rounds"], cw["loop_period_us_median"], cw["ffffffff_reads"]))
+            if a.out:
+                with open(a.out + ".events.csv", "w") as fh:
+                    fh.write("t_ns,witness,value\n")
+                    for t_ns, wid, val in events:
+                        fh.write("%d,%s,%s\n" % (t_ns, wid, val))
+                rep["events_csv"] = a.out + ".events.csv"
+            w0 = next((w for w in cw["witnesses"] if w["name"] == "CONFIG_MEMSIZE"), None)
+            w1 = next((w for w in cw["witnesses"] if w["id"] == "W1"), None)
+            w3 = next((w for w in cw["witnesses"] if w["id"] == "W3"), None)
+            rep["poll"] = {"reads": w0["reads"] if w0 else 0,
+                           "first_value": w0["before"] if w0 else None,
+                           "ffffffff_reads": w0["ffffffff_reads"] if w0 else 0,
+                           "first_ff_ns": None, "recovered_ns": None, "timed_out_in_ff": None,
+                           "note": "the window is the witness round-robin, not the ffff logic"}
+            rep["completion"] = {"sentinel": w1["name"] if w1 else None,
+                                 "offset": "0x00030100", "mark": w1["mark"] if w1 else None,
+                                 "period_ms": 0, "samples": cw["rounds"],
+                                 "sampled_ms": cw["span_ms"],
+                                 "deadline_ms": cw["hold"].get("ms") or cw["hold"].get("timeout_ms"),
+                                 "sentinel_cleared_ms": w1["first_change_ms"] if w1 else None,
+                                 "mc_run_clear_ms": w3["first_change_ms"] if w3 else None,
+                                 "both_cleared_ms": cw["completion_ms"],
+                                 "mc_run_at_first_sample": None,
+                                 "timed_out": not cw["completed"]}
+            first, ffc, ff_ns, ok_ns, n = (w0["before"] if w0 else None), cw["ffffffff_reads"], \
+                None, None, (w0["reads"] if w0 else 0)
+        else:
+            first, ffc, ff_ns, ok_ns, n = None, 0, None, None, 0
+            deadline = t0 + a.poll_ms * 1_000_000
+            comp = completion_init(a, a.complete) if a.complete else None
+            comp_next = t0
+            while True:
+                v = bar.rd(CONFIG_MEMSIZE)
+                t = time.perf_counter_ns()
+                n += 1
+                if comp is not None and t >= comp_next:
+                    completion_sample(bar, comp, t0, t)
+                    comp_next = t + comp["period_ms"] * 1_000_000
+                if first is None:
+                    first = v
+                if v == 0xFFFFFFFF:
+                    ffc += 1
+                    if ff_ns is None:
+                        ff_ns = t - t0
+                elif ff_ns is not None:
+                    ok_ns = t - t0
+                    break
+                if t > deadline:
+                    break
+            if comp is not None:
+                bound = t0 + a.complete_ms * 1_000_000
+                comp["timed_out"] = comp["both_cleared_ms"] is None and time.perf_counter_ns() > bound
+                comp.pop("_off", None), comp.pop("_mark", None)
+                rep["completion"] = comp
+                step(rep, "completion: sentinel %s and MC RUN %s, both cleared %s ms (deadline %d ms)"
+                     % (comp["sentinel_cleared_ms"], comp["mc_run_clear_ms"], comp["both_cleared_ms"],
+                        a.complete_ms))
+            rep["poll"] = {"reads": n, "first_value": hx(first), "ffffffff_reads": ffc,
+                           "first_ff_ns": ff_ns, "recovered_ns": ok_ns,
+                           "timed_out_in_ff": ff_ns is not None and ok_ns is None}
         if a.pc_trace:
             rep["trace_after_cfg"] = trace_pc(bar, POST_CFG_TRACE_MS, origin_ns=t0)
         if scope_restore is not None:
@@ -2828,6 +3048,14 @@ def main():
                          "ROM 0x4000, SMU 0x10000, BIF 0x2); every bit in the mask is named in "
                          "the report, and an unnamed bit is refused")
     ap.add_argument("--poll-ms", type=int, default=250)
+    ap.add_argument("--completion-watch", action="store_true",
+                    help="reset: replace the posting poll with brief v4's witness round-robin (W0-W6 "
+                         "every round, W7 at 1 ms, W8 at 5 ms) and report each witness's first change. "
+                         "Absent, the sequence is byte-for-byte the earlier behaviour.")
+    ap.add_argument("--hold", metavar="SPEC",
+                    help="with --completion-watch: fixed:<ms> samples for that long then halts; "
+                         "gated:<settle_ms>:<timeout_ms> samples until every signal witness has "
+                         "completed, then settle_ms more, and halts anyway at timeout_ms")
     ap.add_argument("--complete", metavar="REG",
                     help="reset: after the write, sample this marked sentinel and MC_SEQ_SUP_CNTL RUN "
                          "every 1 ms until both are clear. Measurement only: the halt still follows the "
