@@ -177,6 +177,7 @@ entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": bra
          "halted_ms": halted_ms, "tool": tool, "rig_commit": commit,
          "bar_check": (lambda p: (json.load(open(p)) if os.path.exists(p) else None))(os.path.join(work, "bar-check.json")),
          "rung": os.environ.get("PRE_START_RUNG") or "0",
+         "write_to_halt_us": (res.get("write_to_halt_us") if isinstance(res, dict) else None),
          "rung_watch": (res.get("rung_watch") if isinstance(res, dict) else None),
          "pattern_test": (res.get("pattern_test") if isinstance(res, dict) else None),
          "boot_only": os.environ.get("PRE_START_BOOT_ONLY") or "0",
