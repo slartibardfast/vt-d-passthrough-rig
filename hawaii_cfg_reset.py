@@ -879,6 +879,16 @@ COMPLETION_SLOW = [("W7", "SMC_PC_C", 1), ("W8", "CONFIG_STATUS", 5)]
 COMPLETION_RESET_VALUES = {"W4": 0x00000000, "W5": 0x00000000, "W6": 0x15000000}
 
 
+def _clear_time(w):
+    """When a witness finished: the measured change, or the first-sample bound for an early change."""
+    if not w:
+        return None
+    early = w.get("early_ms")
+    if early is not None:
+        return early
+    return w.get("first_change_ms")
+
+
 def _sentinel_value(regs_path, name):
     """The mark value the list declares for a sentinel register, or None when it declares none."""
     if not regs_path:
@@ -916,7 +926,38 @@ def completed_predicate(kind, mark):
     return None
 
 
-def completion_window(bar, dev, a, t0_ref, marks):
+def completion_witnesses(a, marks):
+    """The witness list, built before the write so the loop's first read is the first thing after it.
+
+    Phase A's lesson: the clearing completes inside the few microseconds between the config write and the
+    first read, so anything done between those two is time the measurement cannot recover.
+    """
+    wits = []
+    for wid, name, off, kind in COMPLETION_WATCH:
+        o = int(off, 16) if isinstance(off, str) else off
+        mark = marks.get(name)
+        wits.append({"id": wid, "name": name, "off": o, "kind": kind,
+                     "mark": hx(mark) if mark is not None else None,
+                     "predicate": completed_predicate(kind, mark), "has_signal": None,
+                     "pre": None, "pre_ns": None, "first_sample_ns": None,
+                     "before": None, "first_change_ns": None, "first_change": None,
+                     "early": None, "changed_to": None, "final": None, "reads": 0, "ff": 0})
+    return wits
+
+
+def completion_prepass(bar, wits, t0):
+    """One read per witness, as close to the config write as the tool can get.
+
+    These values are the baseline the completion test runs against. Deriving the baseline from inside the
+    window instead, as the first version did, reported every witness as having no signal, because by the
+    first in-window read the reset had already done its work.
+    """
+    for w in wits:
+        w["pre"] = bar.rd(w["off"])
+        w["pre_ns"] = time.perf_counter_ns() - t0
+
+
+def completion_window(bar, dev, a, t0_ref, marks, wits, prepassed):
     """Round-robin the MMIO witnesses until the hold policy says stop. Returns the report block.
 
     Nothing is written here. The only writes in the sequence are the config trigger, the scope bit the
@@ -925,15 +966,8 @@ def completion_window(bar, dev, a, t0_ref, marks):
     """
     hold = parse_hold(a.hold) or {"mode": "fixed", "ms": a.poll_ms}
     ns = lambda ms: ms * 1_000_000
-    wits = []
-    for wid, name, off, kind in COMPLETION_WATCH:
-        o = int(off, 16) if isinstance(off, str) else off
-        mark = marks.get(name)
-        wits.append({"id": wid, "name": name, "off": o, "kind": kind,
-                     "mark": hx(mark) if mark is not None else None,
-                     "predicate": completed_predicate(kind, mark), "has_signal": None,
-                     "before": None, "first_change_ns": None, "first_change": None,
-                     "changed_to": None, "final": None, "reads": 0, "ff": 0})
+    if not prepassed:
+        completion_prepass(bar, wits, t0_ref)
     slow = [{"id": wid, "name": name, "every_ms": every, "before": None, "last": None, "first": None,
              "reads": 0} for wid, name, every in COMPLETION_SLOW]
     events = []
@@ -958,14 +992,22 @@ def completion_window(bar, dev, a, t0_ref, marks):
             if v == 0xFFFFFFFF:
                 w["ff"] += 1
                 ff_total += 1
-            if w["before"] is None:
-                w["before"] = v
+            if w["first_sample_ns"] is None:
+                w["first_sample_ns"] = now - t0
+                w["before"] = w["pre"]
                 if w["predicate"] is not None:
-                    w["has_signal"] = not w["predicate"](v)
+                    w["has_signal"] = not w["predicate"](w["pre"])
+                    if w["has_signal"] and w["predicate"](v):
+                        # Already at its reset value on the first read after the write. The completion
+                        # time is somewhere between the pre-pass and this sample, so the sample's
+                        # timestamp is the honest bound and the value is recorded as an early change.
+                        w["early"] = round((now - t0) / 1e6, 3)
+                        w["changed_to"] = hx(v)
+                        events.append((now - t0, w["id"], hx(v)))
                 else:
                     w["has_signal"] = False
             elif (w["predicate"] is not None and w["has_signal"] and w["first_change_ns"] is None
-                  and w["predicate"](v)):
+                  and w["early"] is None and w["predicate"](v)):
                 w["first_change_ns"] = now - t0
                 w["first_change"] = round((now - t0) / 1e6, 3)
                 w["changed_to"] = hx(v)
@@ -1004,7 +1046,7 @@ def completion_window(bar, dev, a, t0_ref, marks):
                         w["first"] = v
                         events.append((now - t0, w["id"], v))
         signal = [w for w in wits if w["has_signal"] and w["predicate"] is not None]
-        if signal and all(w["first_change_ns"] is not None for w in signal):
+        if signal and all(w["first_change_ns"] is not None or w["early"] is not None for w in signal):
             if all_done_at is None:
                 all_done_at = now
             elif hold["mode"] == "gated" and now - all_done_at >= ns(hold["settle_ms"]):
@@ -1024,14 +1066,29 @@ def completion_window(bar, dev, a, t0_ref, marks):
         "loop_period_us_max": round(gaps[-1] / 1e3, 1) if gaps else None,
         "ffffffff_reads": ff_total,
         "completed": bool([w for w in wits if w["has_signal"]]) and all(
-            w["first_change_ns"] is not None for w in wits if w["has_signal"]),
+            w["first_change_ns"] is not None or w["early"] is not None
+            for w in wits if w["has_signal"]),
         "timed_out": hold["mode"] == "gated" and all_done_at is None,
-        "witnesses_completed": sum(1 for w in wits if w["first_change_ns"] is not None),
+        "witnesses_completed": sum(1 for w in wits
+                                   if w["first_change_ns"] is not None or w["early"] is not None),
+        "witnesses_early": sum(1 for w in wits if w["early"] is not None),
+        "first_sample_us": round(min((w["first_sample_ns"] for w in wits
+                                      if w["first_sample_ns"] is not None), default=None) / 1000.0, 1)
+                             if any(w["first_sample_ns"] is not None for w in wits) else None,
         "witnesses_with_signal": sum(1 for w in wits if w["has_signal"]),
-        "completion_ms": max((w["first_change"] for w in wits if w["first_change"] is not None),
+        "completion_ms": max((max([x for x in (w["first_change"], w["early"]) if x is not None])
+                              for w in wits if w["has_signal"]
+                              and (w["first_change"] is not None or w["early"] is not None)),
                              default=None),
+        "completion_measured_ms": max((w["first_change"] for w in wits
+                                       if w["first_change"] is not None), default=None),
+        "completion_bound": bool(wits) and all(w["early"] is not None for w in wits if w["has_signal"])
+                            and bool([w for w in wits if w["has_signal"]]),
         "witnesses": [{"id": w["id"], "name": w["name"], "kind": w["kind"], "mark": w["mark"],
                        "signal": w["has_signal"], "before": hx(w["before"]) if w["before"] is not None else None,
+                       "first_sample_us": round(w["first_sample_ns"] / 1000.0, 1)
+                                          if w["first_sample_ns"] is not None else None,
+                       "early_ms": w["early"],
                        "first_change_ms": w["first_change"], "changed_to": w["changed_to"],
                        "final": hx(w["final"]) if w["final"] is not None else None,
                        "reads": w["reads"], "ffffffff_reads": w["ff"]} for w in wits],
@@ -1169,23 +1226,32 @@ def mode_reset(a, rep):
                 bar.wr(SMC_IND_DATA, scope_written)
                 rep["misc_restored_on_refusal"] = hx(bar.rd(SMC_IND_DATA))
             raise
+        watch_wits = None
+        if a.completion_watch:
+            # Built and read before the trigger lands, because the clearing is faster than the loop's
+            # first read and a baseline taken after the write is a baseline of the reset's result.
+            marks = {}
+            for _, name, _, kind in COMPLETION_WATCH:
+                if kind == "mark":
+                    marks[name] = _sentinel_value(a.regs, name)
+            watch_wits = completion_witnesses(a, marks)
         t0 = time.perf_counter_ns()
+        if watch_wits is not None:
+            completion_prepass(bar, watch_wits, t0)
         rep["cfg_write_ret"] = dev.cfg_write(CFG_RESET_OFF, 4, RESET_MAGIC)
         step(rep, "wrote 0x39d5e86b at config 0x7c (ret=%d)" % rep["cfg_write_ret"])
         if a.completion_watch:
             # Brief v4's window: the witnesses are the completion test, so the posting poll that follows
             # in the older path is replaced, not added to. Every field the acceptance gate reads from
             # `poll` is still filled, from W0's samples, so the gate keeps its contract either way.
-            marks = {}
-            for _, name, _, kind in COMPLETION_WATCH:
-                if kind == "mark":
-                    marks[name] = _sentinel_value(a.regs, name)
-            cw, events = completion_window(bar, dev, a, t0, marks)
+            cw, events = completion_window(bar, dev, a, t0, None, watch_wits, True)
             rep["completion_watch"] = cw
-            step(rep, "completion watch: %d of %d signal witness(es) completed, last at %s ms, "
-                      "%d rounds, %s us median period, %d ffff read(s)"
-                 % (cw["witnesses_completed"], cw["witnesses_with_signal"], cw["completion_ms"],
-                    cw["rounds"], cw["loop_period_us_median"], cw["ffffffff_reads"]))
+            step(rep, "completion watch: %d of %d signal witness(es) completed, %d of them before the "
+                      "first sample at %s us, last bound %s ms, %d rounds, %s us median period, "
+                      "%d ffff read(s)"
+                 % (cw["witnesses_completed"], cw["witnesses_with_signal"], cw["witnesses_early"],
+                    cw["first_sample_us"], cw["completion_ms"], cw["rounds"],
+                    cw["loop_period_us_median"], cw["ffffffff_reads"]))
             if a.out:
                 with open(a.out + ".events.csv", "w") as fh:
                     fh.write("t_ns,witness,value\n")
@@ -1205,8 +1271,8 @@ def mode_reset(a, rep):
                                  "period_ms": 0, "samples": cw["rounds"],
                                  "sampled_ms": cw["span_ms"],
                                  "deadline_ms": cw["hold"].get("ms") or cw["hold"].get("timeout_ms"),
-                                 "sentinel_cleared_ms": w1["first_change_ms"] if w1 else None,
-                                 "mc_run_clear_ms": w3["first_change_ms"] if w3 else None,
+                                 "sentinel_cleared_ms": _clear_time(w1),
+                                 "mc_run_clear_ms": _clear_time(w3),
                                  "both_cleared_ms": cw["completion_ms"],
                                  "mc_run_at_first_sample": None,
                                  "timed_out": not cw["completed"]}

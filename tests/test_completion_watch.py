@@ -210,3 +210,99 @@ def test_without_the_watch_the_sequence_is_the_one_the_campaign_already_ran(tmp_
     assert any("wrote 0x39d5e86b at config 0x7c" in s for s in rep["steps"])
     assert any("SMC reset and clock disable" in s for s in rep["steps"])
     assert rep["verdict"]["magic_accepted_by_raw_path"] is True
+
+
+class FakeBar:
+    """A BAR with scripted values and the clock the loop reads, so the window's logic can be timed offline.
+
+    A subprocess cannot be driven to change a register between its own config write and its own first
+    read, so the early-completion path, the one the real card takes, is exercised here instead.
+    """
+
+    def __init__(self, values, clears_at=0):
+        self.values = dict(values)
+        self.clears_at = clears_at          # registers that go to their reset value on the first read
+        self.reads = {}
+
+    def rd(self, off):
+        self.reads[off] = self.reads.get(off, 0) + 1
+        # `clears_at` counts reads per offset, and the pre-pass is read 1, so clears_at=1 means the
+        # witness is already at its reset value on the loop's first in-window read.
+        if off in _CLEAR and self.clears_at is not None and self.reads[off] > self.clears_at:
+            self.values[off] = _CLEAR[off][1]
+        return self.values.get(off, 0)
+
+    def smc_rd(self, idx):
+        return 0x000205F4
+
+    def wr(self, off, val):
+        self.values[off] = val & 0xFFFFFFFF
+
+
+_CLEAR = {0xD20C: (0x440, 0x0), 0xDA0C: (0xC0, 0x0), 0x28C8: (0xA5800001, 0x0),
+          0x86D8: (0x0, 0x15000000), 0x30100: (0x5EED6F00, 0x0), 0x30104: (0x5EED6F01, 0x0)}
+
+
+class FakeCfg:
+    def cfg(self, off, size):
+        return 0x10
+
+
+def tool_module():
+    spec = importlib.util.spec_from_file_location("hawaii_cfg_reset", str(TOOL))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class Args:
+    hold = "fixed:5"
+    poll_ms = 5
+    complete = None
+    complete_ms = 2000
+    regs = str(REGS)
+    pc_trace = False
+
+
+def test_a_clearing_faster_than_the_first_read_reports_a_bound_not_no_signal():
+    mod = tool_module()
+    after_pass = {0x5428: 0x40000000, 0x30100: 0x5EED6F00, 0x30104: 0x5EED6F01,
+                  0x28C8: 0xA5800001, 0xD20C: 0x440, 0xDA0C: 0xC0, 0x86D8: 0x0}
+    marks = {"SCRATCH_REG0": 0x5EED6F00, "SCRATCH_REG1": 0x5EED6F01}
+    wits = mod.completion_witnesses(Args(), marks)
+    bar = FakeBar(after_pass, clears_at=1)     # every witness already reset by the loop's first read
+    t0 = time.perf_counter_ns()
+    mod.completion_prepass(bar, wits, t0)
+    cw, events = mod.completion_window(bar, FakeCfg(), Args(), t0, None, wits, True)
+    by = {w["id"]: w for w in cw["witnesses"]}
+    assert cw["witnesses_with_signal"] == 6, cw          # the pre-pass saw the live values
+    assert cw["witnesses_early"] == 6 and cw["witnesses_completed"] == 6, cw
+    assert cw["completed"] is True and cw["completion_measured_ms"] is None, cw
+    assert cw["completion_bound"] is True, cw
+    assert by["W3"]["before"] == "0xa5800001", by["W3"]  # baseline is the pre-write value
+    assert by["W3"]["early_ms"] is not None and by["W3"]["first_change_ms"] is None, by["W3"]
+    assert cw["first_sample_us"] is not None and cw["first_sample_us"] < 1000, cw
+    assert len(events) >= 6, events
+
+    # And the same loop on a card that clears one read later measures the change instead of bounding it.
+    wits2 = mod.completion_witnesses(Args(), marks)
+    bar2 = FakeBar(after_pass, clears_at=4)
+    t1 = time.perf_counter_ns()
+    mod.completion_prepass(bar2, wits2, t1)
+    cw2, _ = mod.completion_window(bar2, FakeCfg(), Args(), t1, None, wits2, True)
+    assert cw2["completion_bound"] is False, cw2
+    assert cw2["completion_measured_ms"] is not None, cw2
+    assert cw2["witnesses_early"] == 0, cw2
+
+
+def test_the_pre_pass_baseline_comes_from_before_the_write(tmp_path):
+    """The pre-pass values must be the baseline, so a witness's `before` is what the card held pre-write."""
+    root = build(tmp_path)
+    armed(root, tmp_path)
+    proc, rep, _ = watch(root, tmp_path, "base", "--hold", "fixed:20")
+    assert proc.returncode == 0, rep
+    by = {w["id"]: w for w in rep["completion_watch"]["witnesses"]}
+    assert by["W3"]["before"] == "0xa5800001", by["W3"]      # RUN set, the after-pass card's value
+    assert by["W4"]["before"] == "0x00000440", by["W4"]
+    assert by["W5"]["before"] == "0x000000c0", by["W5"]
+    assert by["W1"]["before"] == "0x5eed6f00", by["W1"]      # the mark, still down before the write
