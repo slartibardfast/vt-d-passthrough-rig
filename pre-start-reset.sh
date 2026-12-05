@@ -214,7 +214,7 @@ fi
 IMAGE_OK=no
 smc_image_check() {
   if [ -f hawaii_cfg_reset.py ]; then
-    sudo python3 -I hawaii_cfg_reset.py smc-image --out "$WORK/smc-image.json" >/dev/null 2>&1 || true
+    "${TOOL[@]}" smc-image "${ARGS[@]}" --out "$WORK/smc-image.json" >/dev/null 2>&1 || true
     IMAGE_OK=$(python3 -c '
 import json, sys
 try:
