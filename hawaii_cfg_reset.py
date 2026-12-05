@@ -909,7 +909,9 @@ def mc_stop(bar, rep):
 # The revised ladder's window (brief v4 as revised): three reads and no others, because every register of a
 # block held in reset is withdrawn as evidence. The counter comes through the indirect port, the marker sits in
 # the BIF domain, and the posted-memory register is outside every reset domain.
-RUNG_SCRATCH = 0x00008010          # BIF_SCRATCH0, where the tool's own marker lives
+RUNG_SCRATCH = 0x00005438          # BIF_SCRATCH0, where the tool's own marker lives: the register
+                                   # list puts it at 0x5438, and 0x8010 is GRBM_STATUS, which a first
+                                   # version read by mistake and reported as a moved marker
 RUNG_MEMSIZE = 0x00005428          # CONFIG_MEMSIZE
 RUNG_PATTERN = 0xA5A50000          # written after the window and read back to prove the path answers
 

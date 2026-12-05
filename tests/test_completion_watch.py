@@ -311,7 +311,7 @@ def test_the_pre_pass_baseline_comes_from_before_the_write(tmp_path):
 def test_the_rung_window_reads_only_the_three_permitted_registers(tmp_path):
     """The revised ladder's instrument: the counter, the marker, the posted-memory register, and nothing else."""
     mod = tool_module()
-    after_pass = {0x5428: 0x40000000, 0x8010: 0x5EED0B1F, 0x30100: 0x5EED6F00}
+    after_pass = {0x5428: 0x40000000, 0x5438: 0x5EED0B1F, 0x30100: 0x5EED6F00}
     bar = FakeBar(after_pass, clears_at=None)
     args = Args()
     args.hold = "fixed:20"
@@ -325,7 +325,7 @@ def test_the_rung_window_reads_only_the_three_permitted_registers(tmp_path):
     touched = set(bar.reads)
     # Only the counter's indirect pair, the marker and the posted-memory register were read. The counter goes
     # through SMC_IND_INDEX/SMC_IND_DATA, which are the two offsets the fake answers for smc_rd.
-    allowed = {0x8010, 0x5428, mod.SMC_IND_INDEX, mod.SMC_IND_DATA}
+    allowed = {0x5438, 0x5428, mod.SMC_IND_INDEX, mod.SMC_IND_DATA}
     assert touched <= allowed, sorted(hex(x) for x in touched - allowed)
 
     rep = {}
