@@ -56,10 +56,20 @@ def read_mmio(path, offsets):
 
 def dead_all_ff(sample):
     """True when every byte of the answer is 0xff: the device is not answering, it is not busy."""
+    if isinstance(sample, (bytes, bytearray)):
+        return len(sample) > 0 and all(b == 0xFF for b in sample)
+    return len(sample) > 0 and all(v == 0xFFFFFFFF for v in sample if v is not None)
+
+
+def identity(dev):
+    """The vendor and device ID the kernel recorded at enumeration, which is the one reference a host-side
+    reader has that does not go through the path being tested."""
     try:
-        return bytes(sample) == b"\xff" * len(sample)
-    except TypeError:
-        return all(v == 0xFFFFFFFF for v in sample)
+        vendor = open(os.path.join(dev, "vendor")).read().strip()
+        device = open(os.path.join(dev, "device")).read().strip()
+        return int(vendor, 16), int(device, 16)
+    except Exception:
+        return None
 
 
 def report(label, samples, show):
@@ -95,6 +105,20 @@ def main():
     start, length = CFG_RANGE
     cfg = [read_config(os.path.join(dev, "config"), start, length) for _ in range(a.reads)]
     bad = report("config", cfg, lambda v: v[:8].hex() + " " + v[8:16].hex())
+    want = identity(dev)
+    if want:
+        # Agreement is not correctness. A path can answer the same wrong thing sixty-four times, and a probe
+        # that only measures variety will call that stable. The kernel's cached IDs, taken at enumeration, are
+        # the one fact on this machine that does not travel along the path under test.
+        expect = struct.pack("<HH", *want)
+        wrong = sum(1 for c in cfg if c[0:4] != expect)
+        print("   the kernel enumerated %04x:%04x; %d of %d reads returned %s at offset 0"
+              % (want[0], want[1], wrong, len(cfg), "a different ID" if wrong else "that ID"))
+        if wrong:
+            # 2 means consistent-but-wrong, which is its own verdict: a path that varies and a path that
+            # steadily lies both fail the read, and a reader needs to know which one it is looking at.
+            print("   WRONG: the config reads disagree with the IDs the kernel enumerated")
+            bad = 2 if bad == 1 else bad
 
     bar = os.path.join(dev, a.bar)
     mmio = None
@@ -109,10 +133,12 @@ def main():
     else:
         print("%-10s absent, nothing read" % a.bar)
 
-    print("-- verdict: config %s" % ("stable" if bad == 1 else "UNSTABLE"))
+    print("-- verdict: config %s" % {1: "stable", 2: "CONSISTENTLY WRONG",
+                                     None: "not read"}.get(bad, "UNSTABLE"))
     if mmio:
-        print("-- verdict: %s %s" % (a.bar, "stable" if bad2 == 1 else "UNSTABLE"))
-    if all(v == 0xFFFFFFFF for v in (mmio[0] if mmio else ())):
+        print("-- verdict: %s %s" % (a.bar, {1: "stable", 2: "CONSISTENTLY WRONG"}.get(
+            bad2, "UNSTABLE") if not dead_all_ff(mmio[0]) else "DEAD (0xffffffff)"))
+    if mmio and dead_all_ff(mmio[0]):
         print("-- the BAR reads 0xffffffff at every sampled offset: the device is not answering MMIO")
     return 0 if bad == 1 else 1
 
