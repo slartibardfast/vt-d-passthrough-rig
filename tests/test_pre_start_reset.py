@@ -326,3 +326,17 @@ def test_a_rung_can_keep_its_depth_snaps(tmp_path):
     names = sorted(p.name for p in snaps.iterdir())
     assert any(n.endswith("-dirty.json") for n in names), names
     assert any(n.endswith("-after.json") for n in names), names
+
+
+def test_a_rung_reads_the_wide_tier_before_the_write(tmp_path):
+    """The row's depth covers SDMA, MC, IH and display, so the pre-reset snap has to read that tier too."""
+    root = build(tmp_path)
+    snaps = tmp_path / "snaps"
+    proc, entry, _ = run_step(root, tmp_path, tag="tier2",
+                              env={"PRE_START_RUNG": "1", "PRE_START_HOLD": "fixed:20",
+                                   "PRE_START_SNAP_DIR": str(snaps)})
+    assert proc.returncode == 0, proc.stderr
+    import json as _json
+    dirty = next(p for p in snaps.iterdir() if p.name.endswith("-dirty.json"))
+    report = _json.loads(dirty.read_text())
+    assert report.get("regs_tier2"), "the dirty snap carries the wide tier"

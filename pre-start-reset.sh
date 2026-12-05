@@ -274,7 +274,9 @@ fi
 # because a mark left behind would be read as a clearing by the next row.
 attempt() {   # attempt <suffix> <extra tool args...>: one mark / write / unmark cycle
   local suffix=$1; shift
-  run_tool "mark$suffix" snap --mark --regs "$REGS"
+  # --tier2 reads the wide register set as well as the sentinels, so the row's depth covers SDMA, MC, IH and
+  # display and not only the GFX domain the sentinels live in.
+  run_tool "mark$suffix" snap --mark --tier2 --regs "$REGS"
   if [ "$RUNG" = 1 ]; then
     run_tool "reset$suffix" reset --scope gfx --regs "$REGS" --rung-watch --hold "$HOLD" --pattern-test "$@"
   elif [ "$WATCH" = 1 ]; then
