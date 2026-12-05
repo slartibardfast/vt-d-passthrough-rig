@@ -19,6 +19,10 @@
 #     read-only state is not a variant;
 #   - a raw disk as the golden, because a qcow2 overlay cannot back onto a raw file, and a
 #     runner that "helpfully" converted one would be silently making a second golden;
+#   - a boot the host configuration of the reset protocol does not cover, because a secondary bus
+#     reset after a guest has used this card leaves it not ready and only a cold boot brings it back
+#     (the protocol's host configuration, re-checked on every boot because a reboot drops sysfs
+#     settings);
 #   - a boot the pre-start step refuses, or one whose step line it cannot find, because a card of
 #     unknown state turns the run into a measurement of whatever the launch before it left
 #     (call/0031, call/0037). Every boot this loop takes is a stepped boot; there is no flag to
@@ -318,6 +322,7 @@ if [ -n "$DRY" ]; then
     "$(basename "$DISPLAY_DLL")"
   [ -z "$CLASS_BINDING" ] || printf 'plan: the class node on the overlay volume is bound from %s\n' \
     "$(basename "$CLASS_BINDING")"
+  printf 'plan: the protocol blocks every bus-reset path on the card and takes the host configuration if a reboot dropped it\n'
   printf 'plan: the pre-start step puts the card in a known state, and its line is copied into run.json\n'
   printf 'plan: guest memory is kept off huge pages for the boot, and the policy is restored after\n'
   printf 'plan: the run is held %ss, then closed through the monitor, so the hives flush\n' "$HOLD"
@@ -372,6 +377,60 @@ if [ -z "$NO_BOOTLOG" ] || [ -n "$DISPLAY_DLL" ] || [ -n "$CLASS_BINDING" ]; the
       "class_binding_sha256=$(sha256sum "$CLASS_BINDING" | cut -d' ' -f1)"
   fi
 fi
+
+# host-protocol:begin
+# The reset protocol's host configuration, checked on every boot because sysfs loses it at a reboot.
+# A secondary bus reset after a guest has used this card leaves it not ready, and only a cold boot
+# brings it back, so the protocol blocks every bus-reset path once per host boot before the first VM
+# start: an empty reset_method on the GPU function keeps the function reset from firing at VFIO open,
+# and the audio function held off vfio-pci keeps the device set from being wholly owned, which is what
+# the bus reset at VFIO close requires. The loop applies those two, refuses rather than booting with a
+# path open, and leaves a driver it has no claim on alone.
+GPU_BDF=0000:02:00.0
+AUDIO_BDF=0000:02:00.1
+SYSFS=${SYSFS_ROOT:-/sys}
+GPU_PATH="$SYSFS/bus/pci/devices/$GPU_BDF"
+AUDIO_PATH="$SYSFS/bus/pci/devices/$AUDIO_BDF"
+PROTOCOL_BAD=""
+driver_of() { local l; [ -L "$1/driver" ] || return 0; l=$(readlink "$1/driver"); printf '%s' "${l##*/}"; }
+if [ ! -d "$GPU_PATH" ]; then
+  PROTOCOL_BAD="no $GPU_BDF under $SYSFS/bus/pci/devices, so the card is not on this host"
+else
+  if [ -n "$(cat "$GPU_PATH/reset_method" 2>/dev/null)" ]; then
+    printf '\n' | sudo tee "$GPU_PATH/reset_method" >/dev/null 2>&1 \
+      && printf 'protocol: reset_method cleared on %s\n' "$GPU_BDF" \
+      || printf 'protocol: %s refused the reset_method write\n' "$GPU_PATH/reset_method"
+  fi
+  if [ "$(driver_of "$AUDIO_PATH")" = "vfio-pci" ]; then
+    printf 'none\n' | sudo tee "$AUDIO_PATH/driver_override" >/dev/null 2>&1
+    printf '%s\n' "$AUDIO_BDF" | sudo tee "$AUDIO_PATH/driver/unbind" >/dev/null 2>&1 \
+      && printf 'protocol: %s unbound from vfio-pci, so the device set is never wholly owned\n' "$AUDIO_BDF"
+  fi
+  if [ "$(driver_of "$GPU_PATH")" != "vfio-pci" ]; then
+    PROTOCOL_BAD="$GPU_BDF is bound to $(driver_of "$GPU_PATH" || echo nothing); the guest cannot be given it"
+  fi
+  AUDIO_DRIVER=$(driver_of "$AUDIO_PATH")
+  if [ "$AUDIO_DRIVER" = "vfio-pci" ]; then
+    PROTOCOL_BAD="$AUDIO_BDF is still bound to vfio-pci after the unbind, so the bus reset at VFIO close remains open"
+  elif [ -n "$AUDIO_DRIVER" ]; then
+    PROTOCOL_BAD="$AUDIO_BDF is bound to $AUDIO_DRIVER; the protocol wants it driverless, and unbinding a driver this rig has no claim on is not this loop's act"
+  fi
+  RESET_METHOD=$(cat "$GPU_PATH/reset_method" 2>/dev/null)
+  if [ -n "$RESET_METHOD" ]; then
+    PROTOCOL_BAD="${PROTOCOL_BAD:+$PROTOCOL_BAD; }$GPU_BDF still reads reset_method $RESET_METHOD"
+  fi
+  if [ -n "$PROTOCOL_BAD" ]; then
+    printf 'the protocol refuses the boot: %s\n' "$PROTOCOL_BAD" >&2
+    printf 'the host configuration is a per-boot act and a reboot drops it; run these, then re-run this command:\n' >&2
+    printf '  echo | sudo tee /sys/bus/pci/devices/%s/reset_method\n' "$GPU_BDF" >&2
+    printf '  echo none | sudo tee /sys/bus/pci/devices/%s/driver_override\n' "$AUDIO_BDF" >&2
+    printf '  echo %s | sudo tee /sys/bus/pci/devices/%s/driver/unbind\n' "$AUDIO_BDF" "$AUDIO_BDF" >&2
+    exit 4
+  fi
+  printf 'protocol: every bus-reset path on %s is blocked and %s holds no driver\n' "$GPU_BDF" "$AUDIO_BDF"
+  amend "protocol_reset_method=none" "protocol_audio_driver=${AUDIO_DRIVER:-none}"
+fi
+# host-protocol:end
 
 # The launcher's pre-start step (call/0035): the host acts on the card before QEMU is given it,
 # because no in-guest path to a reset exists and VFIO drops the one the PCI core would try
@@ -518,6 +577,19 @@ amend "ended=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "outcome=$OUTCOME" "lived_seconds=$
 # The collector has nothing left to read once the guest is gone, and leaving it alive poisons the
 # next run for the reason this script refuses one at the start.
 "$RIG/kdc-running.sh" stop || true
+
+# The protocol's after-exit check, the act it asks for once QEMU is gone. vfio-pci saves and restores
+# the BARs around a VM run, and a card whose BARs have stopped decoding reads dead at the next boot's
+# step, which is how this campaign lost one. The check is read-only, runs while the machine is gone,
+# and its answer is recorded beside the run so a later reader sees the card's state at the moment the
+# guest let go.
+if sudo python3 "$RIG/bar-check.py" --dry-run --out "$RUN/bar-check-after-exit.json" 2>"$RUN/bar-check-after-exit.err"; then
+  amend "bars_after_exit=agree"
+else
+  amend "bars_after_exit=disagree"
+  printf 'bars: the registers no longer agree with the kernel map after the run; read %s\n' \
+    "$RUN/bar-check-after-exit.json" >&2
+fi
 
 # A bugcheck is a crash even when the machine later shuts down cleanly. The contract used to infer
 # crashes from how the run ended, so two boots whose guests double-faulted inside the display driver

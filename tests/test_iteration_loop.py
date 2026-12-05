@@ -426,6 +426,129 @@ def test_the_loop_restores_the_huge_page_policy_on_exit(tmp_path):
         assert target.read_text() == expected + "\n", marker
 
 
+PROTOCOL_BEGIN = "# host-protocol:begin"
+PROTOCOL_END = "# host-protocol:end"
+
+
+def _protocol_block():
+    """The host-configuration block, taken from the loop's own text so a test can run it."""
+    src = (ROOT / "run-experiment.sh").read_text()
+    start = src.index(PROTOCOL_BEGIN)
+    body = src[start + len(PROTOCOL_BEGIN): src.index(PROTOCOL_END, start)]
+    return body
+
+
+def _fake_sysfs(tmp_path, gpu_driver="vfio-pci", audio_driver=None, reset_method="bus"):
+    """A sysfs tree with the two functions, their drivers, and a reset_method that can be cleared."""
+    sysfs = tmp_path / "sys"
+    dev = lambda bdf: sysfs / "bus/pci/devices" / bdf  # noqa: E731
+    for bdf in ("0000:02:00.0", "0000:02:00.1"):
+        dev(bdf).mkdir(parents=True)
+        (dev(bdf) / "driver_override").write_text("(null)\n")
+    (dev("0000:02:00.0") / "reset_method").write_text((reset_method or "") + "\n")
+    drivers = sysfs / "bus/pci/drivers"
+    for name in filter(None, {gpu_driver, audio_driver}):
+        (drivers / name).mkdir(parents=True, exist_ok=True)
+    if gpu_driver:
+        (dev("0000:02:00.0") / "driver").symlink_to(drivers / gpu_driver)
+    if audio_driver:
+        (dev("0000:02:00.1") / "driver").symlink_to(drivers / audio_driver)
+    return sysfs
+
+
+def _run_protocol_block(tmp_path, sysfs):
+    """Run the block with the loop's own variables, a stubbed sudo, and amended fields logged."""
+    amended = tmp_path / "amended.txt"
+    prelude = ("amend() { printf '%s\\n' \"$*\" >> " + str(amended) + "; }\n"
+               "sudo() { \"$@\"; }\nSYSFS_ROOT=" + str(sysfs) + "\n")
+    script = tmp_path / "protocol.sh"
+    script.write_text("set -uo pipefail\n" + prelude + _protocol_block())
+    proc = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=60)
+    return proc, amended.read_text() if amended.exists() else ""
+
+
+def test_the_loop_sets_the_host_configuration_up_before_the_step_and_the_boot():
+    """A bus reset after a guest has used this card costs the card, so the order is the property."""
+    src = (ROOT / "run-experiment.sh").read_text()
+    protocol = src.index(PROTOCOL_BEGIN)
+    step = src.index(STEP_CALL)
+    boot = src.index(BOOT_CALL)
+    dry = src.index(r"printf 'dry run: prepared and planned")
+    assert dry < protocol, "a dry run must not write to sysfs"
+    assert protocol < step, "the bus-reset paths are closed before the step touches the card"
+    assert step < boot, "and the card is in a known state before QEMU is handed it"
+
+
+def test_an_open_reset_method_is_cleared_and_recorded(tmp_path):
+    """`reset_method: bus` at VFIO open is a function reset on a card a guest has used."""
+    sysfs = _fake_sysfs(tmp_path, reset_method="bus")
+    proc, amended = _run_protocol_block(tmp_path, sysfs)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (sysfs / "bus/pci/devices/0000:02:00.0/reset_method").read_text().strip() == ""
+    assert "protocol:" in proc.stdout, proc.stdout
+    assert "protocol_reset_method=none" in amended, amended
+
+
+def test_the_loop_issues_the_unbind_and_refuses_if_the_device_stays_bound(tmp_path):
+    """The bus reset at VFIO close needs every function in the set, so .1 has to be off vfio-pci.
+
+    A test tree has no kernel, so writing its `unbind` file removes no link. That makes this the
+    stronger check rather than a weaker one: the block has to re-read the driver and refuse, because
+    a loop that trusts its own write to `unbind` would boot with the bus reset at VFIO close still
+    open, which is the path that cost this campaign a card.
+    """
+    sysfs = _fake_sysfs(tmp_path, audio_driver="vfio-pci")
+    audio = sysfs / "bus/pci/devices/0000:02:00.1"
+    unbind = sysfs / "bus/pci/drivers/vfio-pci/unbind"
+    proc, _ = _run_protocol_block(tmp_path, sysfs)
+    assert unbind.is_file(), "no unbind was issued for the audio function"
+    assert unbind.read_text().strip() == "0000:02:00.1"
+    assert (audio / "driver_override").read_text().strip() == "none"
+    assert proc.returncode != 0, "the block must re-read the driver rather than trust its own write"
+    assert "0000:02:00.1" in proc.stderr and "unbind" in proc.stderr
+
+
+def test_a_driver_this_rig_does_not_know_is_left_alone_and_the_boot_is_refused(tmp_path):
+    """Unbinding a driver the rig has no claim on is not this loop's act, so it asks instead."""
+    sysfs = _fake_sysfs(tmp_path, audio_driver="snd_hda_intel")
+    audio = sysfs / "bus/pci/devices/0000:02:00.1"
+    proc, _ = _run_protocol_block(tmp_path, sysfs)
+    assert proc.returncode != 0, "a bus-reset path is open, so the boot must not start"
+    assert (audio / "driver").exists(), "the loop must not unbind a driver it does not know"
+    assert "snd_hda_intel" in (proc.stdout + proc.stderr)
+    for need in ("reset_method", "driver_override", "unbind"):
+        assert need in proc.stderr, "the remedy has to name every command: %s" % need
+
+
+def test_a_card_not_on_vfio_pci_refuses_the_boot(tmp_path):
+    sysfs = _fake_sysfs(tmp_path, gpu_driver="amdgpu")
+    proc, _ = _run_protocol_block(tmp_path, sysfs)
+    assert proc.returncode != 0
+    assert "0000:02:00.0" in (proc.stdout + proc.stderr)
+
+
+def test_an_already_configured_host_is_written_to_not_at_all(tmp_path):
+    """The second boot of a host session must be a no-op, since every write is a host act."""
+    sysfs = _fake_sysfs(tmp_path, reset_method="")
+    audio = sysfs / "bus/pci/devices/0000:02:00.1"
+    before = (audio / "driver_override").read_text()
+    proc, amended = _run_protocol_block(tmp_path, sysfs)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (audio / "driver_override").read_text() == before
+    assert "protocol_reset_method=none" in amended and "protocol_audio_driver=none" in amended
+
+
+def test_the_loop_reads_the_bars_after_the_machine_is_gone():
+    """The protocol's after-exit check is what catches the BAR corruption that killed a card."""
+    src = (ROOT / "run-experiment.sh").read_text()
+    waited = src.index(r'"$RIG/guest-running.sh" wait')
+    check = src.index('bar-check.py')
+    collected = src.index("if collect; then")
+    assert waited < check, "the check belongs after QEMU has exited, not before"
+    assert check < collected, "and it is read before the overlay is attached for the read-back"
+    assert "--dry-run" in src[check - 200: check + 200], "the after-exit check must not write"
+
+
 def test_the_dry_run_announces_the_step_and_the_huge_page_policy(golden_dir, tmp_path):
     """A dry run must print what a real boot will do to the card and to the host's policy."""
     out, manifest, _, _, _ = golden_dir
@@ -437,4 +560,5 @@ def test_the_dry_run_announces_the_step_and_the_huge_page_policy(golden_dir, tmp
     plan = r.stdout.lower()
     assert "pre-start" in plan and "step" in plan, r.stdout
     assert "huge page" in plan or "hugepage" in plan, r.stdout
+    assert "bus reset" in plan or "bus-reset" in plan, "the dry run has to say the host is configured"
     assert "restor" in plan, "the policy is set for the boot, not left set"
