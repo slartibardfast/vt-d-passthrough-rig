@@ -58,7 +58,7 @@ run live unmark               unmark --regs "$R" --pre "$DEST/pre.json"
 step() {   # step <tree> <name>: the pre-start step against one fake shape, exit recorded
   local tree=$1 name=$2 code=0
   ./pre-start-reset.sh --sysfs-root "$DEST/$tree" --log "$DEST/pre-start.jsonl" \
-    --suspend-cmd true >"$DEST/$name.out" 2>&1 || code=$?
+    >"$DEST/$name.out" 2>&1 || code=$?
   printf '%-26s exit %d\n' "$name" "$code" | tee -a "$DEST/exits.txt"
 }
 

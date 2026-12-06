@@ -2,9 +2,10 @@
 
 The step is the reviewer's branch table (plan/0011#put-the-reset-in-the-launcher-s-pre-start-path),
 so each fake shape stands for one row of it and the test asserts the branch named in the log. The
-suspend is stubbed by --suspend-cmd, so no test can sleep the machine. The write is asserted to be
-the untraced proven command, because the 250 ms gap before the SMC halt is the property the step
-exists to keep (reset-executor-findings.md §5).
+host suspends: forbidden outright, because the machine is shared. No branch of the step puts it to
+sleep and no test needs a stub for one, since the source itself is asserted free of any suspend
+command. The write is asserted to be the untraced proven command, because the 250 ms gap before the
+SMC halt is the property the step exists to keep (reset-executor-findings.md §5).
 """
 import json
 import struct
@@ -47,28 +48,26 @@ def dev_path(root):
 
 
 def run_step(root, tmp_path, extra=(), env=None, tag="x"):
-    """One step run, with its own log and its own suspend marker.
+    """One step run against a fake tree, with its own log.
 
-    The marker is per tag on purpose: a loop over several shapes must not read an earlier run's
-    suspend as this run's.
+    The log is per tag on purpose: a loop over several shapes must not read an earlier run's line
+    as this run's. There is no suspend marker to hand the step, because nothing in it suspends.
     """
     log = tmp_path / ("log-%s.jsonl" % tag)
-    marker = tmp_path / ("suspended-%s" % tag)
     import os
     run_env = dict(os.environ)
     run_env.setdefault("PRE_START_COMPLETE_MS", "60")
     run_env.update(env or {})
-    proc = subprocess.run([str(STEP), "--sysfs-root", str(root), "--log", str(log),
-                           "--suspend-cmd", "echo x >> %s" % marker, *extra],
+    proc = subprocess.run([str(STEP), "--sysfs-root", str(root), "--log", str(log), *extra],
                           capture_output=True, text=True, timeout=180, env=run_env)
     entries = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
-    return proc, (entries[-1] if entries else None), marker.exists()
+    return proc, (entries[-1] if entries else None)
 
 
 @pytest.mark.parametrize("options,branch,exit_code", [
     ((), "reset", 0),
     (("--smc-stopped",), "release-reset", 0),
-    (("--smc-rom",), "s3", 0),
+    (("--smc-rom",), "rom-no-firmware", 5),
     (("--unposted",), "boot", 0),
     (("--smc-index-dead",), "dead-card", 4),
     (("--mmio-dead",), "dead-card", 4),
@@ -76,37 +75,52 @@ def run_step(root, tmp_path, extra=(), env=None, tag="x"):
 ])
 def test_each_shape_takes_its_registered_branch(tmp_path, options, branch, exit_code):
     root = build(tmp_path, *options)
-    proc, entry, suspended = run_step(root, tmp_path)
+    proc, entry = run_step(root, tmp_path)
     assert proc.returncode == exit_code, proc.stderr
     assert entry is not None, "every run must write a log line"
     assert entry["branch"] == branch
     assert entry["exit"] == exit_code
-    assert suspended is (branch == "s3"), "only the suspend branch may sleep the machine"
 
 
-def test_the_unposted_card_boots_without_a_suspend_or_a_write(tmp_path):
+def test_no_branch_suspends_the_host():
+    """The machine is shared, so the prohibition lives in the source, not in a test's stub."""
+    src = (RIG / "pre-start-reset.sh").read_text()
+    for forbidden in ("rtcwake", "systemctl suspend", "pm-suspend", "/proc/acpi/sleep",
+                      "echo mem >", "--suspend-cmd", "do_s3"):
+        assert forbidden not in src, "the step still carries a suspend path: %s" % forbidden
+
+
+def test_a_refusal_names_the_one_recovery_left(tmp_path):
+    """A card the step cannot prepare stops here, and the remedy has to name its means."""
+    root = build(tmp_path, "--smc-rom")
+    proc, entry = run_step(root, tmp_path, tag="refusal")
+    assert proc.returncode == 5, proc.stderr
+    assert "cold boot" in proc.stderr and "PSU off" in proc.stderr, proc.stderr
+    assert entry["branch"] == "rom-no-firmware"
+
+
+def test_the_unposted_card_boots_without_a_write(tmp_path):
     """call/0038: the direct-boot branch is the whole of it, so the step must stay its hands."""
     root = build(tmp_path, "--unposted")
     before = cfg_bytes(root, CFG_RESET_OFF)
-    proc, entry, suspended = run_step(root, tmp_path, tag="boot")
+    proc, entry = run_step(root, tmp_path, tag="boot")
     assert proc.returncode == 0 and entry["branch"] == "boot"
-    assert not suspended
     assert [a["cmd"] for a in entry["actions"]] == ["probe"]
     assert cfg_bytes(root, CFG_RESET_OFF) == before
     assert entry["completion"] is None, "nothing was written, so there is nothing to complete"
 
 
-def test_only_the_s3_branch_suspends_the_host(tmp_path):
+def test_no_running_shape_puts_the_host_to_sleep(tmp_path):
     for options in ((), ("--smc-stopped",), ("--unposted",)):
         root = build(tmp_path, *options)
-        _, entry, suspended = run_step(root, tmp_path, tag="s3-" + (options[0] if options else "live"))
-        assert not suspended
+        _, entry = run_step(root, tmp_path, tag="sleep-" + (options[0] if options else "live"))
         assert not any("rtcwake" in a["cmd"] for a in entry["actions"])
+        assert not any("suspend" in a["cmd"] for a in entry["actions"])
 
 
 def test_the_write_is_the_untraced_proven_command(tmp_path):
     root = build(tmp_path)
-    _, entry, _ = run_step(root, tmp_path)
+    _, entry = run_step(root, tmp_path)
     writes = [a for a in entry["actions"] if a["cmd"].startswith("reset ")]
     assert len(writes) == 1 and writes[0]["exit"] == 0, entry["actions"]
     assert writes[0]["cmd"].startswith("reset --scope gfx"), writes
@@ -120,7 +134,7 @@ def test_the_sentinel_is_marked_polled_and_put_back(tmp_path):
     root = build(tmp_path)
     offs = [OFFSETS["SCRATCH_REG0"], OFFSETS["SCRATCH_REG1"]]
     before = [bar5(root, off) for off in offs]
-    _, entry, _ = run_step(root, tmp_path)
+    _, entry = run_step(root, tmp_path)
     cmds = [a["cmd"] for a in entry["actions"]]
     assert any(c.startswith("snap --mark") for c in cmds), cmds
     assert any(c.startswith("unmark --pre") for c in cmds), cmds
@@ -137,10 +151,9 @@ def test_a_dead_card_is_refused_without_a_write(tmp_path):
     for options in (("--card-gone",), ("--mmio-dead",)):
         root = build(tmp_path, *options)
         before = cfg_bytes(root, CFG_RESET_OFF)
-        proc, entry, suspended = run_step(root, tmp_path, tag="dead-" + options[0].strip("-"))
+        proc, entry = run_step(root, tmp_path, tag="dead-" + options[0].strip("-"))
         assert proc.returncode == 4
         assert entry["branch"] == "dead-card"
-        assert not suspended
         assert cfg_bytes(root, CFG_RESET_OFF) == before
         assert all(a["cmd"] != "reset --scope gfx" for a in entry["actions"])
 
@@ -155,7 +168,7 @@ def test_the_step_marks_no_sentinels(tmp_path):
 
 def test_the_log_names_the_state_read_on_both_sides_of_the_action(tmp_path):
     root = build(tmp_path)
-    _, entry, _ = run_step(root, tmp_path)
+    _, entry = run_step(root, tmp_path)
     for key in ("ts", "branch", "exit", "before", "actions", "after", "halted_ms", "tool",
                 "rig_commit"):
         assert key in entry, key
@@ -169,11 +182,13 @@ def test_the_log_names_the_state_read_on_both_sides_of_the_action(tmp_path):
     assert entry["halted_ms"] is not None and entry["halted_ms"] < 5 * 60 * 1000
 
 
-def test_a_release_that_does_not_take_falls_through_to_s3(tmp_path):
-    """The tree's "else S3" for the release row, driven by a tool whose smc-start refuses.
+def test_a_release_that_does_not_take_refuses_the_boot(tmp_path):
+    """The release row's refusal, driven by a tool whose smc-start refuses.
 
     A release that returns firmware is the `--smc-stopped` case above; a release that does not
-    take, for any reason, must reach the same fall-through and must never write the config.
+    take, for any reason, must stop the boot here and must never write the config. There is no
+    fall-through any more: the suspend it used to reach is forbidden, and the refusal names the
+    recovery that is left.
     """
     root = build(tmp_path, "--smc-stopped")
     tool = tmp_path / "stub" / "hawaii_cfg_reset.py"
@@ -188,9 +203,10 @@ def test_a_release_that_does_not_take_falls_through_to_s3(tmp_path):
     assert patched.count("_release_refused") == 2, "the stub did not land in the tool copy"
     tool.write_text(patched)
     before = cfg_bytes(root, CFG_RESET_OFF)
-    proc, entry, suspended = run_step(root, tmp_path, env={"PRE_START_TOOL": str(tool)})
-    assert proc.returncode == 0, proc.stderr
-    assert entry["branch"] == "s3" and suspended
+    proc, entry = run_step(root, tmp_path, env={"PRE_START_TOOL": str(tool)})
+    assert proc.returncode == 5, proc.stderr
+    assert entry["branch"] == "smc-start-failed"
+    assert "cold boot" in proc.stderr, proc.stderr
     releases = [a for a in entry["actions"] if a["cmd"].startswith("smc-start")]
     assert releases and releases[0]["exit"] == 2
     assert all(a["cmd"] != "reset --scope gfx" for a in entry["actions"])
@@ -215,29 +231,31 @@ def test_the_launcher_announces_the_run_before_it_touches_the_card():
     assert step < started, "the step must finish before QEMU is started"
 
 
-def test_an_unfinished_reset_is_retried_once_and_then_suspended(tmp_path):
+def test_an_unfinished_reset_is_retried_once_and_then_refused(tmp_path):
     """Brief v4's rule, exercised on a card that cannot complete.
 
     The fake models no reset, so with the watch on every cycle reads `completed: false`. That is the
-    honest way to drive the rule offline: the expectation is the sequence, not a passing verdict.
+    honest way to drive the rule offline: the expectation is the sequence, not a passing verdict. The
+    suspend the rule used to end on is forbidden, so the sequence now ends at a refusal, and the boot
+    does not start on a card the witnesses say was never reset.
     """
     root = build(tmp_path)
-    proc, entry, suspended = run_step(root, tmp_path, tag="watch",
-                                      env={"PRE_START_WATCH": "1", "PRE_START_HOLD": "gated:20:120"})
-    assert proc.returncode == 0, suspended
+    proc, entry = run_step(root, tmp_path, tag="watch",
+                           env={"PRE_START_WATCH": "1", "PRE_START_HOLD": "gated:20:120"})
+    assert proc.returncode == 5, proc.stderr
     assert entry["watch"] == "1"
     assert entry["completed"] is False
     assert entry["hold"] == {"mode": "gated", "settle_ms": 20, "timeout_ms": 120}, entry["hold"]
-    assert entry["branch"] == "reset-incomplete-s3"
+    assert entry["branch"] == "reset-incomplete"
     cmds = [a["cmd"] for a in entry["actions"]]
     assert sum(1 for c in cmds if c.startswith("reset ")) == 2, cmds
     assert sum(1 for c in cmds if c.startswith("unmark")) == 2, "both attempts put their marks back"
-    assert any("rtcwake" in c for c in cmds), cmds
+    assert "cold boot" in proc.stderr, proc.stderr
 
 
 def test_the_watch_off_path_stays_the_sequence_the_acceptance_run_used(tmp_path):
     root = build(tmp_path)
-    proc, entry, _ = run_step(root, tmp_path, tag="nowatch")
+    proc, entry = run_step(root, tmp_path, tag="nowatch")
     assert entry["watch"] == "0" and entry["completed"] is None
     assert entry["branch"] == "reset"
     assert sum(1 for a in entry["actions"] if a["cmd"].startswith("reset ")) == 1
@@ -251,9 +269,9 @@ def test_the_step_line_carries_its_own_witnesses(tmp_path):
     pointed only at those files would be a pointer into nothing the next day.
     """
     root = build(tmp_path)
-    proc, entry, _ = run_step(root, tmp_path, tag="witnesses",
-                              env={"PRE_START_WATCH": "1", "PRE_START_HOLD": "gated:20:120"})
-    assert proc.returncode == 0
+    proc, entry = run_step(root, tmp_path, tag="witnesses",
+                           env={"PRE_START_WATCH": "1", "PRE_START_HOLD": "gated:20:120"})
+    assert proc.returncode == 5 and entry["branch"] == "reset-incomplete", entry
     assert entry["work_dir"], "the row names where its reports were written"
     assert entry["first_sample_us"] is not None, entry
     wits = entry["completion_witnesses"]
@@ -277,7 +295,7 @@ def test_the_step_checks_the_bar_registers_first_and_restores_them(tmp_path, mon
     cfg = bytearray((dev / "config").read_bytes())
     struct.pack_into("<I", cfg, 0x24, 0x00000000)
     (dev / "config").write_bytes(bytes(cfg))
-    proc, entry, _ = run_step(root, tmp_path, tag="barcheck")
+    proc, entry = run_step(root, tmp_path, tag="barcheck")
     assert proc.returncode == 0, proc.stderr
     bc = entry.get("bar_check")
     assert bc and bc["checked"] is True, bc
@@ -290,9 +308,9 @@ def test_the_step_checks_the_bar_registers_first_and_restores_them(tmp_path, mon
 def test_boot_only_never_writes_a_reset_and_releases_a_halted_smc(tmp_path):
     """A row's judged boot must be its first boot and still carry a witness, so boot-only releases and probes."""
     root = build(tmp_path, "--smc-stopped")
-    proc, entry, suspended = run_step(root, tmp_path, tag="bootonly",
-                                      env={"PRE_START_BOOT_ONLY": "1"})
-    assert proc.returncode == 0, suspended
+    proc, entry = run_step(root, tmp_path, tag="bootonly",
+                           env={"PRE_START_BOOT_ONLY": "1"})
+    assert proc.returncode == 0, proc.stderr
     assert entry["branch"] == "boot"
     assert entry["boot_only"] == "1"
     cmds = [a["cmd"].split(" ")[0] for a in entry["actions"]]
@@ -304,7 +322,7 @@ def test_the_step_can_be_the_ladder_row_itself(tmp_path):
     """A ladder row is the step's own reset: the three permitted reads, the pattern test, and the line carrying
     both, so the judged boot that follows is still the row's first boot."""
     root = build(tmp_path)
-    proc, entry, _ = run_step(root, tmp_path, tag="rung",
+    proc, entry = run_step(root, tmp_path, tag="rung",
                               env={"PRE_START_RUNG": "1", "PRE_START_HOLD": "fixed:30"})
     assert proc.returncode == 0, proc.stderr
     assert entry["rung"] == "1"
@@ -319,7 +337,7 @@ def test_a_rung_can_keep_its_depth_snaps(tmp_path):
     """The row diffs its depth outside the window, so the step hands over the marked snap and a clean one."""
     root = build(tmp_path)
     snaps = tmp_path / "snaps"
-    proc, entry, _ = run_step(root, tmp_path, tag="snaps",
+    proc, entry = run_step(root, tmp_path, tag="snaps",
                               env={"PRE_START_RUNG": "1", "PRE_START_HOLD": "fixed:20",
                                    "PRE_START_SNAP_DIR": str(snaps)})
     assert proc.returncode == 0, proc.stderr
@@ -332,7 +350,7 @@ def test_a_rung_reads_the_wide_tier_before_the_write(tmp_path):
     """The row's depth covers SDMA, MC, IH and display, so the pre-reset snap has to read that tier too."""
     root = build(tmp_path)
     snaps = tmp_path / "snaps"
-    proc, entry, _ = run_step(root, tmp_path, tag="tier2",
+    proc, entry = run_step(root, tmp_path, tag="tier2",
                               env={"PRE_START_RUNG": "1", "PRE_START_HOLD": "fixed:20",
                                    "PRE_START_REGS": str(RIG / "regs-hawaii.json"),
                                    "PRE_START_SNAP_DIR": str(snaps)})
@@ -346,8 +364,8 @@ def test_a_rung_reads_the_wide_tier_before_the_write(tmp_path):
 def test_the_release_is_gated_on_a_stable_non_blank_image(tmp_path):
     """smc-start on a poisoned SMC would run whatever is there, so the image is checked first and logged."""
     root = build(tmp_path, "--smc-stopped")
-    proc, entry, suspended = run_step(root, tmp_path, tag="image")
-    assert proc.returncode == 0, suspended
+    proc, entry = run_step(root, tmp_path, tag="image")
+    assert proc.returncode == 0, proc.stderr
     img = entry.get("smc_image")
     assert img and img.get("stable") is True, entry
     assert img.get("blank_zero") is False and img.get("blank_ones") is False, img

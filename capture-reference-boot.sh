@@ -48,11 +48,11 @@ STEP_BEFORE=$(wc -l < "$STEPLOG" 2>/dev/null || echo 0)
 setsid ./run-linux-reference.sh --driver "$DRIVER" --hold "$HOLD" "${FLAGS[@]}" > "$LOG" 2>&1 &
 launcher=$!
 # The launcher prints its run directory once its guards pass, and the pre-start step can sit in front
-# of that line for seconds when the card needs the release, and for the length of a suspend when it
-# needs the suspend. A fixed three-second wait reads that as a failed launch and kills a boot that was
-# proceeding, so the line is waited for, up to a bound, and the wait stops the moment the launcher is
-# gone because a refusal is not something to wait on. The launcher's own output is printed on the way
-# out: a failure that says only "no run directory" costs a whole row to diagnose.
+# of that line for seconds when the card needs the release. A fixed three-second wait reads that as a
+# failed launch and kills a boot that was proceeding, so the line is waited for, up to a bound, and
+# the wait stops the moment the launcher is gone because a refusal is not something to wait on. The
+# launcher's own output is printed on the way out: a failure that says only "no run directory" costs
+# a whole row to diagnose.
 RUN=
 for _ in $(seq 1 120); do
   RUN=$(grep -oE 'run directory: .*' "$LOG" | cut -d' ' -f3)

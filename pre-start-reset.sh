@@ -4,11 +4,12 @@
 #
 # The decision tree is the reviewer's, in the reviewer's order:
 #
-#   dead path               refuse the boot; nothing is retried
-#   not posted              boot directly (call/0038)
-#   clock on, PC in the ROM S3        (the ROM carries nothing: X1 and X1-O)
-#   clock off               smc-start, then the write if firmware came back, else S3
-#   clock on, firmware run  the write (X6 and X6-O)
+#   dead path                    refuse the boot; nothing is retried
+#   not posted                   boot directly (call/0038)
+#   clock on, PC in the ROM      refuse: the SMC sits in the boot ROM and carries no image (X1, X1-O)
+#   clock off                    smc-start, then the write if firmware came back
+#   smc-start without firmware   refuse: there is no image to restart
+#   clock on, firmware run       the write (X6 and X6-O)
 #
 # The write is `reset --scope gfx`, untraced, which is the command the six acting runs, the acceptance
 # gate and all four rescues used. It is untraced on purpose: the tool holds 250 ms between the trigger
@@ -24,8 +25,15 @@
 # read before and after, each command with its exit code, the milliseconds since the SMC was halted,
 # and the pins the step ran under.
 #
-# Usage: pre-start-reset.sh [--sysfs-root DIR] [--log FILE] [--suspend-cmd CMD]
+# Usage: pre-start-reset.sh [--sysfs-root DIR] [--log FILE]
 # Exit: 0 the boot may start, 4 the card is dead, 5 the step could not act.
+#
+# The host suspend is forbidden outright and retired from this step (2026-12-06, the operator's
+# decision: the machine is shared). No branch puts it to sleep. A card the step cannot prepare is
+# refused at 5, and the refusal names the one recovery the protocol keeps: a cold boot with the PSU
+# off for 30 s, so standby power drains. The suspend was the fallback for a card whose SMC sits in
+# the boot ROM, which carries no image to restart, and for a reset the completion witnesses say never
+# finished; both now stop the campaign where they are.
 #
 # Two state classes are repaired here before anything else looks at the card, because both of them read as a
 # healthy card to a casual check and both make every boot fail.
@@ -42,14 +50,12 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 LOG=work/evidence/pre-start-reset.jsonl
-SUSPEND='sudo rtcwake -m mem -s 20'
 SYSROOT=
 ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --sysfs-root) SYSROOT=$2; ARGS+=(--sysfs-root "$2"); shift 2;;
     --log) LOG=$2; shift 2;;
-    --suspend-cmd) SUSPEND=$2; shift 2;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2;;
   esac
 done
@@ -84,7 +90,6 @@ SNAP_DIR=${PRE_START_SNAP_DIR:-}
 # line records the interval actually measured, so the hold in force and the wait achieved are both on the record.
 HOLD=${PRE_START_HOLD:-fixed:50}
 COMPLETED=""
-S3_BRANCH=""""
 ACTIONS=$WORK/actions.tsv
 : > "$ACTIONS"
 
@@ -243,28 +248,16 @@ POSTED=$(field "$REPORT" posted)
 CLOCK=$(field "$REPORT" smc_clock_on)
 FIRMWARE=$(field "$REPORT" smc_firmware)
 
-do_s3() {
-  local code=0
-  # A fresh save before the suspend: the BAR registers and the runtime power state, with the time, so a change
-  # after the resume can be attributed to the save rather than to a device-side write.
-  S3_SAVED_AT=$(date -u +%FT%TZ)
-  S3_RUNTIME_BEFORE=$(cat /sys/bus/pci/devices/0000:02:00.0/power/runtime_status 2>/dev/null)
-  export S3_SAVED_AT S3_RUNTIME_BEFORE
-  if [ -f bar-check.py ]; then
-    sudo python3 -I bar-check.py --dry-run --out "$WORK/s3-bars-before.json" >/dev/null 2>&1 || true
-  fi
-  bash -c "$SUSPEND" >/dev/null 2>&1 || code=$?
-  printf 'rtcwake -m mem -s 20\t%s\n' "$code" >> "$ACTIONS"
-  [ "$code" -eq 0 ] || { finish s3-failed 5; exit 5; }
-  S3_RUNTIME_AFTER=$(cat /sys/bus/pci/devices/0000:02:00.0/power/runtime_status 2>/dev/null)
-  export S3_RUNTIME_AFTER
-  if [ -f bar-check.py ]; then
-    sudo python3 -I bar-check.py --dry-run --out "$WORK/s3-bars-after.json" >/dev/null 2>&1 || true
-  fi
-  run_tool after probe
-  if [ "$CODE" -ne 0 ]; then finish dead-card 4; exit 4; fi
-  finish "${S3_BRANCH:-s3}" 0
-  exit 0
+# A card the step cannot prepare stops the campaign here, and the refusal has to name the one
+# recovery the protocol keeps. No branch of this step suspends the host: the machine is shared, and
+# the suspend was retired on 2026-12-06 after one of them ended a session instead of the card's
+# problem. The remedy is power removed long enough for standby to drain, which is the ladder's last
+# rung, the one the record calls "always worked".
+refuse() {   # refuse <branch> <what was read>
+  printf 'the pre-start step cannot prepare this card: %s\n' "$2" >&2
+  printf 'recover with a cold boot, PSU off for 30 s so standby power drains, then re-run\n' >&2
+  finish "$1" 5
+  exit 5
 }
 
 if [ "$BOOT_ONLY" = 1 ]; then
@@ -284,16 +277,20 @@ fi
 # An unposted card boots directly (call/0038): the post-S3 boots and every cold first boot in the record
 # passed without a host write, and W2b showed the suspend is what did not post the card, the boot was.
 if [ "$POSTED" != "True" ]; then finish boot 0; exit 0; fi
-if [ "$CLOCK" = "True" ] && [ "$FIRMWARE" != "True" ]; then do_s3; fi
+if [ "$CLOCK" = "True" ] && [ "$FIRMWARE" != "True" ]; then
+  refuse rom-no-firmware "the SMC sits in the boot ROM and carries no image to restart (X1)"
+fi
 
 BRANCH=reset
 if [ "$CLOCK" != "True" ]; then
   smc_image_check
   [ "$IMAGE_OK" = "yes" ] || { finish image-invalid 5; exit 5; }
   run_tool smc-start smc-start
-  if [ "$CODE" -ne 0 ]; then do_s3; fi
+  if [ "$CODE" -ne 0 ]; then refuse smc-start-failed "smc-start exited $CODE"; fi
   run_tool check probe
-  if [ "$(field "$REPORT" smc_firmware)" != "True" ]; then do_s3; fi
+  if [ "$(field "$REPORT" smc_firmware)" != "True" ]; then
+    refuse smc-start-no-firmware "smc-start ran and the SMC did not reach firmware"
+  fi
   BRANCH=release-reset
 fi
 
@@ -332,14 +329,14 @@ attempt() {   # attempt <suffix> <extra tool args...>: one mark / write / unmark
 attempt ""
 case $CODE in
   0) ;;
-  2) do_s3;;
+  2) refuse write-refused "the reset tool refused the write at this scope (exit 2)";;
   3) finish dead-card 4; exit 4;;
   *) finish "reset-failed-$CODE" 5; exit 5;;
 esac
 
-# Brief v4's decision rule. With the watch on, an unfinished reset is not booted on: one retry, then the
-# suspend. With it off, nothing is known about completion and the older behaviour stands, because
-# refusing on an unmeasured value would be a claim dressed as a guard.
+# Brief v4's decision rule. With the watch on, an unfinished reset is not booted on: one retry, and
+# then a refusal. With it off, nothing is known about completion and the older behaviour stands,
+# because refusing on an unmeasured value would be a claim dressed as a guard.
 if [ "$WATCH" = 1 ] && [ "$COMPLETED" != "True" ]; then
   if [ "$CLOCK" = "True" ]; then
     run_tool release2 smc-start
@@ -351,10 +348,9 @@ if [ "$WATCH" = 1 ] && [ "$COMPLETED" != "True" ]; then
     *) finish "reset-failed-$CODE" 5; exit 5;;
   esac
   if [ "$COMPLETED" != "True" ]; then
-    # Named for what happened: the suspend here is the fallback for a reset the witnesses say did not
-    # finish, which is a different fact from the unposted card's own suspend branch.
-    S3_BRANCH=reset-incomplete-s3
-    do_s3
+    # Named for what was read: the witnesses say the reset did not finish, which is a different fact
+    # from a dead card, and both stop the boot.
+    refuse reset-incomplete "the completion witnesses say the reset did not finish after one retry"
   fi
   BRANCH="$BRANCH-retry"
 fi

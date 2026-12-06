@@ -325,8 +325,8 @@ def test_a_relative_golden_still_yields_an_overlay_that_backs_onto_it(tmp_path):
 # the card state together, and its journal carries reason-0x0c PTE rejections that read as a wedge.
 #
 # Checks on the script's text rather than its behaviour are the ones about order, and they are the
-# rig's standing answer for a property no offline test can observe: the real step writes to the card
-# and may suspend the host, and no test may start a QEMU. Everything with a separable body is run.
+# rig's standing answer for a property no offline test can observe: the real step writes to the card,
+# and no test may start a QEMU. Everything with a separable body is run.
 
 STEP_CALL = '"$RIG/pre-start-reset.sh"'
 BOOT_CALL = '"$RIG/start-boot-detached.sh"'
