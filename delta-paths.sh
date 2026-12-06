@@ -24,6 +24,10 @@ delta_paths() {
       MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-smc-fill-deploy.json
       EXPECT=$DELTA_ROOT/fixtures/graft/smc-fill-deploy.expect.json
       ;;
+    descriptor-smc)
+      MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-descriptor-smc-deploy.json
+      EXPECT=$DELTA_ROOT/fixtures/graft/descriptor-smc-deploy.expect.json
+      ;;
     # The combined graft is a delta like the others in everything the builder and the verifier care
     # about: a base, an op manifest, an expectation, and one file to move onto a channel. It is not a
     # fourth experiment; it is the union whose parts each already have a boot behind them, which is
@@ -38,4 +42,4 @@ delta_paths() {
   return 0
 }
 
-delta_names() { printf '%s\n' descriptor dispatch smc combined; }
+delta_names() { printf '%s\n' descriptor dispatch smc descriptor-smc combined; }

@@ -1,0 +1,50 @@
+{
+  "base_sha256": "8a77818ca9aeea19e6d5ece6bcde789211fcc6d54ee4966e265092bce7bd69a5",
+  "base_size": 8525824,
+  "changed_bytes": 47588,
+  "changed_fragments": 7835,
+  "changed_position_count": 47588,
+  "changed_positions_sha256": "286bfeba33b939f09d50f42b24b80df9e6189bc238b1fa212b1a122037687af9",
+  "changed_ranges": [
+    [
+      "0x8edf6",
+      "0x8edfb"
+    ],
+    [
+      "0xa9bcc",
+      "0xa9bd1"
+    ],
+    [
+      "0xa9bd2",
+      "0xa9bd3"
+    ],
+    [
+      "0x2e28ab",
+      "0x2f1549"
+    ]
+  ],
+  "components": {
+    "descriptor-redirect": {
+      "changed_bytes": 11,
+      "output_sha256": "224f763c95084c06d0ee5084894eb6ad67fa2bca21c0205290b0c00ab9f3126f"
+    },
+    "smc-fill": {
+      "changed_bytes": 47577,
+      "output_sha256": "6505691f0589bd89b7adf2159692757eee0b3f2efa6e0ce834029d01af28b3ee"
+    }
+  },
+  "delta_id": "combined",
+  "deployable": true,
+  "diff_mode": "within",
+  "donors": {
+    "donor-smc-win7-14.4.bin": {
+      "sha256": "100355efec51d175afc3cfe2e4f0e03a3e6862f659773564c082a9a736cf167e",
+      "size": 60574
+    }
+  },
+  "notes_sha256": "1067e8f6d535bde3b2863fc58bc717ee13bcb9f33f8282cd557f57728f10aee3",
+  "output_sha256": "9b43214381c545f9db12130d65d32117aeb69cbc1543b20d3577a0920ef587cb",
+  "route": "the union of the descriptor redirect, the dispatch routing and the SMC fill, with pe-checksum last and no operation that belongs to none of them",
+  "sum_of_components": 47588,
+  "union_positions": 47588
+}
