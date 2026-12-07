@@ -33,7 +33,8 @@ BUILDER = RIG / "build-desktop-witness.sh"
 # Only the two tests that link a Windows binary need the cross toolchain. The reader of the bitmap
 # and the grader's claim rules need a host, not a cross-compiler, so they run wherever the suite runs.
 requires_toolchain = pytest.mark.skipif(
-    not shutil.which(CC), reason="mingw-w64 is not on this machine: install gcc-mingw-w64-x86-64")
+    not (shutil.which(CC) and shutil.which(OBJDUMP)),
+    reason="the Windows toolchain is not on this machine: install gcc-mingw-w64-x86-64 and binutils")
 
 
 def load(name, file):
@@ -78,6 +79,7 @@ def test_the_source_calls_only_the_apis_of_the_era():
     assert "-nostdlib" in BUILDER.read_text() and "EntryPoint" in src
 
 
+@requires_toolchain
 def test_the_build_produces_a_binary_the_loader_accepts(tmp_path):
     out = tmp_path / "desktop-witness.exe"
     got = subprocess.run([str(BUILDER), "--out", str(out)], capture_output=True, text=True, cwd=str(RIG))
@@ -93,6 +95,7 @@ def test_the_build_produces_a_binary_the_loader_accepts(tmp_path):
         "a subsystem version above the OS's reads as a binary for another system"
 
 
+@requires_toolchain
 def test_the_guard_refuses_the_shape_that_actually_failed(tmp_path):
     """A default-link build is the historical failure, so the guard is tried against one."""
     if not shutil.which(OBJDUMP):
@@ -108,6 +111,8 @@ def test_the_guard_refuses_the_shape_that_actually_failed(tmp_path):
     assert "REFUSED" in got.stderr and "XP x64" in got.stderr
 
 
+@pytest.mark.skipif(not shutil.which("gcc"),
+                    reason="no native compiler, so the witness's writer was never run")
 def test_the_writer_the_witness_uses_makes_the_picture_a_decoder_sees(tmp_path):
     """The bitmap's byte layout, checked on this host by a decoder that shares no code with the writer.
 
@@ -165,7 +170,7 @@ def test_the_session_runs_it_on_the_volume_it_finds_and_the_run_collects_both_ar
     sys.path.insert(0, str(RIG))
     import channel_lint
     for hook in sorted((RIG / "install-channel").glob("startup-hook*.bat")):
-        src = hook.read_text(encoding="utf-8", newline="")
+        src = hook.read_bytes().decode("utf-8")
         assert "call %FOUND%:\\probe\\desktop-witness.exe" in src, \
             "%s reaches for the tool without using the volume the hook already discovered" % hook.name
         assert "witness rc=%ERRORLEVEL%" in src, "%s runs it without recording the answer" % hook.name

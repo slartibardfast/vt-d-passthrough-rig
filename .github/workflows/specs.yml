@@ -16,9 +16,13 @@ jobs:
           # qemu-img is not on the runner image. golden-build.sh converts the
           # working disk and run-experiment.sh creates the overlay on top of it, so
           # the loop's own tests need it here or the lane would skip the very thing
-          # it is meant to be checking.
+          # it is meant to be checking. mingw-w64 and binutils are here for the same
+          # reason: the desktop witness is refused by XP's loader when the link pulls
+          # a CRT, and that is only knowable by building it and reading its imports.
+          # Pillow too, since a bitmap nobody decodes is a bitmap that proves nothing.
+          # A check the lane does not run is not a check that passed.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-utils
+          sudo apt-get install -y -qq qemu-utils gcc-mingw-w64-x86-64 binutils
       - name: check
         run: allium check specs
       - name: analyse
@@ -32,7 +36,7 @@ jobs:
       - name: tests
         run: |
           python -m venv venv
-          ./venv/bin/pip install hypothesis pytest
+          ./venv/bin/pip install hypothesis pytest pillow
           # -rs, so the lane states what it chose not to run. A skip the lane does not name
           # is indistinguishable from a check that passed, and a lane must be able to say
           # which of its artifacts it exercised.
