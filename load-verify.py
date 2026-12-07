@@ -61,6 +61,10 @@ class Claim:
         self.state = "MEASURED"
         self.detail = ""
         self.remedy = ""
+        # A machine-readable reason, for a reader that must branch on the cause rather than on the
+        # sentence. `console-split.py` is that reader: the reading it names depends on *why* a picture
+        # is missing, and making it parse English to find out would be a second thing to keep honest.
+        self.marker = ""
 
     def ok(self, detail):
         self.state, self.detail = "PASS", detail
@@ -365,6 +369,7 @@ def grade_desktop(run, claim):
                   "the volume" % re.search(r"witness rc=(-?\d+)", said).group(1)
         else:
             why = "capture.txt carries no witness line at all, so the Startup hook never reached it"
+        claim.marker = "no-witness"
         return claim.unwitnessed(
             "%s: whether the desktop was composed anywhere is unmeasured" % why,
             "./build-desktop-witness.sh, then ./stage-install-channel.sh, then boot it again; the "
@@ -378,16 +383,19 @@ def grade_desktop(run, claim):
     seen = "; ".join(l for l in (attached or devices)[:2]) or "the session listed no display device"
     if not bmp.is_file():
         if "bitblt failed" in text or "no dib" in text:
+            claim.marker = "no-drawable-surface"
             return claim.fail("%s, and the session refused the copy: %s"
                               % (desktop, next(l for l in lines if "failed" in l or l.startswith("no dib"))),
                               "this is the guest answering, not the rig failing: the desktop DC had no "
                               "drawable surface, so read the mode it was left in at "
                               "WINDOWS/videoctl.txt before blaming the capture")
         if "bitblt and bmp ok" in text:
+            claim.marker = "capture-lost"
             return claim.unwitnessed("%s, and the witness wrote the bitmap, but desktop.bmp is not here"
                                      % desktop,
                                      "run-experiment.sh lists WINDOWS/desktop.bmp in its read-back: "
                                      "the volume was taken off before the copy, or the file name moved")
+        claim.marker = "no-bitmap"
         return claim.unwitnessed("%s, no bitmap, and no line saying whether the copy was attempted"
                                  % desktop, "the witness writes desktop.bmp next to this file: a capture "
                                             "cut off mid-hook explains this shape")
@@ -395,11 +403,13 @@ def grade_desktop(run, claim):
     try:
         from PIL import Image
     except ImportError:
+        claim.marker = "no-decoder"
         return claim.unwitnessed("%s and a %s desktop.bmp that this python could not decode"
                                  % (desktop, bmp.stat().st_size),
                                  "run the grader with a python that has Pillow: `/usr/bin/python3 -c "
                                  "\"import PIL\"` says whether that interpreter has it")
     if not size:
+        claim.marker = "no-size-line"
         return claim.unwitnessed("display-devices.txt carries no `desktop WxH` line, so the bitmap has "
                                  "nothing to be checked against: %s" % seen,
                                  "the witness prints that line from GetDeviceCaps; a truncated file "
@@ -409,6 +419,7 @@ def grade_desktop(run, claim):
             im.load()
             width, height, mode = im.size[0], im.size[1], im.mode
     except Exception as exc:
+        claim.marker = "undecodable-bitmap"
         return claim.fail("desktop.bmp does not decode (%s: %s) while the session recorded %s"
                           % (type(exc).__name__, exc, desktop),
                           "a bitmap no decoder accepts says nothing about the desktop, so every pixel "
@@ -416,6 +427,7 @@ def grade_desktop(run, claim):
                           "lines in install-channel/bmp-write.h, so rebuild with "
                           "./build-desktop-witness.sh")
     if (width, height) != (int(size.group(1)), int(size.group(2))):
+        claim.marker = "size-disagrees"
         return claim.fail("desktop.bmp decodes as %dx%d and the session recorded %sx%s"
                           % (width, height, size.group(1), size.group(2)),
                           "the two statements of one size disagree, so the header is wrong and the "
