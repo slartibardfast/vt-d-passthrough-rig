@@ -34,7 +34,16 @@ OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(RIG, "work/runs/vga-dum
 APERTURE_BASE = 0x000A0000
 APERTURE_LEN = 0x20000              # 128 KiB, A0000-BFFFF
 TEXT_BASE = 0x000B8000              # colour text memory inside the aperture
-REG_BASE = 0xE0000000
+# The register windows are the MC block and the display block, and the display block's contents are
+# named in read-hw-state.py's DISPLAY_REGS, pinned there against the kernel header: GRPH at 0x6800,
+# CRTC at 0x6df0, both inside the 0x6000+0x2000 window below.
+#
+# The base used to be the constant 0xE0000000, labelled "BAR 0 register space". `info mtree` on
+# 2026-12-06 put BAR 0, the VRAM aperture, at 0xe0000000 and BAR 5, the 256 KiB register aperture, at
+# 0xfeb80000. So every window this tool dumped was VRAM wearing a register label, and a zero in it
+# meant "unwritten memory", not "a block that is off". The base now comes from the map or the dump
+# refuses, because a wrong base is not a missing instrument, it is a lying one.
+REG_BASE = None
 REG_WINDOWS = [(0x5000, 0x100), (0x6000, 0x2000)]   # MC block, display block
 CHUNK_WORDS = 2048                  # 8 KiB per monitor command
 LINE = re.compile(r"^([0-9a-f]{8,16}):\s+(.*)$")
@@ -142,18 +151,38 @@ def text_screen(aperture):
     return rows
 
 
+def reg_base(mon):
+    """The guest physical base of the card's register BAR, from the monitor's own map.
+
+    The map, never a constant: the map put BAR 0 (VRAM) where this file once assumed BAR 5
+    (registers) lived, and the dump that read the wrong aperture reported VRAM zeros as the state of
+    the display engine. A base that cannot be found stops the dump, because the alternative is a
+    confident reading of the wrong memory.
+    """
+    tree = mon.cmd("info mtree")
+    for line in tree.splitlines():
+        if "base BAR 5" in line:
+            m = re.match(r"0*([0-9a-fA-F]{6,16})-0*([0-9a-fA-F]{6,16})", line.strip())
+            if m:
+                return int(m.group(1), 16)
+    raise SystemExit("no `base BAR 5` in `info mtree`: is the card assigned to this guest? "
+                     "The register windows are not read from a guess.")
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     mon = Mon(SOCK)
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     status = mon.cmd("info status").strip()
+    base = reg_base(mon)
+    print("register base from the map: 0x%x" % base, flush=True)
 
     print("aperture:", flush=True)
     aperture = read_range(mon, APERTURE_BASE, APERTURE_LEN, "aperture")
     print("registers:", flush=True)
     regs = {}
     for off, length in REG_WINDOWS:
-        regs[off] = read_range(mon, REG_BASE + off, length, "regs 0x%x" % off)
+        regs[off] = read_range(mon, base + off, length, "regs 0x%x" % off)
 
     # A repeated small window tells a live path from a dead one: content that
     # the guest is drawing changes, a failed read repeats exactly.
@@ -191,7 +220,7 @@ def main():
         "vm_status": status,
         "read_paths": {
             "aperture": "guest phys 0xa0000-0xbfff = mtree vfio-vga-mmio@0xa0000 (real BAR0 MMIO)",
-            "registers": "guest phys 0xe0000000+off = mtree 0000:02:00.0 BAR 0",
+            "registers": "guest phys 0x%x+off = mtree 0000:02:00.0 base BAR 5" % base,
         },
         "summaries": [summary("aperture", aperture)] +
                      [summary("regs 0x%x" % off, blob) for off, blob in sorted(regs.items())],

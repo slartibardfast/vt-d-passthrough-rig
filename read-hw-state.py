@@ -71,6 +71,31 @@ REGS = [
     ("SCRATCH_REG15", 0x3013C),
     ("RLC_LB_CNTL", 0xC364), ("RLC_SAVE_AND_RESTORE_BASE", 0xC374), ("RLC_PG_CNTL", 0xC40C),
 ]
+# The display block, under the names the kernel's own header gives them, so a reader can grep the
+# meaning rather than trust a label: drivers/gpu/drm/radeon/evergreen_reg.h, whose comment places the
+# GRPH blocks at 0x6800, 0x7400, 0x10000... and the CRTC blocks at 0x6df0, 0x79f0, 0x105f0... The
+# entries below are CRTC0's, at zero offset; a later pipe adds EVERGREEN_CRTCN_REGISTER_OFFSET.
+# This table was added because a host-side read on 2026-12-06 asked for the surface address at
+# 0x6110 and 0x6a04, found zeros, and reported them as the scanout pointing at page 0. Neither
+# offset is the register; the block at 0x6800 was never read. tests/test_read_hw_state_display.py
+# compares these pairs against the header, so the same mistake has to be made in two places to hide.
+DISPLAY_REGS = [
+    ("EVERGREEN_GRPH_ENABLE", 0x6800), ("EVERGREEN_GRPH_CONTROL", 0x6804),
+    ("EVERGREEN_GRPH_LUT_10BIT_BYPASS_CONTROL", 0x6808),
+    ("EVERGREEN_GRPH_PRIMARY_SURFACE_ADDRESS", 0x6810),
+    ("EVERGREEN_GRPH_SECONDARY_SURFACE_ADDRESS", 0x6814),
+    ("EVERGREEN_GRPH_PITCH", 0x6818),
+    ("EVERGREEN_GRPH_PRIMARY_SURFACE_ADDRESS_HIGH", 0x681C),
+    ("EVERGREEN_GRPH_SECONDARY_SURFACE_ADDRESS_HIGH", 0x6820),
+    ("EVERGREEN_GRPH_X_START", 0x682C), ("EVERGREEN_GRPH_Y_START", 0x6830),
+    ("EVERGREEN_GRPH_UPDATE", 0x6844),
+    ("EVERGREEN_CRTC_V_BLANK_START_END", 0x6E34),
+    ("EVERGREEN_CRTC_CONTROL", 0x6E70),          # bit 0 EVERGREEN_CRTC_MASTER_EN
+    ("EVERGREEN_CRTC_BLANK_CONTROL", 0x6E74),    # bit 8 EVERGREEN_CRTC_BLANK_DATA_EN
+    ("EVERGREEN_CRTC_STATUS", 0x6E8C),           # bit 0 EVERGREEN_CRTC_V_BLANK
+    ("EVERGREEN_CRTC_STATUS_POSITION", 0x6E90),
+]
+REGS = REGS + DISPLAY_REGS
 RANGE = re.compile(r"^\s*([0-9a-f]{8,16})-([0-9a-f]{8,16})\s+.*BAR\s+(\d+)\s*$", re.I | re.M)
 # The registers that name where the GPU's engines DMA (plan/0010#iommu-fault-decode), read with --dma.
 # Offsets are radeon cikd.h's; every ring base is the GPU address shifted right by eight with the high
