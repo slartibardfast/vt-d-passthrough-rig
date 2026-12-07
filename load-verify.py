@@ -339,8 +339,11 @@ def grade_frame(run, claim):
         sorted(p.name for p in run.glob("snapshot-*.png"))
     if got:
         ledger = run / "feed" / "feed.jsonl"
-        return claim.ok("%s collected from the GLKVM feed%s"
-                        % (got[0], ", with the stream ledger" if ledger.is_file() else
+        # The newest name, not the first: `feed-capture.py` binds one frame per capture, so a run that
+        # was photographed twice has two bound frames and the later one shows the held session rather
+        # than the first minute of boot. Naming the count keeps that visible instead of silent.
+        return claim.ok("%s of %d collected from the GLKVM feed%s"
+                        % (got[-1], len(got), ", with the stream ledger" if ledger.is_file() else
                            ", and no feed.jsonl beside it to say the stream ran"))
     claim.detail = ("unattempted: this argv attaches no display device (-nodefaults -display none, "
                     "VFIO x-vga=on), so QEMU has no console to dump, and the GLKVM feed that can "

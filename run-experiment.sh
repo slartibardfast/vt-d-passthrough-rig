@@ -534,7 +534,10 @@ printf 'live: the guest must last %ss before its own exit counts as a shutdown\n
 # records the `<video>` element's own state beside every frame, so a later reader can tell a stream
 # that ran from a picture that sat there. It needs the browser bridge and the credential, and the
 # credential arrives only through the environment. Without it the run says so in its own record
-# rather than leaving a reader to wonder whether a frame was missed or never asked for.
+# rather than leaving a reader to wonder whether a frame was missed or never asked for. The capture
+# runs the whole hold: it used to stop once three frames carried signal, which is a rule for waiting
+# on a card that has not woken up, and on 2026-12-07 it left a 600 s hold photographed only in its
+# first minute, so the frames the verdict needed came from a second capture started by hand.
 FEED_PID=""
 FEED_BROWSER=""
 if [ -n "${GLKVM_PASS:-}" ]; then

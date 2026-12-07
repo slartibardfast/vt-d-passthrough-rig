@@ -90,3 +90,23 @@ def test_the_login_is_reused_rather_than_restated():
     src = (RIG / "feed-capture.py").read_text()
     assert "glkvm-eyes.py" in src, "the login and its error meanings live in one file"
     assert "api/auth/login" not in src, "so the endpoint must not appear twice in the rig"
+
+
+def test_the_capture_photographs_the_whole_window_unless_it_is_only_waiting_for_signal():
+    """A hold needs frames from its end, and the old rule stopped after its first minute.
+
+    The stop condition is a function rather than a line inside the loop so that the rule, which is the
+    thing that was wrong, is the thing a test can reach without a browser and a live feed.
+    """
+    assert fc.keeps_going(0, 600, 99, 0), "a default capture keeps going long past three frames"
+    assert not fc.keeps_going(0, 600, 3, 3), "a caller that is only waiting for the card stops when it wakes"
+    assert not fc.keeps_going(600, 600, 0, 0), "the window still bounds the capture"
+    assert fc.keeps_going(599, 600, 0, 3), "waiting for signal does not end the window early"
+
+
+def test_the_launcher_leaves_the_whole_window_to_the_hold():
+    """The launcher photographs during a hold, so it must not ask for the wait-for-signal rule."""
+    src = (RIG / "run-experiment.sh").read_text()
+    assert "--until-signal" not in src, \
+        "the launcher asked feed-capture to stop early, which leaves the held session unphotographed"
+    assert "feed-capture.py" in src and "--snapshot" in src

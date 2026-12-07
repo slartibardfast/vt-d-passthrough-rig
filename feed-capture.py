@@ -16,7 +16,7 @@ the timing the KVM's HDMI input detected, not the guest's desktop mode: a run wh
 Needs an interpreter with `websocket` and `PIL` (on this machine, `/usr/bin/python3`), and
 `GLKVM_PASS` in the environment. The credential is never read from a file and never written to one.
 
-usage: feed-capture.py <run-dir> [max-seconds] [--snapshot]
+usage: feed-capture.py <run-dir> [max-seconds] [--snapshot] [--until-signal N]
   --snapshot  copy the last frame with signal to the run directory's top level, where
               desktop-evidence.py looks when it binds a frame to the verdict record
 """
@@ -96,15 +96,28 @@ def place_snapshot(run, frame):
     return dest
 
 
-def capture(c, out, limit, log=print):
-    """Photograph frames until three carry signal or the limit passes. Returns the records."""
+def keeps_going(now, deadline, with_signal, until_signal):
+    """Whether to take another frame.
+
+    The rule used to be hard-wired: stop once three frames carry signal. That is a wait-for-signal rule,
+    and the launcher calls this during a hold, so a 600 s hold ended up with frames from its first minute
+    and the held session was never photographed. The default is now the whole window, and a caller that
+    is only waiting for the card to wake up says so with `until_signal`.
+    """
+    if now >= deadline:
+        return False
+    return not until_signal or with_signal < until_signal
+
+
+def capture(c, out, limit, log=print, until_signal=0):
+    """Photograph frames until the limit passes, or until `until_signal` of them carry signal."""
     out.mkdir(parents=True, exist_ok=True)
     ledger = out / "feed.jsonl"
     records = []
     with ledger.open("a") as fh:
         deadline = time.time() + limit
         with_signal = 0
-        while time.time() < deadline and with_signal < 3:
+        while keeps_going(time.time(), deadline, with_signal, until_signal):
             state = observe(c)
             when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             name = "feed-%s.png" % time.strftime("%H%M%S", time.gmtime())
@@ -130,6 +143,9 @@ def main():
     p.add_argument("run", help="the run directory to photograph into")
     p.add_argument("limit", nargs="?", type=float, default=600.0,
                    help="seconds to keep watching for a signal (default 600)")
+    p.add_argument("--until-signal", type=int, default=0,
+                   help="stop once this many frames carry signal; 0, the default, photographs the whole "
+                        "window, which is what a hold needs")
     p.add_argument("--snapshot", action="store_true",
                    help="copy the last frame with signal to the run top level for the verdict")
     p.add_argument("--bind-snapshot", action="store_true",
@@ -186,7 +202,7 @@ def main():
         return 2
     c.nav(eyes.URL + "/#/kvm")
     time.sleep(8)
-    records = capture(c, run / "feed", a.limit)
+    records = capture(c, run / "feed", a.limit, until_signal=a.until_signal)
     good = [r for r in records if r["signal"]]
     print("captured %d frame(s), %d carrying signal; ledger %s"
           % (len(records), len(good), run / "feed" / "feed.jsonl"))

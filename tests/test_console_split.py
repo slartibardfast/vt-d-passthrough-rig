@@ -1,13 +1,14 @@
-r"""The console split's table, and the two pictures it is read from.
+r"""The console split's table, and the measurement it turns on.
 
 The row exists because three boots graded the same display-path line and the two readings still standing
-differ only in what the panel shows while the session composes something. So the tests are the four
-combinations that a boot can actually produce, plus the two refusals: a run with no feed frame, and a run
-directory that does not exist. The refusals matter as much as the readings, because naming a reading on
-half the evidence would spend a boot to get it wrong.
+differ only in whether the panel carries the session's desktop. A first version asked instead whether
+the panel carried *a* picture, and on 2026-12-07 that question would have been answered wrongly by a
+panel holding some earlier boot's desktop: a picture on the panel, a desktop in the session, and no
+relation between them. So these tests pin the relation, not the presence: the same picture, a different
+picture, a black panel, a panel that moved, and the two refusals that must not become readings.
 
-The CLI tests need Pillow, and the venv does not have it, so they run under whichever interpreter does,
-exactly as the witness's bitmap test does.
+The CLI tests need Pillow, and the venv does not have it, so they run the tool under whichever
+interpreter does.
 """
 import importlib.util
 import json
@@ -28,9 +29,10 @@ def load(name, file):
 
 
 cs = load("console_split", "console-split.py")
+ss = load("signal_state", "signal_state.py")
 
-# `panel_side` needs Pillow in the interpreter running the test, and the venv does not have it. The CLI
-# tests get around this by running the tool under whichever interpreter does, so only this one is marked.
+# `panel_side` and the calibration test need Pillow in the interpreter running the test, and the venv
+# does not have it. The CLI tests get around this by running the tool under whichever interpreter does.
 needs_pil = pytest.mark.skipif(
     subprocess.run([sys.executable, "-c", "import PIL"], capture_output=True).returncode != 0,
     reason="the interpreter running the suite has no Pillow: run it with one, or ./venv/bin/pip "
@@ -45,13 +47,14 @@ def pil_python():
     return None
 
 
-def build(tmp_path, panel, desktop):
+def build(tmp_path, panel, desktop, frames=3):
     run = tmp_path / ("run-%s-%s" % (panel, desktop))
     python = pil_python()
     if python is None:
         pytest.skip("no python on this machine has Pillow, so the two pictures cannot be built")
     made = subprocess.run([python, str(RIG / "tests" / "console_split_fixture.py"), "--out", str(run),
-                           "--panel", panel, "--desktop", desktop], capture_output=True, text=True)
+                           "--panel", panel, "--desktop", desktop, "--frames", str(frames)],
+                          capture_output=True, text=True)
     assert made.returncode == 0, made.stderr
     return run, python
 
@@ -66,71 +69,122 @@ def reading(out):
     return lines[0].split(None, 1)[1] if lines else ""
 
 
+def panel_dict(state="signal-content", frames=3, series_state="static"):
+    return {"state": state, "series": {"frames": frames, "state": series_state, "mad": 0.1}}
+
+
+def guest_dict(state="PASS", marker=""):
+    return {"state": state, "marker": marker, "detail": ""}
+
+
 def test_the_table_names_the_reading_for_each_pair_of_answers():
     """The table is what a boot is decided by, so it is checked without an image library in the way."""
     named = [
-        ({"state": "content"}, {"state": "PASS", "marker": ""}, "panel-carries-the-session"),
-        ({"state": "black"}, {"state": "PASS", "marker": ""}, "console-elsewhere"),
-        ({"state": "content"}, {"state": "FAIL", "marker": "no-drawable-surface"},
+        (panel_dict(), guest_dict(), {"state": "same-picture", "mad": 0.4}, "panel-carries-the-session"),
+        (panel_dict(), guest_dict(), {"state": "different-pictures", "mad": 132.2}, "console-elsewhere"),
+        (panel_dict(series_state="changing"), guest_dict(),
+         {"state": "different-pictures", "mad": 41.0}, "console-elsewhere"),
+        (panel_dict("signal-black"), guest_dict(), {"state": "different-pictures", "mad": 90.0},
+         "console-elsewhere"),
+        (panel_dict(), guest_dict("FAIL", "no-drawable-surface"), {"state": "different-pictures",
+                                                                   "mad": 60.0},
          "session-not-rendering"),
-        ({"state": "black"}, {"state": "FAIL", "marker": "no-drawable-surface"},
-         "session-not-rendering"),
-        ({"state": "no-inset"}, {"state": "PASS", "marker": ""}, "unresolved"),
-        ({"state": "content"}, {"state": "UNWITNESSED", "marker": "no-witness"}, "unresolved"),
-        ({"state": "black"}, {"state": "UNWITNESSED", "marker": "no-witness"}, "unresolved"),
+        (panel_dict(), guest_dict(), {"state": "no-bitmap", "mad": None}, "unresolved"),
+        (panel_dict(), guest_dict(), {"state": "unsure", "mad": 11.0}, "unresolved"),
+        (panel_dict(), guest_dict("UNWITNESSED", "no-witness"), {"state": "no-bitmap", "mad": None},
+         "unresolved"),
     ]
-    for panel, guest, want in named:
-        got, why = cs.split(panel, guest)
-        assert got == want, (panel, guest, got, want)
+    for panel, guest, content, want in named:
+        got, why = cs.split(panel, guest, content)
+        assert got == want, (panel["state"], guest["marker"], content["state"], got, want)
         assert why and len(why) > 30, "a reading without a sentence beside it is a label, not evidence"
 
 
 @needs_pil
-def test_the_panel_side_reads_the_way_the_frame_tool_already_reads(tmp_path):
-    """A screen with nothing drawn has no glyph rows, and that is the frame tool's own verdict."""
-    run, python = build(tmp_path, "black", "ok")
-    panel = cs.panel_side(run / "snapshot-000001.png")
-    assert panel["state"] == "black" and panel["glyph_rows"] == 0, panel
-    assert panel["inset"] == "found", "the fixture would not be a frame at all without an inset"
+def test_the_measure_separates_the_same_picture_from_a_different_one(tmp_path):
+    """The thresholds are set against measurements this campaign made, so the measurement is proved here.
 
-    run, python = build(tmp_path / "drawn", "content", "ok")
-    panel = cs.panel_side(run / "snapshot-000001.png")
-    assert panel["state"] == "content" and panel["glyph_rows"] > 0, panel
+    A panel against itself eight minutes later scored 0.13; two different Windows desktops scored 21; a
+    session's bitmap against the panel that was not it scored 132. The test builds the same three cases
+    from scratch and asks the function to keep them apart.
+    """
+    from PIL import Image, ImageDraw
 
-    run, python = build(tmp_path / "chrome", "no-inset", "ok")
-    assert cs.panel_side(run / "snapshot-000001.png")["state"] == "no-inset", \
-        "a frame the classifier cannot place is reported as such rather than measured anyway"
+    def teal(path, band=0):
+        im = Image.new("RGB", (400, 300), (85, 169, 169))
+        d = ImageDraw.Draw(im)
+        d.rectangle((20 + band, 60, 200 + band, 140), fill=(240, 240, 240))
+        d.rectangle((0, 260, 400, 300), fill=(30, 90, 130))
+        im.save(path)
+
+    one, two, three = tmp_path / "a.png", tmp_path / "b.png", tmp_path / "c.png"
+    teal(one)
+    teal(two)
+    Image.new("RGB", (400, 300), (0, 0, 0)).save(three)
+
+    assert ss.compare(one, two) < ss.SAME, "an unmarked frame of the same scene read as a different one"
+    assert ss.verdict(ss.compare(one, two)) == "same-picture"
+    far = ss.compare(one, three)
+    assert far > ss.DIFFERENT, "a desktop against a black screen scored %.1f, which the split cannot use" % far
+    assert ss.verdict(far) == "different-pictures"
+
+    assert ss.series([one, two])["state"] == "static"
+    assert ss.series([one, three])["state"] == "changing"
+    assert ss.series([one])["state"] == "single-frame"
+    assert ss.classify(one)[0] == "signal-content", ss.classify(one)
+    assert ss.classify(three)[0] == "signal-black", ss.classify(three)
 
 
-def test_a_composed_desktop_on_a_black_panel_is_the_console_split(tmp_path):
+def test_a_panel_holding_some_other_desktop_is_the_console_split(tmp_path):
+    """The shape a boot takes when the card shows an old frame: content on the panel, desktop inside."""
+    run, python = build(tmp_path, "held", "ok")
+    got = split_of(run, python)
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert reading(got.stdout) == "console-elsewhere", got.stdout
+    recorded = json.loads((run / "console-split.json").read_text())
+    assert recorded["content"]["mad"] > ss.DIFFERENT, recorded["content"]
+    assert recorded["panel"]["series"]["state"] == "static"
+    assert "measured unchanged" in recorded["why"], recorded["why"]
+
+
+def test_the_panel_carrying_the_session_bitmap_answers_the_display_question(tmp_path):
+    run, python = build(tmp_path, "match", "ok")
+    got = split_of(run, python)
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert reading(got.stdout) == "panel-carries-the-session", got.stdout
+    recorded = json.loads((run / "console-split.json").read_text())
+    assert recorded["content"]["mad"] < ss.SAME, recorded["content"]
+
+
+def test_a_black_panel_with_a_composed_desktop_is_still_the_console_split(tmp_path):
     run, python = build(tmp_path, "black", "ok")
     got = split_of(run, python)
     assert got.returncode == 0, got.stdout + got.stderr
     assert reading(got.stdout) == "console-elsewhere", got.stdout
-    assert "1 attached to the desktop" in got.stdout, got.stdout
-    recorded = json.loads((run / "console-split.json").read_text())
-    assert recorded["reading"] == "console-elsewhere"
-    assert recorded["panel"]["sha256"] and recorded["session"]["marker"] == ""
+    assert "signal-black" in got.stdout, got.stdout
 
 
-def test_a_composed_desktop_on_a_live_panel_answers_the_display_question(tmp_path):
-    run, python = build(tmp_path, "content", "ok")
+def test_a_panel_that_moved_is_said_to_have_moved(tmp_path):
+    """The stillness line is reported whether or not it decides the reading, because a held frame and a
+    live panel are different facts about the card and a reader should not have to infer them."""
+    run, python = build(tmp_path, "live", "ok")
     got = split_of(run, python)
     assert got.returncode == 0, got.stdout + got.stderr
-    assert reading(got.stdout) == "panel-carries-the-session", got.stdout
+    recorded = json.loads((run / "console-split.json").read_text())
+    assert recorded["panel"]["series"]["state"] == "changing", recorded["panel"]
+    assert "changed across 3 frame(s)" in recorded["why"], recorded["why"]
 
 
 def test_a_session_that_refused_the_copy_is_the_bring_up_reading_whatever_the_panel_says(tmp_path):
-    for kind in ("content", "black"):
+    for kind in ("held", "black", "match"):
         run, python = build(tmp_path, kind, "refused")
         got = split_of(run, python)
-        assert got.returncode == 0, got.stdout + got.stderr
+        assert got.returncode == 0, (kind, got.stdout + got.stderr)
         assert reading(got.stdout) == "session-not-rendering", (kind, got.stdout)
 
 
-def test_a_black_panel_with_no_desktop_names_neither_reading(tmp_path):
-    """The shape a run takes when the witness never ran: it must refuse, and say what it owes."""
-    run, python = build(tmp_path, "black", "absent")
+def test_a_panel_with_no_session_picture_names_neither_reading(tmp_path):
+    run, python = build(tmp_path, "held", "absent")
     got = split_of(run, python)
     assert got.returncode == 3, got.stdout + got.stderr
     assert reading(got.stdout) == "unresolved", got.stdout
@@ -156,9 +210,13 @@ def test_a_missing_run_directory_names_the_command_that_makes_one(tmp_path):
 
 
 def test_the_split_measures_nothing_itself():
-    """Both classifiers are borrowed. Thresholds written twice are two things to keep honest."""
+    """Both readings are borrowed. Thresholds written twice are two things to keep honest."""
     src = (RIG / "console-split.py").read_text()
-    for borrowed in ("glkvm-frame-crop.py", "load-verify.py"):
+    for borrowed in ("signal_state.py", "load-verify.py"):
         assert borrowed in src, "%s owns a reading the split should ask for" % borrowed
-    for invented in ("min_dark_frac", "DARK =", "LIGHT =", "variety"):
-        assert invented not in src, "%s copies a threshold that belongs to another file" % invented
+    for invented in ("Counter(", "ImageChops", "resize(", "min_dark_frac", "variety"):
+        assert invented not in src, "%s copies a measurement that belongs to signal_state.py" % invented
+    shell = (RIG / "signal-state.sh").read_text()
+    assert "signal_state.py" in shell, "the shell keeps its own copy of the classifier again"
+    for orphan in ("Counter(", "most_common"):
+        assert orphan not in shell, "%s is a second definition of the same verdict" % orphan

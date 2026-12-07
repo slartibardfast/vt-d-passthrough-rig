@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Build a run directory whose panel and session sides are known, for tests/test_console_split.py.
+"""Build a run directory whose panel series and session picture are known, for the split's tests.
 
-Kept as a script rather than a string inside the test because it needs Pillow to draw the frames and
-to save the bitmap, and the interpreter that has Pillow is not always the one running pytest. It is not
+Kept as a script rather than a string inside the test because it needs Pillow to draw frames and to
+save the bitmap, and the interpreter that has Pillow is not always the one running pytest. It is not
 named test_*, so pytest does not collect it.
 
-usage: console_split_fixture.py --out RUN --panel {content,black,no-inset,none}
-                                --desktop {ok,refused,absent}
+The panel and the bitmap are deliberately related in three ways a boot can present them: the same
+picture on both sides, a panel holding some other desktop, and a panel holding a black screen. The
+fixture also writes several feed frames, because whether the panel moved is a measurement the split
+reports, and a test with one frame cannot pin it.
+
+usage: console_split_fixture.py --out RUN --panel {held,live,match,black,none}
+                                --desktop {ok,refused,absent} [--frames N]
 """
 import argparse
 from pathlib import Path
@@ -14,11 +19,6 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 W, H = 400, 300
-PAGE = (204, 204, 204)
-# The inset dominates the page, as it does on the real appliance: `video_box` calls a column
-# part of the video when two thirds of it is dark, so a page that is mostly chrome gives the
-# classifier nothing to find.
-INSET = (24, 44, 376, 284)
 DESKTOP_W, DESKTOP_H = 320, 200
 
 DEVICES_OK = ("desktop %dx%d bits=32 planes=1\n" % (DESKTOP_W, DESKTOP_H)
@@ -31,48 +31,67 @@ DEVICES_REFUSED = ("desktop %dx%d bits=8 planes=1\n" % (DESKTOP_W, DESKTOP_H)
                      "bitblt failed gle=0x5\n")
 
 
-def panel(kind):
-    im = Image.new("RGB", (W, H), PAGE)
+def session_desktop():
+    """What the witness would have grabbed: a teal field, a title band, a taskbar strip."""
+    im = Image.new("RGB", (DESKTOP_W, DESKTOP_H), (85, 169, 169))
     d = ImageDraw.Draw(im)
-    if kind == "no-inset":
-        return im
-    d.rectangle(INSET, fill=(0, 0, 0))
-    if kind == "content":
-        # Drawn the way a screen with something on it is actually measured: rows of short bright runs
-        # with dark between them. Solid bars were the first attempt and they defeat `video_box`, which
-        # calls a row part of the video when most of it is dark, so a fixture of solid white lines is a
-        # page with no video in it rather than a screen with content on it.
-        for row in range(10):
-            y = INSET[1] + 20 + row * 22
-            for x in range(INSET[0] + 10, INSET[2] - 12, 10):
-                d.rectangle((x, y, x + 2, y + 4), fill=(240, 240, 240))
+    d.rectangle((0, 0, DESKTOP_W, 24), fill=(0, 0, 162))
+    d.rectangle((0, DESKTOP_H - 24, DESKTOP_W, DESKTOP_H), fill=(30, 90, 130))
+    d.rectangle((18, 60, 150, 120), fill=(240, 240, 240))
+    return im
+
+
+def panel_frame(kind, base, index):
+    if kind == "black":
+        return Image.new("RGB", (W, H), (0, 0, 0))
+    if kind == "match":
+        return base.resize((W, H))
+    im = Image.new("RGB", (W, H), (12, 12, 12))
+    d = ImageDraw.Draw(im)
+    for row in range(12):
+        y = 20 + row * 22
+        for x in range(20, W - 20, 10):
+            d.rectangle((x, y, x + 3, y + 5), fill=(235, 235, 235))
+    if kind == "live":
+        # Something inside the sampled centre changes between frames. A change confined to the frame's
+        # edge, as an earlier draft had, is cropped away by the same centre crop that defines the
+        # verdict, and then a moving panel measures static, which is the wrong answer for the wrong
+        # reason.
+        d.rectangle((110 + index * 60, 190, 170 + index * 60, 230), fill=(255, 255, 255))
     return im
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("--panel", default="content")
+    ap.add_argument("--panel", default="held")
     ap.add_argument("--desktop", default="ok")
+    ap.add_argument("--frames", type=int, default=3)
     a = ap.parse_args()
     ev = a.out / "evidence" / "WINDOWS"
+    feed = a.out / "feed"
     ev.mkdir(parents=True, exist_ok=True)
+    feed.mkdir(parents=True, exist_ok=True)
 
+    base = session_desktop()
     if a.panel != "none":
-        panel(a.panel).save(a.out / "snapshot-000001.png")
+        for i in range(a.frames):
+            name = "feed-%06d.png" % i
+            frame = panel_frame(a.panel, base, i)
+            frame.save(feed / name)
+            if i == a.frames - 1:
+                frame.save(a.out / ("snapshot-%s.png" % name[:-4]))
 
     if a.desktop == "ok":
         (ev / "display-devices.txt").write_text(DEVICES_OK)
-        bmp = Image.new("RGB", (DESKTOP_W, DESKTOP_H), (0, 0, 0))
-        ImageDraw.Draw(bmp).rectangle((10, 10, 100, 40), fill=(255, 255, 255))
-        bmp.save(ev / "desktop.bmp")
+        base.save(ev / "desktop.bmp")
     elif a.desktop == "refused":
         (ev / "display-devices.txt").write_text(DEVICES_REFUSED)
     else:
         (ev / "capture.txt").write_text("capture-start n1\n"
                                         "witness-skipped no driver volume nonce=n1\n"
                                         "capture-end n1\n")
-    print("built %s panel=%s desktop=%s" % (a.out, a.panel, a.desktop))
+    print("built %s panel=%s desktop=%s frames=%d" % (a.out, a.panel, a.desktop, a.frames))
 
 
 if __name__ == "__main__":

@@ -5,14 +5,20 @@ Why the split decides anything. Three boots of this campaign graded the same dis
 the same way, and the two readings still standing differ in a fact invisible from outside the guest.
 Under the console-assignment reading the vendor adapter owns the panel while the session composes its
 desktop on the fallback slot. Under the bring-up reading the session never renders a desktop on the
-vendor adapter at all. The feed photograph answers the first question only if the panel is in it, and the
-in-guest bitmap answers the second only if the session was asked. This file puts those two answers side
-by side, and refuses to name a reading when either side is missing, because a guess here costs a boot.
+vendor adapter at all.
 
-Each side is measured by the tool that already owns it: the panel by `glkvm-frame-crop.py`'s inset and
-glyph count, which knows the appliance's page apart from the guest's video, and the session by
-`load-verify.py`'s `desktop` claim, which compares the bitmap with the size the session itself recorded.
-Nothing here re-derives either judgement, so a fix cannot land in one of them alone.
+What the first version got wrong, and why the shape matters. Reading the panel as "does it carry a
+picture" and the session as "did it compose one" is not enough: on 2026-12-07 the panel carried a
+Windows desktop and the session had composed a Windows desktop, and the two had nothing to do with each
+other. The panel's picture was a held frame from an earlier boot, at a mode the session was never in.
+The only question that separates the readings is whether the panel is carrying *this session's* desktop,
+so that is the measurement the tool makes: the session's own bitmap against the feed frame, both
+reduced the same way. A panel-versus-itself number rides along, because a picture that has not changed
+in eight minutes is worth saying out loud even when it is not the criterion.
+
+Each side is measured by the tool that owns it: `signal_state.py` for both pictures, which is also what
+`signal-state.sh` calls, and `load-verify.py`'s `desktop` claim for whether the session's picture is
+sound. Nothing here re-derives those judgements, so a fix cannot land in one of them alone.
 
 usage: console-split.py --run DIR [--frame PATH] [--record PATH]
 
@@ -29,21 +35,6 @@ from pathlib import Path
 RIG = Path(__file__).resolve().parent
 
 
-def image_module():
-    """Pillow, or a refusal that names the interpreter to run this with.
-
-    Imported lazily so `split()`, the table the whole tool turns on, can be tested on a machine that
-    has no imaging library at all. A module that dies at import cannot be tested at all.
-    """
-    try:
-        from PIL import Image
-        return Image
-    except ImportError:
-        sys.exit("console-split: Pillow is needed to measure the two pictures; run it with "
-                 "./venv/bin/python after `./venv/bin/pip install pillow`, or with the system python3 "
-                 "if that one has it")
-
-
 def rig_module(name, file):
     spec = importlib.util.spec_from_file_location(name, (RIG / file).as_posix())
     mod = importlib.util.module_from_spec(spec)
@@ -56,25 +47,13 @@ def sha256_of(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def panel_side(frame):
-    """What the panel carried, measured the way frames are already measured."""
-    crop = rig_module("glkvm_frame_crop", "glkvm-frame-crop.py")
-    Image = image_module()
-    with Image.open(frame) as im:
-        box, how = crop.video_box(im)
-        video = im.crop(box)
-        bright, rows = crop.text_stats(video)
-    # `rows`, not `bright`, is the discriminator, and that is the existing instrument's own verdict:
-    # the frame carries a one-sample-tall bright line at the picture's lower edge on every frame, so a
-    # screen with nothing drawn still measures bright pixels. `text_stats` filters that by requiring a
-    # run of two sampled rows, which is what a glyph row is at this scale.
-    state = "content" if rows else "black"
-    if how == "fallback":
-        state = "no-inset"
-    detail = ("inset %s %s, %dx%d, bright_px=%d, glyph_rows=%d"
-              % (box, how, box[2] - box[0], box[3] - box[1], bright, rows))
-    return {"source": frame.name, "state": state, "detail": detail, "bright_px": bright,
-            "glyph_rows": rows, "inset": how, "sha256": sha256_of(frame)}
+def panel_side(frame, ss):
+    """What the card's output carried, and whether it was a picture that moved."""
+    verdict, detail = ss.classify(frame)
+    run = frame.parent.parent if frame.parent.name == "feed" else frame.parent
+    series = ss.series(sorted((run / "feed").glob("feed-*.png")) if (run / "feed").is_dir() else [frame])
+    return {"source": frame.name, "state": verdict, "detail": detail, "series": series,
+            "sha256": sha256_of(frame)}
 
 
 def guest_side(run, lv):
@@ -85,30 +64,55 @@ def guest_side(run, lv):
             "detail": claim.detail}
 
 
-def split(panel, guest):
+def content_side(run, frame, ss):
+    """Whether the panel is carrying the session's desktop, which is the question the split turns on."""
+    bitmap = run / "evidence" / "WINDOWS" / "desktop.bmp"
+    if not bitmap.is_file():
+        return {"state": "no-bitmap", "mad": None}
+    try:
+        distance = ss.compare(frame, bitmap)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        return {"state": "unreadable", "mad": None, "error": "%s: %s" % (type(exc).__name__, exc)}
+    return {"state": ss.verdict(distance), "mad": round(distance, 2)}
+
+
+def split(panel, guest, content):
     """The table the two readings turn on. Every row is a fact pair, and the unnamed case says which
     side owes the evidence rather than inventing a third reading."""
+    # What the series can honestly say: it measures a 48x27 mean of the centre, so a desktop whose only
+    # motion is a tray clock reads unchanged. The reading does not rest on this line, and the line does
+    # not claim more than the measurement.
+    held = "the panel measured unchanged across %d frame(s) at 48x27 (a clock tick would not show)" \
+        % panel["series"]["frames"] if panel["series"]["state"] == "static" else \
+        ("the panel measured changed across %d frame(s)" % panel["series"]["frames"]
+         if panel["series"]["state"] == "changing" else "the panel has one frame, so change is unknown")
     if guest["marker"] == "no-drawable-surface":
         return ("session-not-rendering",
                 "the session's own desktop DC refused the copy, so there was no desktop to put on any "
                 "panel; the panel's state is beside the point")
-    if panel["state"] == "content" and guest["state"] == "PASS":
-        return ("panel-carries-the-session",
-                "the panel carries content and the session's bitmap decodes at the size the session "
-                "recorded, so the vendor adapter is drawing what the guest is showing")
-    if panel["state"] == "black" and guest["state"] == "PASS":
-        return ("console-elsewhere",
-                "the session composed a desktop and the panel is black, so the console was assigned "
-                "somewhere other than the adapter the session is showing")
-    if panel["state"] == "content" and guest["state"] != "PASS":
+    if content["state"] == "no-bitmap":
         return ("unresolved",
-                "the panel carries content while the session's picture is %s (%s), which the feed "
-                "cannot distinguish from the console on another adapter" % (guest["state"],
-                                                                            guest["marker"] or "no marker"))
+                "the panel has a picture and the session has none to compare it with, so nothing can "
+                "say whether the panel is carrying it")
+    if content["state"] in ("unreadable", "no-decoder"):
+        return ("unresolved", "the session's bitmap could not be read (%s), and a comparison nobody "
+                              "made names neither reading" % content.get("error", "no decoder"))
+    if content["state"] == "same-picture":
+        return ("panel-carries-the-session",
+                "the panel and the session's own bitmap are the same picture (mean difference %s of "
+                "255), so the vendor adapter is drawing what the guest is showing; %s"
+                % (content["mad"], held))
+    if content["state"] == "different-pictures":
+        return ("console-elsewhere",
+                "the panel and the session's bitmap are different pictures (mean difference %s of "
+                "255) while the session composed a desktop the grader accepts, so the console was "
+                "assigned somewhere other than the adapter driving the panel; %s"
+                % (content["mad"], held))
     return ("unresolved",
-            "the panel is %s and the session's picture is %s (%s): a black panel with no desktop to "
-            "compare it against names neither reading" % (panel["state"], guest["state"],
-                                                          guest["marker"] or "no marker"))
+            "the panel and the bitmap sit between the thresholds at mean difference %s of 255, and a "
+            "reading bought by rounding is not worth a boot; %s" % (content.get("mad"), held))
 
 
 NEEDS = {
@@ -156,23 +160,29 @@ def main():
         frame = found[-1]
 
     lv = rig_module("load_verify", "load-verify.py")
-    panel = panel_side(frame)
+    ss = rig_module("signal_state", "signal_state.py")
+    panel = panel_side(frame, ss)
     guest = guest_side(run, lv)
-    reading, why = split(panel, guest)
+    content = content_side(run, frame, ss)
+    reading, why = split(panel, guest, content)
 
     print("panel     %-22s %s" % (panel["state"], panel["detail"]))
+    print("panel     %-22s %s" % (panel["series"]["state"],
+                                  "frames=%s mad=%s" % (panel["series"]["frames"],
+                                                        panel["series"]["mad"])))
     print("session   %-22s %s" % (guest["state"], guest["detail"]))
+    print("compare   %-22s mean difference %s of 255" % (content["state"], content.get("mad")))
     print("split     %s" % reading)
     print("          %s" % why)
 
     record = a.record or (run / "console-split.json")
-    record.write_text(json.dumps({"panel": panel, "session": guest, "reading": reading, "why": why},
-                                 indent=2, sort_keys=True) + "\n")
+    record.write_text(json.dumps({"panel": panel, "session": guest, "content": content,
+                                  "reading": reading, "why": why}, indent=2, sort_keys=True) + "\n")
     print("recorded  %s" % record)
 
     if reading == "unresolved":
-        owe = NEEDS.get(guest["marker"], NEEDS[""])
-        print("          the split cannot be named yet: %s" % owe, file=sys.stderr)
+        print("          the split cannot be named yet: %s" % NEEDS.get(guest["marker"], NEEDS[""]),
+              file=sys.stderr)
         return 3
     return 0
 
