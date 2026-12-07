@@ -199,6 +199,33 @@ def test_the_launcher_holds_the_socket_path_both_sides_agree_on():
     assert 'MON=${MON:-$RIG/mon.sock}' in driver
 
 
+def test_the_frames_come_from_the_feed_and_not_from_a_console_that_does_not_exist():
+    """QEMU answers `There is no console to take a screendump from` for a passthrough GPU.
+
+    The loop asked it once a minute through every hold of every run this campaign has taken, and
+    every answer was that error, so the per-minute artifacts proved only that the question was
+    asked. The feed is the instrument, it needs the operator's credential, and an absent credential
+    has to be recorded rather than discovered later by someone wondering whether a frame was missed.
+    """
+    src = (ROOT / "run-experiment.sh").read_text()
+    assert "screendump" not in src, "the dead instrument is still wired into the hold"
+    assert "feed-capture.py" in src and "--bind-snapshot" in src
+    assert "${GLKVM_PASS:-}" in src, "the credential gates the capture from the environment"
+    assert "frames=unattempted" in src, "a run without the credential says so in its own record"
+    assert 'kill "$FEED_PID"' in src and 'kill "$FEED_BROWSER"' in src, \
+        "a browser left on the DevTools port would collide with the next run"
+
+
+def test_the_guest_writes_the_slot_list_that_names_the_console_during_the_run():
+    """`control-video.txt` is the witness the display-path line reads, so it is collected like one."""
+    for hook in sorted((ROOT / "install-channel").glob("startup-hook*.bat")):
+        src = hook.read_text(encoding="utf-8")
+        assert r'reg query "HKLM\SYSTEM\CurrentControlSet\Control\Video" /s' in src, hook.name
+        assert "control-video rc=%ERRORLEVEL%" in src, "%s writes no rc line for its own capture" % hook.name
+    loop = (ROOT / "run-experiment.sh").read_text()
+    assert '"WINDOWS/control-video.txt"' in loop, "the read-back would leave the witness on the disk"
+
+
 def test_the_guest_writes_the_volatile_video_map_during_the_run():
     """HARDWARE is volatile: an offline read of an overlay cannot produce it, so the guest must."""
     hook = (ROOT / "install-channel" / "startup-hook.bat").read_text(encoding="utf-8", errors="replace")

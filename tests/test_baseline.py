@@ -390,7 +390,13 @@ def test_the_runner_configures_the_overlay_and_leaves_no_shared_state_behind():
     assert "MANIFEST.tsv" in src
     assert "system_powerdown" in src, "the run is closed by a request the guest can honour"
     assert '"$RIG/kdc-running.sh" stop' in src, "a collector left alive poisons the next run"
-    assert "feed: none at" in src, "a refused frame must be printed as refused"
+    # This asserted `feed: none at`, the wording of the per-minute QEMU screendump. That instrument
+    # could never answer on this argv (it replies "There is no console to take a screendump from"),
+    # and the loop now photographs the GLKVM feed instead. What the assertion protected is unchanged:
+    # a frame the run did not obtain is printed as not obtained and written into the run record.
+    assert "frames=unattempted" in src and "frames=none" in src, \
+        "a frame that was not obtained is recorded as not obtained, by reason and not by silence"
+    assert "printf 'feed: %s\\n'" in src, "and the operator sees the same sentence the record holds"
 
 
 def test_the_trigger_uses_a_formatter_this_guest_has():

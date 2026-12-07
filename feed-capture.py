@@ -132,7 +132,28 @@ def main():
                    help="seconds to keep watching for a signal (default 600)")
     p.add_argument("--snapshot", action="store_true",
                    help="copy the last frame with signal to the run top level for the verdict")
+    p.add_argument("--bind-snapshot", action="store_true",
+                   help="place the last frame with signal from the ledger and photograph nothing; "
+                        "the launcher calls this after it stops a capture that ran out of hold, so "
+                        "the naming rule stays in this file rather than being copied into the shell")
     a = p.parse_args()
+    if a.bind_snapshot:
+        # The launcher's teardown path: the hold ended or the guest left, so bind whatever the
+        # capture already recorded and say plainly if it recorded nothing carrying signal.
+        run = Path(a.run)
+        ledger = run / "feed" / "feed.jsonl"
+        if not ledger.is_file():
+            print("no feed ledger at %s: nothing was photographed for this run" % ledger,
+                  file=sys.stderr)
+            return 2
+        good = [json.loads(l) for l in ledger.read_text().splitlines() if l.strip()]
+        good = [r for r in good if r.get("signal")]
+        if not good:
+            print("the ledger holds no frame carrying signal; nothing to bind", file=sys.stderr)
+            return 3
+        dest = place_snapshot(run, run / "feed" / good[-1]["file"])
+        print("snapshot bound from the ledger: %s" % dest)
+        return 0
     if BRIDGE:
         print(BRIDGE, file=sys.stderr)
         return 2

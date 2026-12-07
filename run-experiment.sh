@@ -527,6 +527,35 @@ printf 'hold: %ss before the run is closed\n' "$HOLD"
 # a measured shutdown hands the grader a clean outcome for a run that never reached a session.
 MIN_LIVE=120
 printf 'live: the guest must last %ss before its own exit counts as a shutdown\n' "$MIN_LIVE"
+
+# The frames. QEMU has no console on this argv, so the only view of what the card drives is the
+# GLKVM's HDMI input, and `feed-capture.py` is the tool that photographs it while a run holds: it
+# records the `<video>` element's own state beside every frame, so a later reader can tell a stream
+# that ran from a picture that sat there. It needs the browser bridge and the credential, and the
+# credential arrives only through the environment. Without it the run says so in its own record
+# rather than leaving a reader to wonder whether a frame was missed or never asked for.
+FEED_PID=""
+FEED_BROWSER=""
+if [ -n "${GLKVM_PASS:-}" ]; then
+  rm -rf /tmp/opencode/chrome-glkvm
+  chromium --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/opencode/chrome-glkvm \
+    --no-sandbox --disable-gpu --ignore-certificate-errors \
+    --autoplay-policy=no-user-gesture-required about:blank >/tmp/opencode/chromium-glkvm.log 2>&1 &
+  FEED_BROWSER=$!
+  # A fixed sleep raced the DevTools port once already (2026-12-04 17:49Z), so wait for the endpoint.
+  for _ in $(seq 1 30); do
+    /usr/bin/python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9222/json/version', timeout=2).read()" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  /usr/bin/python3 "$RIG/feed-capture.py" "$RUN" "$((HOLD + 60))" --snapshot >"$RUN/feed-capture.log" 2>&1 &
+  FEED_PID=$!
+  amend "frames=attempted"
+  printf 'feed: the GLKVM feed is being photographed into %s/feed (pid %s)\n' "$RUN" "$FEED_PID"
+else
+  amend "frames=unattempted" "frames_reason=GLKVM_PASS is not in the launcher's environment"
+  printf 'feed: unattempted, GLKVM_PASS is not set; the run record says so\n'
+fi
+
 ELAPSED=0
 ENDED_EARLY=""
 while [ "$ELAPSED" -lt "$HOLD" ]; do
@@ -544,13 +573,7 @@ while [ "$ELAPSED" -lt "$HOLD" ]; do
     break
   fi
   if [ "$((ELAPSED % 60))" -eq 0 ]; then
-    if /usr/bin/python3 "$RIG/monq.py" "screendump $RUN/feed-$ELAPSED.ppm" >"$RUN/feed-$ELAPSED.out" 2>&1 \
-       && [ -f "$RUN/feed-$ELAPSED.ppm" ]; then
-      printf 'feed: %s written\n' "$RUN/feed-$ELAPSED.ppm"
-    else
-      printf 'feed: none at %ss (%s)\n' "$ELAPSED" \
-        "$(grep -m1 -iE 'no console|error|cannot' "$RUN/feed-$ELAPSED.out" 2>/dev/null | tr -s ' ' | cut -c1-70)"
-    fi
+    printf 'hold: %ss of %ss\n' "$ELAPSED" "$HOLD"
   fi
 done
 if "$RIG/guest-running.sh" check >/dev/null; then
@@ -577,6 +600,22 @@ amend "ended=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "outcome=$OUTCOME" "lived_seconds=$
 # The collector has nothing left to read once the guest is gone, and leaving it alive poisons the
 # next run for the reason this script refuses one at the start.
 "$RIG/kdc-running.sh" stop || true
+
+# The feed photographer stops with the guest. A frame of an empty panel after the shutdown is not
+# evidence about the session, and a browser left holding the DevTools port would collide with the
+# next run. The binding is done by the capture tool itself, from its ledger, so the name the verdict
+# reads is decided in one file.
+if [ -n "$FEED_PID" ]; then
+  kill "$FEED_PID" 2>/dev/null || true
+  wait "$FEED_PID" 2>/dev/null || true
+  [ -n "$FEED_BROWSER" ] && kill "$FEED_BROWSER" 2>/dev/null || true
+  if /usr/bin/python3 "$RIG/feed-capture.py" "$RUN" --bind-snapshot >"$RUN/feed-bind.log" 2>&1; then
+    amend "frames=bound"
+  else
+    amend "frames=none" "frames_reason=$(tail -1 "$RUN/feed-bind.log" 2>/dev/null | tr -d '\n' | cut -c1-90)"
+  fi
+  printf 'feed: %s\n' "$(tail -1 "$RUN/feed-bind.log" 2>/dev/null)"
+fi
 
 # The protocol's after-exit check, the act it asks for once QEMU is gone. vfio-pci saves and restores
 # the BARs around a VM run, and a card whose BARs have stopped decoding reads dead at the next boot's

@@ -5,7 +5,10 @@ only if the link number is not mistaken for the guest's mode. Those two rules ar
 the tool exists, so they are the things pinned here.
 """
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
+import sys
 
 RIG = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("feed_capture", (RIG / "feed-capture.py").as_posix())
@@ -54,6 +57,33 @@ def test_the_snapshot_lands_where_the_verdict_producer_looks(tmp_path):
     dest = fc.place_snapshot(tmp_path, frame)
     assert dest.parent == tmp_path, "desktop-evidence.py globs the run top level, not feed/"
     assert dest.read_bytes() == b"\x89PNG fake"
+
+
+def test_the_binding_runs_from_the_ledger_alone_when_the_hold_ends_first(tmp_path):
+    """The launcher stops the capture when the guest leaves, and the frame it took is still evidence."""
+    run = tmp_path / "run"
+    (run / "feed").mkdir(parents=True)
+    records = [{"file": "feed-000001.png", "signal": False}, {"file": "feed-000002.png", "signal": True}]
+    (run / "feed" / "feed.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    (run / "feed" / "feed-000001.png").write_bytes(b"card")
+    (run / "feed" / "feed-000002.png").write_bytes(b"desktop")
+    got = subprocess.run([sys.executable, str(RIG / "feed-capture.py"), str(run), "--bind-snapshot"],
+                         capture_output=True, text=True)
+    assert got.returncode == 0, got.stderr
+    assert (run / "snapshot-feed-000002.png").read_bytes() == b"desktop", \
+        "the frame carrying signal is the one bound, not the newest file"
+
+
+def test_a_ledger_with_no_signal_frame_binds_nothing_and_says_so(tmp_path):
+    run = tmp_path / "run"
+    (run / "feed").mkdir(parents=True)
+    (run / "feed" / "feed.jsonl").write_text(json.dumps({"file": "feed-000001.png", "signal": False}) + "\n")
+    (run / "feed" / "feed-000001.png").write_bytes(b"card")
+    got = subprocess.run([sys.executable, str(RIG / "feed-capture.py"), str(run), "--bind-snapshot"],
+                         capture_output=True, text=True)
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert "no frame carrying signal" in got.stderr, "the reader is told nothing was bound, and why"
+    assert not list(run.glob("snapshot-*.png")), "a no-signal card is never promoted to a snapshot"
 
 
 def test_the_login_is_reused_rather_than_restated():

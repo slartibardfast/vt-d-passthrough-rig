@@ -324,9 +324,20 @@ def grade_devnode(run, claim, enum_path=None):
 
 
 def grade_frame(run, claim):
-    """The only view of the card's own output is the GLKVM feed, and the agent cannot open it."""
-    if (run / "frame.png").is_file():
-        return claim.ok("frame.png collected from the GLKVM feed")
+    """The only view of the card's own output is the GLKVM feed, and the agent cannot open it.
+
+    The name is the producer's, not the grader's invention: `feed-capture.py --snapshot` writes
+    `snapshot-<frame>.png` at the run's top level, and `desktop-evidence.py` binds a frame from
+    there. A claim that looked only for `frame.png` would have reported every captured run as
+    unattempted, which is the same mistake as a missing instrument that prints success.
+    """
+    got = sorted(p.name for p in run.glob("frame.png")) or \
+        sorted(p.name for p in run.glob("snapshot-*.png"))
+    if got:
+        ledger = run / "feed" / "feed.jsonl"
+        return claim.ok("%s collected from the GLKVM feed%s"
+                        % (got[0], ", with the stream ledger" if ledger.is_file() else
+                           ", and no feed.jsonl beside it to say the stream ran"))
     claim.detail = ("unattempted: this argv attaches no display device (-nodefaults -display none, "
                     "VFIO x-vga=on), so QEMU has no console to dump, and the GLKVM feed that can "
                     "see the monitor needs the operator's credential")
