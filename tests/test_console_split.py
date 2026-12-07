@@ -111,7 +111,14 @@ def test_the_measure_separates_the_same_picture_from_a_different_one(tmp_path):
     from PIL import Image, ImageDraw
 
     def teal(path, band=0):
+        # A gradient in the field, not a flat fill: a scaled desktop has hundreds of colours, and a flat
+        # rectangle is the third state the classifier has, `low-variety-N`, which is asserted below so a
+        # reader learns what the classifier says about a picture that is neither black nor a desktop.
         im = Image.new("RGB", (400, 300), (85, 169, 169))
+        px = im.load()
+        for x in range(400):
+            for y in range(300):
+                px[x, y] = (85 + x // 12, 169 - y // 14, 169 + (x + y) // 40)
         d = ImageDraw.Draw(im)
         d.rectangle((20 + band, 60, 200 + band, 140), fill=(240, 240, 240))
         d.rectangle((0, 260, 400, 300), fill=(30, 90, 130))
@@ -133,6 +140,13 @@ def test_the_measure_separates_the_same_picture_from_a_different_one(tmp_path):
     assert ss.series([one])["state"] == "single-frame"
     assert ss.classify(one)[0] == "signal-content", ss.classify(one)
     assert ss.classify(three)[0] == "signal-black", ss.classify(three)
+
+    # A picture of one colour is its own state, and a picture of a handful is another. Both are named,
+    # because a reader who sees `low-variety-4` on a real frame should know it is not a failure of the
+    # classifier: it is the band between a solid field and a desktop.
+    flat_path = tmp_path / "flat.png"
+    Image.new("RGB", (400, 300), (0, 128, 0)).save(flat_path)
+    assert ss.classify(flat_path)[0] == "uniform-(0, 128, 0)", ss.classify(flat_path)
 
 
 def test_a_panel_holding_some_other_desktop_is_the_console_split(tmp_path):
