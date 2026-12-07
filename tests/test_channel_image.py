@@ -301,3 +301,36 @@ def test_the_builder_releases_the_read_only_re_attachment_it_makes():
     assert src.index("ATTACHED=1", ro) < after, \
         "the read-only re-attachment is never recorded as live, so the exit trap will not release it"
     assert "UMOUNTED" not in src, "the one-way flag that caused the leak is back"
+
+
+def test_the_deployment_check_re_attaches_the_image_it_needs(tmp_path):
+    """A verify that only works while someone else holds a mount ages out of the ledger.
+
+    `the-combined-graft-deploy` was re-derived on 2026-12-07 only because five read-only attachments
+    happened to be left at the path it reads. That is not re-derivation, it is luck, and the second part
+    is dangerous: a mount point carries no identity, so the wrong image can satisfy a check whose digest
+    comparison is the only thing standing between it and a false pass. So the tool can attach the image
+    it was named, read it, and release it, and the record says which volume it read.
+    """
+    image = ROOT / "work" / "channels" / "combined.img"
+    built = ROOT / "work" / "runs" / "combined" / "ati2mtag.sys"
+    rollback = ROOT / "work" / "runs" / "combined" / "rollback-ati2mtag.sys"
+    if not (image.is_file() and built.is_file() and rollback.is_file()):
+        pytest.skip("the combined graft has not been built on this machine")
+    if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
+        pytest.skip(NO_SUDO)
+
+    record = tmp_path / "deployment.json"
+    got = subprocess.run([str(ROOT / "graft-deploy.sh"), "--verify-image", "--image", str(image),
+                          "--built", str(built), "--record", str(record), "--rollback", str(rollback)],
+                         capture_output=True, text=True)
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "read from" in got.stdout, "the clean line should say which volume it read: %s" % got.stdout
+
+    recorded = json.loads(record.read_text())
+    assert "combined.img" in recorded.get("volume", ""), recorded.get("volume")
+    assert recorded["built_sha256"] == recorded["deployed_sha256"], recorded
+
+    left = subprocess.run(["find", "/tmp/opencode", "-maxdepth", "1", "-name", "graft-verify-*"],
+                          capture_output=True, text=True).stdout.strip()
+    assert not left, "the check left its attachment behind: %s" % left
