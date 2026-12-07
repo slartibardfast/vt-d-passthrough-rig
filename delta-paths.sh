@@ -25,6 +25,9 @@ delta_paths() {
       EXPECT=$DELTA_ROOT/fixtures/graft/smc-fill-deploy.expect.json
       ;;
     descriptor-smc)
+      # A cumulative delta, not a fourth experiment: the union without the dispatch routing, so one
+      # boot can separate that delta's effect from the rest. Its records are derived by
+      # combined-graft.py driven with its two banked names, and it carries the proof of its own union.
       MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-descriptor-smc-deploy.json
       EXPECT=$DELTA_ROOT/fixtures/graft/descriptor-smc-deploy.expect.json
       ;;

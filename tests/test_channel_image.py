@@ -25,7 +25,11 @@ RUNNER = ROOT / "run-experiment.sh"
 # table, and it is checked separately below, because a row in its table means something different:
 # the three deltas are experiments and the union is a claim about their sum.
 VARIANTS = ("descriptor", "dispatch", "smc")
-ALL_DELTAS = VARIANTS + ("combined",)
+# A cumulative delta is a claim about a sum rather than an experiment, so it belongs beside the
+# union, not with the single deltas. `descriptor-smc` is the union minus the dispatch routing, which
+# is the boot that separates that one delta's effect from the rest (plan/0007#the-console-split-boot).
+CUMULATIVE = ("descriptor-smc", "combined")
+ALL_DELTAS = VARIANTS + CUMULATIVE
 NO_SUDO = "mounting a channel image needs passwordless sudo, which this run does not have"
 
 
