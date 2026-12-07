@@ -60,7 +60,11 @@ sudo mkdir -p "$M"
 
 # The driver volume: the installer, the witness, and the re-lettered probe.
 sudo mount -o loop,offset="$DOFF" "$DRV" "$M" || { printf 'cannot mount %s\n' "$DRV"; exit 2; }
-for pair in "drv.bat:drv/drv.bat" "letters.bat:letters.bat" "phantom.bat:probe/phantom.bat"; do
+# The witness is built rather than committed: a PE binary in the repo is a file no reviewer
+# can read, and the build is the thing that carries the rule about the CRT.
+test -f install-channel/desktop-witness.exe || ./build-desktop-witness.sh || exit 1
+for pair in "drv.bat:drv/drv.bat" "letters.bat:letters.bat" "phantom.bat:probe/phantom.bat" \
+            "desktop-witness.exe:probe/desktop-witness.exe"; do
   src=${pair%%:*}; dst=${pair##*:}
   if sudo test -e "$M/$dst"; then
     sudo cp "$M/$dst" "$RUN/replaced/$(echo "$dst" | tr / _)"

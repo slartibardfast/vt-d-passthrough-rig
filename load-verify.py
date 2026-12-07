@@ -344,6 +344,88 @@ def grade_frame(run, claim):
     return claim
 
 
+def grade_desktop(run, claim):
+    """What the session itself was showing, which only the session can say.
+
+    The witness writes a line per display device with the flags that answer `attached to the desktop`
+    and `this is the primary`, and a bitmap of the desktop DC as GDI composes it. Three shapes have to
+    be told apart, because on a feed photograph they all look like a black panel: no bitmap because the
+    instrument did not run, no bitmap because the session refused to be drawn on, and a bitmap that no
+    decoder accepts, which is not a black desktop either. The bitmap and the session's own statement of
+    its size are read against each other, so a header written wrong cannot be read as a picture.
+    """
+    txt, bmp = evidence(run, "WINDOWS/display-devices.txt"), evidence(run, "WINDOWS/desktop.bmp")
+    capture = evidence(run, "WINDOWS/capture.txt")
+    said = capture.read_text(errors="replace") if capture.is_file() else ""
+    if not txt.is_file():
+        if "witness-skipped" in said:
+            why = "the hook found no driver volume, so it skipped the witness"
+        elif re.search(r"witness rc=(-?\d+)", said):
+            why = "the hook ran the witness and it returned %s, and no display-devices.txt came off "\
+                  "the volume" % re.search(r"witness rc=(-?\d+)", said).group(1)
+        else:
+            why = "capture.txt carries no witness line at all, so the Startup hook never reached it"
+        return claim.unwitnessed(
+            "%s: whether the desktop was composed anywhere is unmeasured" % why,
+            "./build-desktop-witness.sh, then ./stage-install-channel.sh, then boot it again; the "
+            "witness lands at probe\\desktop-witness.exe on the driver volume and the hook runs it")
+    text = txt.read_text(errors="replace")
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    desktop = next((l for l in lines if l.startswith("desktop ")), "no desktop line")
+    devices = [l for l in lines if l.startswith("device[")]
+    attached = [l for l in devices if "attached-to-desktop" in l]
+    primary = [l for l in devices if l.endswith("primary") or " primary" in l]
+    seen = "; ".join(l for l in (attached or devices)[:2]) or "the session listed no display device"
+    if not bmp.is_file():
+        if "bitblt failed" in text or "no dib" in text:
+            return claim.fail("%s, and the session refused the copy: %s"
+                              % (desktop, next(l for l in lines if "failed" in l or l.startswith("no dib"))),
+                              "this is the guest answering, not the rig failing: the desktop DC had no "
+                              "drawable surface, so read the mode it was left in at "
+                              "WINDOWS/videoctl.txt before blaming the capture")
+        if "bitblt and bmp ok" in text:
+            return claim.unwitnessed("%s, and the witness wrote the bitmap, but desktop.bmp is not here"
+                                     % desktop,
+                                     "run-experiment.sh lists WINDOWS/desktop.bmp in its read-back: "
+                                     "the volume was taken off before the copy, or the file name moved")
+        return claim.unwitnessed("%s, no bitmap, and no line saying whether the copy was attempted"
+                                 % desktop, "the witness writes desktop.bmp next to this file: a capture "
+                                            "cut off mid-hook explains this shape")
+    size = re.match(r"desktop (\d+)x(\d+)", desktop)
+    try:
+        from PIL import Image
+    except ImportError:
+        return claim.unwitnessed("%s and a %s desktop.bmp that this python could not decode"
+                                 % (desktop, bmp.stat().st_size),
+                                 "run the grader with a python that has Pillow: `/usr/bin/python3 -c "
+                                 "\"import PIL\"` says whether that interpreter has it")
+    if not size:
+        return claim.unwitnessed("display-devices.txt carries no `desktop WxH` line, so the bitmap has "
+                                 "nothing to be checked against: %s" % seen,
+                                 "the witness prints that line from GetDeviceCaps; a truncated file "
+                                 "means the copy out raced the write")
+    try:
+        with Image.open(bmp) as im:
+            im.load()
+            width, height, mode = im.size[0], im.size[1], im.mode
+    except Exception as exc:
+        return claim.fail("desktop.bmp does not decode (%s: %s) while the session recorded %s"
+                          % (type(exc).__name__, exc, desktop),
+                          "a bitmap no decoder accepts says nothing about the desktop, so every pixel "
+                          "of this run is unread: the header layout is pinned by the _Static_assert "
+                          "lines in install-channel/bmp-write.h, so rebuild with "
+                          "./build-desktop-witness.sh")
+    if (width, height) != (int(size.group(1)), int(size.group(2))):
+        return claim.fail("desktop.bmp decodes as %dx%d and the session recorded %sx%s"
+                          % (width, height, size.group(1), size.group(2)),
+                          "the two statements of one size disagree, so the header is wrong and the "
+                          "pixels are not evidence: rebuild with ./build-desktop-witness.sh")
+    return claim.ok("%s (%s, %d attached to the desktop, primary is %s), and the bitmap decodes at the "
+                    "size the session recorded" % (desktop, mode, len(attached),
+                                                   (primary[0].split("devicestring=")[-1] if primary
+                                                    else "nobody")))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True, type=Path)
@@ -368,7 +450,7 @@ def main():
     claims = [Claim("image-path", True), Claim("no-bugcheck", True), Claim("capture", True),
               Claim("bootlog", True), Claim("per-adapter-key", True), Claim("devnode-code", True),
               Claim("display-path", bool(a.expect_display)), Claim("powerplay", a.expect_powerplay),
-              Claim("frame", False)]
+              Claim("frame", False), Claim("desktop", False)]
     by = {c.name: c for c in claims}
 
     opened = SERVICE_IMAGE in kd
@@ -400,6 +482,7 @@ def main():
     grade_powerplay(kd, by["powerplay"], a.expect_powerplay)
     grade_display(kd, run, by["display-path"], a.expect_display)
     grade_frame(run, by["frame"])
+    grade_desktop(run, by["desktop"])
 
     hive = a.hive or (run / "evidence" / "WINDOWS" / "system32" / "config" / "system")
     grade_devnode(run, by["devnode-code"])

@@ -79,5 +79,23 @@ if exist %SystemDrive%\DBG\MEMORY.DMP if exist %SystemDrive%\DBG\cdb.exe (
   cdb.exe -z MEMORY.DMP -c "!analyze -v; ~*kb; q" > %SystemDrive%\cdb-out.txt 2>&1
   echo cdb rc=%ERRORLEVEL% nonce=%RUNID% >> %CAP%
 )
+rem What the session itself is showing: a bitmap of the desktop DC, and the list of display
+rem devices with the flags that say attached-to-desktop and primary. Only a logged-on session
+rem can answer this, and it is the reading that separates "the panel is black" from "the
+rem desktop was opened on another adapter". The volume is the one found above, never a named
+rem letter, and any copy from an earlier boot is deleted first, so a witness that did not run
+rem cannot be read as a desktop with nothing on it.
+rem ERRORLEVEL is echoed on its own line, never inside a parenthesised block: cmd expands a
+rem block when it parses it, so a code recorded there is the code from before the tool ran.
+del /f /q %SystemRoot%\desktop.bmp %SystemRoot%\display-devices.txt > nul 2>&1
+if not defined FOUND goto witness-skipped
+cd /d %SystemRoot%
+call %FOUND%:\probe\desktop-witness.exe
+echo witness rc=%ERRORLEVEL% nonce=%RUNID% >> %CAP%
+cd /d %SystemDrive%\
+goto witness-done
+:witness-skipped
+echo witness-skipped no driver volume nonce=%RUNID% >> %CAP%
+:witness-done
 echo capture-end %RUNID% %date% %time% >> %CAP%
 echo letters-hook-end %date% %time% >> %HOOK%

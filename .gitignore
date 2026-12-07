@@ -54,3 +54,4 @@ tools/
 probe/
 __pycache__/
 *.pyc
+install-channel/desktop-witness.exe
