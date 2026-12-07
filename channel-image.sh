@@ -83,10 +83,15 @@ if ! sudo mount -o loop,offset="$DOFF" "$OUT" "$M"; then
   printf 'the channel image has no mountable first partition at byte %s\n' "$DOFF" >&2
   exit 1
 fi
-UMOUNTED=""
+# Whether a volume is attached at $M *now*. It cannot be a one-way "have we unmounted" flag: the script
+# unmounts the writable attachment and re-attaches read-only further down, and a flag set by the first
+# unmount told the exit trap the work was done, so every build left a mounted image behind. Five builds
+# on 2026-12-07 stacked five read-only mounts at /mnt/gpudrv, which blocked the stager and let a later
+# verify read whichever image happened to be on top.
+ATTACHED=1
 cleanup() {
-  [ -n "$UMOUNTED" ] && return 0
-  UMOUNTED=1
+  [ -z "$ATTACHED" ] && return 0
+  ATTACHED=""
   [ -n "$KEEP_MOUNTED" ] && { printf 'left mounted read-only at %s (--keep-mounted); release it with ''sudo umount %s\n' "$M" "$M"; return 0; }
   sudo umount "$M" 2>/dev/null || true
 }
@@ -111,12 +116,13 @@ printf '\n=== clean unmount, then a read-only re-attach, then read the hash from
 # copy went through can read bytes that were never flushed, so a record could name a hash the file
 # on disk does not hold once the machine is restarted or the image is opened elsewhere.
 sudo umount "$M" || { printf 'the writable attachment would not release; nothing was recorded\n' >&2; exit 1; }
-UMOUNTED=1
+ATTACHED=""
 sync
 if ! sudo mount -o ro,loop,offset="$DOFF" "$OUT" "$M"; then
   printf 'the finished image will not mount read-only at %s\n' "$M" >&2
   exit 1
 fi
+ATTACHED=1
 printf 're-attached read-only at %s\n' "$M"
 
 cp "$CANDIDATE" "$RUN/ati2mtag.sys" || exit 1

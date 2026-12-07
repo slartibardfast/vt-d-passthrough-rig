@@ -18,6 +18,38 @@ def identity(path):
     return {"device": stat.st_dev, "inode": stat.st_ino, "size": stat.st_size}
 
 
+def volume_source(mount):
+    """What block device backs this mount point, as the kernel sees it.
+
+    The deployment record used to say only that a hash matched at a path. That is enough for the wrong
+    volume to satisfy it: on 2026-12-07 a build left five read-only attachments stacked at one mount
+    point, so `--verify-mounted` checked whichever image happened to be on top. The digest comparison
+    still caught it, since a variant's driver differs from the union's, but the record could not say
+    which volume it had read. This makes the record say so, and it never raises: a verify that dies on
+    its own bookkeeping is worse than one that records less.
+    """
+    try:
+        got = subprocess.run(["findmnt", "-n", "-o", "SOURCE,FSTYPE", "--target", str(mount)],
+                             capture_output=True, text=True)
+    except OSError:
+        return "unknown"
+    lines = [l.strip() for l in got.stdout.splitlines() if l.strip()]
+    if got.returncode != 0 or not lines:
+        return "unknown"
+    head = lines[0].split()
+    source = head[0]
+    # A loop device names nothing a reader recognises. The image behind it does, and the kernel keeps
+    # that mapping, so the record can say which file was read rather than which node carried it.
+    if source.startswith("/dev/loop"):
+        try:
+            backing = Path("/sys/block/%s/loop/backing_file" % source.split("/")[-1]).read_text().strip()
+            if backing:
+                return "%s (%s)" % (source, backing)
+        except OSError:
+            pass
+    return lines[0]
+
+
 def verify_files(built, mount, rollback):
     for path in (built, rollback):
         if not path.is_file() or path.is_symlink():
@@ -66,11 +98,13 @@ def main(argv=None):
             f"<channel-image> {args.mount}`, or build and record a variant image in one step with "
             f"`./channel-image.sh --variant <name> --run <run-dir> --mount {args.mount}`")
     record = verify_files(args.built, args.mount, rollback)
+    record["volume"] = volume_source(args.mount)
     args.record.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.record.with_name(args.record.name + ".tmp")
     temporary.write_text(json.dumps(record, indent=2) + "\n")
     temporary.replace(args.record)
-    print(f"PASS deployment: sha256 {record['deployed_sha256']}; rollback recorded")
+    print(f"PASS deployment: sha256 {record['deployed_sha256']}; rollback recorded; "
+          f"read from {record['volume']}")
     return 0
 
 

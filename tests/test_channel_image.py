@@ -283,3 +283,21 @@ def test_a_variant_image_differs_from_its_base_by_one_file_and_by_nothing_else()
         record = json.loads(manifest.read_text())
         assert listing["drv/ati2mtag.sys"] == record["candidate_sha256"]
 
+
+
+def test_the_builder_releases_the_read_only_re_attachment_it_makes():
+    """The builder unmounts, re-attaches read-only, and must then release that second attachment.
+
+    The exit trap used to read a flag meaning "an unmount has happened", which the first unmount set, so
+    the read-only remount outlived the build. Five builds left five stacked mounts at one path, which
+    stopped the stager from running and let a verify read whichever image happened to be on top. The
+    shape this pins is the one that was wrong: the live-attachment state is set again *after* the
+    read-only mount, so the trap has something left to release.
+    """
+    src = (ROOT / "channel-image.sh").read_text()
+    assert "ATTACHED=1" in src and 'trap cleanup EXIT' in src, "the release needs a state, not a memory"
+    ro = src.index("mount -o ro,loop")
+    after = src.index("graft_deploy.py")
+    assert src.index("ATTACHED=1", ro) < after, \
+        "the read-only re-attachment is never recorded as live, so the exit trap will not release it"
+    assert "UMOUNTED" not in src, "the one-way flag that caused the leak is back"
