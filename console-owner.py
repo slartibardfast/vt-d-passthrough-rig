@@ -107,6 +107,118 @@ def values(h, node, only=None):
     return out
 
 
+class OwnerUnavailable(Exception):
+    """The console cannot be read from what the run carries. The reason is the remedy."""
+
+
+def slot_claims(h, cs, vmap, who):
+    """`{slot: {"drivers": [...], "vga_compatible": ..., "console": bool}}`.
+
+    The report this tool prints and the line `load-verify.py` grades are one reading, so the walk
+    lives here once. The distinction the grader is missing is between a slot that owns the console
+    and a slot that merely loads the vendor driver: `['vga','framebuf','vga256','vga64k']` with
+    `VgaCompatible=1` on the console device is the in-box console, and an `ati2dvag` slot elsewhere
+    in the map is an adapter attached to the desktop, which is a different claim about the desktop.
+    """
+    video = rg.descend(h, [cs, "Control", "Video"])
+    if video is None:
+        raise OwnerUnavailable("the hive has no %s\\Control\\Video subtree" % cs)
+    out = {}
+    for guid in sorted(h.node_children(video) or [], key=lambda g: h.node_name(g)):
+        for slot in h.node_children(guid) or []:
+            if h.node_name(slot) == "Video":
+                continue
+            full = "%s\\%s" % (h.node_name(guid), h.node_name(slot))
+            got = values(h, slot, SLOT_WANT)
+            drivers = got.get("InstalledDisplayDrivers")
+            out[full] = {
+                "drivers": drivers if isinstance(drivers, list) else ([drivers] if drivers else []),
+                "vga_compatible": got.get("VgaCompatible"),
+                "console": vmap.get(who, "").lower().endswith(full.lower()),
+                "values": got,
+            }
+    return out
+
+
+def reg_query_slots(text):
+    """`{slot: {"drivers": [...], "vga_compatible": int-or-None}}` from a `reg.exe query /s` export.
+
+    The hive is the wrong witness for this: `Control\\Video` is volatile, the rig's own rule for a
+    volatile fact is to ask the running guest, and a grader that needs `hivex` cannot attest anything
+    in the venv its tests run in. So the guest is asked, with the same `reg.exe` the DEVICEMAP capture
+    already uses, and this reads what it wrote. The keys are absolute and the values are indented
+    under them; a `REG_MULTI_SZ` prints its members separated by a literal `\\0`.
+    """
+    out = {}
+    slot = None
+    for line in text.splitlines():
+        key = line.strip()
+        if not line.startswith(" ") and key.upper().startswith("HKEY_"):
+            tail = key.split("\\Control\\Video\\", 1)
+            slot = tail[1] if len(tail) == 2 and "\\" in tail[1] else None
+            if slot:
+                out.setdefault(slot, {"drivers": [], "vga_compatible": None})
+            continue
+        if slot is None:
+            continue
+        m = re.match(r"\s+(\S+)\s+REG_(\S+)\s+(.*)$", line)
+        if not m:
+            continue
+        name, typ, value = m.group(1), m.group(2), m.group(3).strip()
+        if name == "InstalledDisplayDrivers":
+            out[slot]["drivers"] = [d for d in value.split("\\0") if d.strip()]
+        elif name == "VgaCompatible":
+            try:
+                out[slot]["vga_compatible"] = int(value, 0)
+            except ValueError:
+                out[slot]["vga_compatible"] = None
+    return out
+
+
+def read_from_text(slots_text, devicemap_text):
+    """`read_from`'s shape from two `reg.exe` captures, so no hive and no interpreter package is needed."""
+    vmap = video_map(devicemap_text)
+    who = console_number(vmap, devicemap_text)
+    claims = {}
+    for full, claim in reg_query_slots(slots_text).items():
+        claim["console"] = vmap.get(who, "").lower().endswith(full.lower())
+        claims[full] = claim
+    if not claims:
+        raise OwnerUnavailable("the capture names no Control\\Video slot")
+    console = next((k for k, v in claims.items() if v["console"]), None)
+    return {"control_set": None,
+            "console_video": ("\\Device\\Video%s" % who) if who is not None else None,
+            "console": console,
+            "console_drivers": claims[console]["drivers"] if console else [],
+            "slots": claims,
+            "witness": "control-video.txt"}
+
+
+def read_from(h, text):
+    """The console reading from an open hive and DEVICEMAP text, the part that needs no guest."""
+    cs = rg.current_control_set(h)
+    vmap = video_map(text)
+    who = console_number(vmap, text)
+    claims = slot_claims(h, cs, vmap, who)
+    console = next((k for k, v in claims.items() if v["console"]), None)
+    return {"control_set": cs,
+            "console_video": ("\\Device\\Video%s" % who) if who is not None else None,
+            "console": console,
+            "console_drivers": claims[console]["drivers"] if console else [],
+            "slots": claims}
+
+
+def console_owner(system, devicemap):
+    """`read_from` over the two files a run leaves behind. Raises `OwnerUnavailable` if it cannot."""
+    if hivex is None:
+        raise OwnerUnavailable("hivex is not importable: install it with `sudo apt install "
+                               "python3-hivex`, or run the grader with an interpreter that has it")
+    for path in (system, devicemap):
+        if not Path(path).is_file():
+            raise OwnerUnavailable("%s is not a file" % path)
+    return read_from(hivex.Hivex(str(system)), read_text(devicemap))
+
+
 def report(system, devicemap):
     """Print the three views and the console mark. Returns the console slot, or None."""
     if hivex is None:
@@ -166,21 +278,15 @@ def report(system, devicemap):
               "fallback rather than as a chosen desktop" % (vmap.get(who) or "unknown"))
 
     print("\n== every Control\\Video slot, and what it claims ==")
+    claims = slot_claims(h, cs, vmap, who)
     console = None
-    video = rg.descend(h, [cs, "Control", "Video"])
-    for guid in sorted(h.node_children(video) or [], key=lambda g: h.node_name(g)):
-        for slot in h.node_children(guid) or []:
-            if h.node_name(slot) == "Video":
-                continue
-            full = "%s\\%s" % (h.node_name(guid), h.node_name(slot))
-            got = values(h, slot, SLOT_WANT)
-            is_console = vmap.get(who, "").lower().endswith(full.lower())
-            if is_console:
-                console = full
-            print("   %s%s" % (full, "   <== THE CONSOLE" if is_console else ""))
-            for key in SLOT_WANT:
-                if key in got:
-                    print("       %-30s %s" % (key, got[key]))
+    for full, claim in sorted(claims.items()):
+        print("   %s%s" % (full, "   <== THE CONSOLE" if claim["console"] else ""))
+        if claim["console"]:
+            console = full
+        for key in SLOT_WANT:
+            if key in claim["values"]:
+                print("       %-30s %s" % (key, claim["values"][key]))
     if console is None:
         print("   no slot matched the console device; the capture may be from another boot")
     return console

@@ -97,6 +97,18 @@ DEVICEMAP = r"""HKEY_LOCAL_MACHINE\HARDWARE\DEVICEMAP\VIDEO
     \Device\Video0    REG_SZ    \Registry\Machine\System\CurrentControlSet\Control\Video\{9AEF0D0F-2356-4E54-9833-53DAB38FD7CC}\0000
 """
 
+# Measured shape of `reg.exe query "HKLM\SYSTEM\CurrentControlSet\Control\Video" /s`, the capture that
+# lets the grader name the console's driver without a hive parser. The slot GUID matches DEVICEMAP.
+CONTROL_VIDEO = r"""HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Video\{9AEF0D0F-2356-4E54-9833-53DAB38FD7CC}\0000
+    InstalledDisplayDrivers    REG_MULTI_SZ    ati2dvag\0ati2mtag
+    VgaCompatible    REG_DWORD    0x1
+    Settings\0    REG_BINARY    00010000
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Video\{23A77BF7-ED96-40EC-AF06-9B1F4867732A}\0000
+    InstalledDisplayDrivers    REG_MULTI_SZ    vga\0framebuf\0vga256\0vga64k
+    VgaCompatible    REG_DWORD    0x1
+"""
+
 
 def _run(*args, **env):
     environ = dict(os.environ)
@@ -107,7 +119,7 @@ def _run(*args, **env):
 
 def fixture_run(tmp_path, kd=KD_CLEAN, outcome="measured-shutdown", crash=False,
                 ntbtlog=NTBTLOG, hive=None, devnode=DEVNODE_OK, capture=CAPTURE,
-                videoctl=VIDEOCTL, nonce=NONCE):
+                videoctl=VIDEOCTL, nonce=NONCE, control_video=CONTROL_VIDEO):
     run = tmp_path / NONCE
     # A test may build two fixtures in one tmp_path to compare them, and the second must be
     # allowed to land on the first.
@@ -126,6 +138,8 @@ def fixture_run(tmp_path, kd=KD_CLEAN, outcome="measured-shutdown", crash=False,
     if videoctl is not None:
         utf16("WINDOWS/videoctl.txt", videoctl)
     (run / "evidence" / "WINDOWS" / "devicemap.txt").write_text(DEVICEMAP)
+    if control_video is not None:
+        utf16("WINDOWS/control-video.txt", control_video)
     if hive:
         (run / "evidence" / "WINDOWS" / "system32" / "config" / "system").write_bytes(
             Path(hive).read_bytes())

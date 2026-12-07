@@ -27,6 +27,7 @@ answer is accepted only when it carries the nonce that says this run wrote it.
 Usage: load-verify.py --run <run-dir> [--hive <file>] [--expect-powerplay] [--expect-display <dll>]
 """
 import argparse
+import importlib.util
 import json
 import re
 import sys
@@ -34,6 +35,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import registration_graft as rg
+
+# Loaded once, here, so a reader and this grader share one walk of the hive and a test can patch the
+# module this file actually calls. The file name carries a hyphen, so it is imported by path.
+_spec = importlib.util.spec_from_file_location("console_owner",
+                                               Path(__file__).resolve().parent / "console-owner.py")
+co = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(co)
 
 SERVICE_IMAGE = r"\??\D:\drv\ati2mtag.sys"
 MINIPORT = "ati2mtag"
@@ -202,8 +210,34 @@ def grade_bootlog(run, claim):
                               "\\??\\D:" if refused else ""))
 
 
+def console_witness(run):
+    """`({console, console_drivers, ...}, "")` or `(None, why-not)` for one run's captures.
+
+    The slot that owns the console is the only `Control\\Video` reading that says whose desktop the
+    session runs on. The guest is asked first, because `Control\\Video` is volatile and a run that
+    carries the `reg.exe` export answers without a hive parser at all. The read-back hive is the
+    fallback for the runs taken before that capture existed, and it needs `hivex`. Neither, and the
+    reason comes back with the claim, because a grader that stays silent about what it could not read
+    is how a mapped module becomes a rendered desktop.
+    """
+    slots, devicemap = evidence(run, "WINDOWS/control-video.txt"), evidence(run, "WINDOWS/devicemap.txt")
+    if slots.is_file() and devicemap.is_file():
+        try:
+            return co.read_from_text(co.read_text(slots), co.read_text(devicemap)), ""
+        except co.OwnerUnavailable as why:
+            return None, str(why)
+        except Exception as why:
+            return None, "%s: %s" % (type(why).__name__, why)
+    try:
+        return co.console_owner(evidence(run, "WINDOWS/system32/config/system"), devicemap), ""
+    except co.OwnerUnavailable as why:
+        return None, "%s; the run carries no control-video.txt capture either" % why
+    except Exception as why:  # a hive the reader cannot parse is the same kind of answer
+        return None, "%s: %s" % (type(why).__name__, why)
+
+
 def grade_display(kd, run, claim, expect):
-    """What drove the display, from the module stream and the guest's own mode report."""
+    """What drove the display, from the module stream, the guest's own mode report, and the console."""
     loaded = set(re.findall(r"MODULE LOAD.*?([A-Za-z0-9_]+\.dll)", kd))
     opened = set(n.lower() for n in re.findall(r"FILE_IO.*?\\((?i:[a-z0-9_]+\.dll))", kd))
     ati_mapped = any(n.lower() == DISPLAY_DRIVER + ".dll" for n in loaded)
@@ -223,15 +257,32 @@ def grade_display(kd, run, claim, expect):
     what = ("ati2dvag.dll mapped" if ati_mapped else
             "%s.dll opened, never mapped, and %s mapped instead" % (DISPLAY_DRIVER, FALLBACK)
             if vga_mapped else "neither %s.dll nor %s mapped" % (DISPLAY_DRIVER + ".dll", FALLBACK))
-    detail = "%s%s" % (what, mode)
+    owner, why = console_witness(run)
+    if owner is None:
+        whose = " console owner unreadable (%s)" % why
+    else:
+        whose = " console %s loads %s" % (owner["console"] or "no slot matched",
+                                          "+".join(owner["console_drivers"]) or "nothing")
+    detail = "%s%s,%s" % (what, mode, whose)
     if expect:
         want = expect.lower()
         want = want if want.endswith(".dll") else want + ".dll"
-        if want in {n.lower() for n in loaded}:
+        if owner is None:
+            return claim.unwitnessed(
+                "expected %s to own the console; %s" % (want, detail),
+                "the console owner could not be read, so the expectation cannot be attested: %s. "
+                "The run needs evidence/WINDOWS/devicemap.txt and the read-back SYSTEM hive, and an "
+                "interpreter with hivex, as ./console-owner.py names" % why)
+        drivers = [d.lower() for d in owner["console_drivers"]]
+        on_console = any(d == want or d == want[:-4] for d in drivers)
+        if on_console and want in {n.lower() for n in loaded}:
             return claim.ok(detail)
-        return claim.fail("expected %s to be mapped; %s" % (want, detail),
-                          "the display driver the delta is claimed to install never took the "
-                          "session; see the per-adapter key line and the loader's own ntbtlog")
+        return claim.fail("expected %s to own the console and to be mapped; %s" % (want, detail),
+                          "a display driver that maps on a slot other than the console is an adapter "
+                          "attached to somebody else's desktop, and a slot that claims the driver "
+                          "without the module ever mapping is a registration, not a session: read "
+                          "./console-owner.py over this run for the slots, their drivers, and which "
+                          "one is declared VGA-compatible")
     claim.detail = detail + " (reported: the control's expected answer is the fallback)"
     return claim
 

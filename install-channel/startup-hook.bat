@@ -27,6 +27,10 @@ echo capture-start %RUNID% %date% %time% > %CAP%
 rem The volatile video map: which per-adapter key the running session calls \Device\Video0.
 reg query "HKLM\HARDWARE\DEVICEMAP\VIDEO" /s > %SystemRoot%\devicemap.txt 2>&1
 echo devicemap rc=%ERRORLEVEL% nonce=%RUNID% >> %CAP%
+rem Which per-adapter slot loads which display driver, and which the system declares
+rem VGA-compatible: the pair that says whose desktop the session runs on.
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Video" /s > %SystemRoot%\control-video.txt 2>&1
+echo control-video rc=%ERRORLEVEL% nonce=%RUNID% >> %CAP%
 rem A cold WMI repository makes the first query fail or hang, so start the service first and keep
 rem its answer. Each rc line is what lets the grader tell "the hook never ran" from "the hook ran
 rem and the query failed", and that distinction is the difference between blaming the staging and

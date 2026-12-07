@@ -97,7 +97,7 @@ done
 # The files a run owes, in one place. The volatile video device map is here because
 # HARDWARE is built at boot and exists on no disk: an offline read of an overlay cannot
 # supply it, so the guest writes it during the run and the host only ever collects it.
-EVIDENCE=( "WINDOWS/capture.txt" "WINDOWS/devicemap.txt" "WINDOWS/devnode.txt"
+EVIDENCE=( "WINDOWS/capture.txt" "WINDOWS/devicemap.txt" "WINDOWS/control-video.txt" "WINDOWS/devnode.txt"
            "WINDOWS/videoctl.txt" "WINDOWS/enum-pci.txt" "WINDOWS/svc-ati2mtag.txt"
            "WINDOWS/setupapi.log" "WINDOWS/runid.txt" "letters-hook.txt" "WINDOWS/ntbtlog.txt"
            "WINDOWS/ati-files.txt" "WINDOWS/enum-display.txt" "WINDOWS/profile-video.txt"
