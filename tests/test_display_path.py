@@ -133,6 +133,21 @@ def test_a_hive_only_run_still_answers_through_the_hive(tmp_path, monkeypatch):
     assert "console %s loads vga+framebuf+vga256+vga64k" % INBOX_CONSOLE in claim.detail
 
 
+def test_a_bound_frame_is_read_by_the_name_the_producer_writes(tmp_path):
+    """The claim has to read the artifact the capture tool makes, or every captured run reads empty."""
+    run = run_dir(tmp_path, slots_text=SLOTS)
+    (run / "feed").mkdir()
+    (run / "feed" / "feed.jsonl").write_text('{"file": "feed-010203.png", "signal": true}\n')
+    claim = lv.Claim("frame", False)
+    lv.grade_frame(run, claim)
+    assert claim.state == "MEASURED" and "unattempted" in claim.detail, claim.detail
+    (run / "snapshot-feed-010203.png").write_bytes(b"desktop")
+    claim = lv.Claim("frame", False)
+    lv.grade_frame(run, claim)
+    assert claim.state == "PASS", claim.detail
+    assert "snapshot-feed-010203.png" in claim.detail and "stream ledger" in claim.detail, claim.detail
+
+
 def test_the_walk_is_read_once_and_the_report_shares_it():
     """`report()` and the grader take the same reading, so a fix cannot land in one of them alone."""
     calls = []
