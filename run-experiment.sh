@@ -521,11 +521,65 @@ if [ "$(sed -E 's/.*\[([a-z]+)\].*/\1/' "$THP" 2>/dev/null || echo unknown)" != 
 fi
 amend "thp_before=$THP_SAVED" "thp_set=never"
 
+# The frames. QEMU has no console on this argv, so the only view of what the card drives is the
+# GLKVM's HDMI input, and `feed-capture.py` is the tool that photographs it: it
+# records the `<video>` element's own state beside every frame, so a later reader can tell a stream
+# that ran from a picture that sat there. It needs the browser bridge and the credential, and the
+# credential arrives only through the environment. Without it the run says so in its own record
+# rather than leaving a reader to wonder whether a frame was missed or never asked for. The capture
+# runs the whole hold: it used to stop once three frames carried signal, which is a rule for waiting
+# on a card that has not woken up, and on 2026-12-07 it left a 600 s hold photographed only in its
+# first minute, so the frames the verdict needed came from a second capture started by hand.
+#
+# It is started before the guest, and the guest waits for it. Both boots of 2026-12-08 were first
+# photographed about 40 s after the guest started, with the miniport's file already open, so the
+# window a console reading is judged on, the guest's first ten seconds, was never photographed. The
+# capture writes `feed/ready` once its page and stream are live, the launcher records that time as
+# `feed_started`, and only then starts the guest. A capture that has not armed in 60 s, or has died,
+# does not hold the boot: the record says which, and `feed-capture.py <run> --audit` says afterwards
+# whether the first frame preceded the guest.
+FEED_PID=""
+FEED_BROWSER=""
+if [ -n "${GLKVM_PASS:-}" ]; then
+  rm -rf /tmp/opencode/chrome-glkvm
+  chromium --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/opencode/chrome-glkvm \
+    --no-sandbox --disable-gpu --ignore-certificate-errors \
+    --autoplay-policy=no-user-gesture-required about:blank >/tmp/opencode/chromium-glkvm.log 2>&1 &
+  FEED_BROWSER=$!
+  # A fixed sleep raced the DevTools port once already (2026-12-04 17:49Z), so wait for the endpoint.
+  for _ in $(seq 1 30); do
+    /usr/bin/python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9222/json/version', timeout=2).read()" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  rm -f "$RUN/feed/ready"
+  /usr/bin/python3 "$RIG/feed-capture.py" "$RUN" "$((HOLD + 90))" --snapshot --ready-file "$RUN/feed/ready" \
+    >"$RUN/feed-capture.log" 2>&1 &
+  FEED_PID=$!
+  for _ in $(seq 1 60); do
+    [ -f "$RUN/feed/ready" ] && break
+    kill -0 "$FEED_PID" 2>/dev/null || break
+    sleep 1
+  done
+  if [ -f "$RUN/feed/ready" ]; then
+    amend "frames=attempted" "feed_started=$(cat "$RUN/feed/ready")"
+    printf 'feed: armed at %s, before the guest; the GLKVM feed is being photographed into %s/feed (pid %s)\n' \
+      "$(cat "$RUN/feed/ready")" "$RUN" "$FEED_PID"
+  else
+    amend "frames=attempted" "frames_reason=the capture did not arm within 60 s, so the guest's first seconds may precede its first frame"
+    printf 'feed: not armed within 60 s; the guest starts anyway and the record says so (%s/feed-capture.log)\n' "$RUN"
+  fi
+else
+  amend "frames=unattempted" "frames_reason=GLKVM_PASS is not in the launcher's environment"
+  printf 'feed: unattempted, GLKVM_PASS is not set; the run record says so\n'
+fi
+
 KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
   KDC_MODULES="$RUN/modules.txt" KDC_CATCHES="$COLLECTOR_CATCHES" \
   WORK="$OVERLAY" CHANNEL="$RUN_CHANNEL" FORMAT=qcow2 CACHE=writeback GLINET=none \
   LOGDIR="$RUN" LOG="$RUN/driver-stage.log" "$RIG/start-boot-detached.sh" || {
     printf 'the launcher refused to start; the overlay and the channel copy stay for inspection\n' >&2
+    if [ -n "$FEED_PID" ]; then kill "$FEED_PID" 2>/dev/null || true; fi
+    if [ -n "$FEED_BROWSER" ]; then kill "$FEED_BROWSER" 2>/dev/null || true; fi
     exit 2; }
 
 amend "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "outcome=booting"
@@ -542,36 +596,6 @@ printf 'hold: %ss before the run is closed\n' "$HOLD"
 MIN_LIVE=120
 printf 'live: the guest must last %ss before its own exit counts as a shutdown\n' "$MIN_LIVE"
 
-# The frames. QEMU has no console on this argv, so the only view of what the card drives is the
-# GLKVM's HDMI input, and `feed-capture.py` is the tool that photographs it while a run holds: it
-# records the `<video>` element's own state beside every frame, so a later reader can tell a stream
-# that ran from a picture that sat there. It needs the browser bridge and the credential, and the
-# credential arrives only through the environment. Without it the run says so in its own record
-# rather than leaving a reader to wonder whether a frame was missed or never asked for. The capture
-# runs the whole hold: it used to stop once three frames carried signal, which is a rule for waiting
-# on a card that has not woken up, and on 2026-12-07 it left a 600 s hold photographed only in its
-# first minute, so the frames the verdict needed came from a second capture started by hand.
-FEED_PID=""
-FEED_BROWSER=""
-if [ -n "${GLKVM_PASS:-}" ]; then
-  rm -rf /tmp/opencode/chrome-glkvm
-  chromium --headless=new --remote-debugging-port=9222 --user-data-dir=/tmp/opencode/chrome-glkvm \
-    --no-sandbox --disable-gpu --ignore-certificate-errors \
-    --autoplay-policy=no-user-gesture-required about:blank >/tmp/opencode/chromium-glkvm.log 2>&1 &
-  FEED_BROWSER=$!
-  # A fixed sleep raced the DevTools port once already (2026-12-04 17:49Z), so wait for the endpoint.
-  for _ in $(seq 1 30); do
-    /usr/bin/python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9222/json/version', timeout=2).read()" >/dev/null 2>&1 && break
-    sleep 1
-  done
-  /usr/bin/python3 "$RIG/feed-capture.py" "$RUN" "$((HOLD + 60))" --snapshot >"$RUN/feed-capture.log" 2>&1 &
-  FEED_PID=$!
-  amend "frames=attempted"
-  printf 'feed: the GLKVM feed is being photographed into %s/feed (pid %s)\n' "$RUN" "$FEED_PID"
-else
-  amend "frames=unattempted" "frames_reason=GLKVM_PASS is not in the launcher's environment"
-  printf 'feed: unattempted, GLKVM_PASS is not set; the run record says so\n'
-fi
 
 ELAPSED=0
 ENDED_EARLY=""

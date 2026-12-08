@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Take the in-box display devnode out of the contest on a run's overlay, offline.
+"""Set `ConfigFlags` to disabled on the fallback display devnode of a run's overlay, offline.
 
-Why this exists. The console split of 2026-12-07 answered which of the two readings holds: the session
-composes its desktop on the in-box console, while the vendor adapter sits in the session with the
-fallback driver bound and without the desktop, and the card's panel carries an image that is not the
-session's. So the desktop is drawn for the wrong adapter, and this tool removes the wrong adapter from
-the contest before a boot, by setting `ConfigFlags` to disabled on the display devnode PnP would
-otherwise open the console on. The choice of act, and the options it was chosen over, are recorded in
-call/0045 in the host's call room.
+Why this exists, and why it is retired. The console split of 2026-12-07 was read as a session composing
+its desktop on an adapter that could be taken out of the contest, so this tool sets `ConfigFlags` to
+disabled on the display devnode bound to the fallback service, before a boot. The boot of 2026-12-08
+carried the edit and the console did not move, and the reading that followed showed why: the console is
+the legacy boot console, which belongs to no devnode, and the devnode this tool disables is not on the
+bus the loop boots with, because the launcher names one display device. The edit reached a phantom.
+call/0046 retires the act and the launcher is not to be given this tool again; it stays, with its
+tests, as the record of what was tried.
 
 What it deliberately does not do. It never touches the golden or a channel image: the edit belongs to one
 run's overlay, which is rebuilt from the golden for every boot, so the control's starting state is

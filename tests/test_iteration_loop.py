@@ -589,3 +589,58 @@ def test_the_dry_run_announces_the_step_and_the_huge_page_policy(golden_dir, tmp
     assert "huge page" in plan or "hugepage" in plan, r.stdout
     assert "bus reset" in plan or "bus-reset" in plan, "the dry run has to say the host is configured"
     assert "restor" in plan, "the policy is set for the boot, not left set"
+
+
+# QEMU's display device models. The launcher's array may name none of them: the card with `x-vga=on`
+# is the one display device every boot of this campaign has had.
+DISPLAY_MODELS = {"vga", "cirrus-vga", "vmware-svga", "qxl", "virtio-vga", "virtio-vga-gl",
+                  "virtio-gpu", "virtio-gpu-gl", "secondary-vga", "ati-vga", "bochs-display", "ramfb"}
+
+
+def launcher_array():
+    """The tokens of the `QEMU=(...)` array in run-driver.sh, continuations joined."""
+    driver = (ROOT / "run-driver.sh").read_text()
+    return driver.split("QEMU=(", 1)[1].split("\n)", 1)[0].replace("\\\n", " ").split()
+
+
+def test_the_launcher_boots_one_display_device_and_no_vga():
+    """The card with `x-vga=on` is the only display device on the argv, and nothing said so.
+
+    A `VEN_1234` devnode in the golden's `Enum` was read on 2026-12-08 as a std VGA on the bus, and a
+    plan was cut to drop it from this array. The array had carried `-nodefaults` and no `-vga` since it
+    was written: the device was a phantom the golden keeps from the topology it was installed in.
+    """
+    tokens = launcher_array()
+    assert "-nodefaults" in tokens, "without it QEMU adds a default display device"
+    assert "-vga" not in tokens, "a -vga flag would put a second display device on the bus"
+    devices = [tokens[i + 1].strip('"') for i, t in enumerate(tokens) if t == "-device"]
+    assert devices, "the array names no device at all; the parse lost the array"
+    for spec in devices:
+        assert spec.split(",")[0].lower() not in DISPLAY_MODELS, "%s is a display device" % spec
+    assert sum("x-vga=on" in spec for spec in devices) == 1, \
+        "the card, and only the card, is to own legacy VGA"
+
+
+def test_the_launcher_arms_the_capture_before_it_starts_the_guest():
+    """The feed has to be live when the card's firmware first writes to the panel.
+
+    Both boots of 2026-12-08 were first photographed about 40 s after the guest started, with the
+    miniport's file already open, because the capture began once QEMU was up and its login and settle
+    take ten seconds. It is now started first, and the guest waits for the file it writes.
+    """
+    src = (ROOT / "run-experiment.sh").read_text()
+    launch = src.index('"$RIG/feed-capture.py" "$RUN"')
+    guest = src.index('"$RIG/start-boot-detached.sh" || {')
+    assert launch < guest, "the capture was started after the guest, and missed its first seconds"
+    assert src.index('for _ in $(seq 1 60); do') < guest, "the guest does not wait for the capture to arm"
+    assert '--ready-file "$RUN/feed/ready"' in src
+    assert 'amend "frames=attempted" "feed_started=$(cat "$RUN/feed/ready")"' in src, \
+        "the record carries the time the capture armed, which is what --audit compares"
+
+
+def test_a_refused_launch_stops_the_capture_the_launcher_started():
+    src = (ROOT / "run-experiment.sh").read_text()
+    refusal = src.index('"$RIG/start-boot-detached.sh" || {')
+    block = src[refusal:src.index("exit 2; }", refusal)]
+    assert 'kill "$FEED_PID"' in block and 'kill "$FEED_BROWSER"' in block, \
+        "a browser left holding the DevTools port collides with the next run"

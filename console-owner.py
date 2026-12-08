@@ -12,7 +12,14 @@ The tool prints three things and marks the console: the class nodes the devnode 
 `Control\Video` slot with its drivers, and which slot `\Device\Video0` names. Read together they turn
 "the desktop is 640x480" into "the console was given to this slot and not that one".
 
+It also says which devnode each slot belongs to. A devnode's `Device Parameters\VideoID` names its
+slot's GUID, and on 2026-12-08 that mapping showed the console slot belongs to no devnode at all: it
+is the legacy boot console, `vga.sys` with `framebuf.dll`, so no edit under `Enum` can move it. An
+earlier report called it "the in-box console", and that was read as an adapter's slot, which is the
+mistake this line exists to stop.
+
 usage: console-owner.py --system <SYSTEM hive> --devicemap <devicemap.txt>
+       console-owner.py --sweep <runs-dir>     one line per run that holds a collected hive
 Needs hivex: `sudo apt install python3-hivex`, or /tmp/opencode/venv-hivex/bin/python.
 """
 import argparse
@@ -38,6 +45,8 @@ CLASS_WANT = ("DriverDesc", "InfPath", "InfSection", "Service", "Class", "Matchi
 SLOT_WANT = ("DriverDesc", "InstalledDisplayDrivers", "VgaCompatible",
              "DefaultSettings.XResolution", "DefaultSettings.YResolution",
              "DefaultSettings.BitsPerPixel")
+VENDOR_DISPLAY = "ati2dvag"
+DEVNODE_WANT = ("DeviceDesc", "Service", "ConfigFlags", "LocationInformation")
 
 
 def read_text(path):
@@ -107,6 +116,120 @@ def values(h, node, only=None):
     return out
 
 
+def devnode(instance, got, started):
+    """One devnode as both readers return it, so the hive and the text cannot drift.
+
+    `started` is True or False from the in-guest capture, and None from a hive: `Control` is a
+    volatile subkey, present while the guest runs and gone when the hive is flushed at shutdown.
+    """
+    return {"instance": instance, "service": got.get("Service"),
+            "desc": got.get("DeviceDesc"), "location": got.get("LocationInformation"),
+            "config_flags": got.get("ConfigFlags"), "started": started}
+
+
+def hive_devnodes(h, cs):
+    """`{VideoID: devnode}` for every PCI devnode that carries a `VideoID`, read from the hive.
+
+    A collected hive cannot say whether a devnode was started, so `started` is None here; the
+    in-guest `Enum\\PCI` capture is the witness for that.
+    """
+    out = {}
+    pci = rg.descend(h, [cs, "Enum", "PCI"])
+    for dev in h.node_children(pci) if pci is not None else []:
+        for inst in h.node_children(dev) or []:
+            params = rg.child(h, inst, "Device Parameters")
+            if params is None:
+                continue
+            videoid = values(h, params, ("VideoID",)).get("VideoID")
+            if videoid:
+                instance = "%s\\%s" % (h.node_name(dev), h.node_name(inst))
+                out[str(videoid).upper()] = devnode(instance, values(h, inst, DEVNODE_WANT), None)
+    return out
+
+
+def enum_devnodes(text):
+    """`hive_devnodes`' shape from the startup hook's `reg.exe query /s` export of `Enum\\PCI`.
+
+    The keys are absolute, a devnode's `VideoID` sits under its `Device Parameters` subkey, and the
+    values are indented under the key they belong to.
+    """
+    values_of, videoid_of, started = {}, {}, set()
+    current = None
+    for raw in text.splitlines():
+        line = raw.rstrip("\r")
+        if line and not line[0].isspace() and line.upper().startswith("HKEY_"):
+            current = line.strip()
+            upper = current.upper()
+            if upper.endswith("\\CONTROL") and "\\ENUM\\PCI\\" in upper:
+                started.add(current[:-len("\\Control")])
+            continue
+        m = re.match(r"\s+(\S+)\s+REG_\S+\s+(.*)$", line)
+        if not m or current is None:
+            continue
+        name, value = m.group(1), m.group(2).strip()
+        if current.upper().endswith("\\DEVICE PARAMETERS"):
+            if name == "VideoID":
+                videoid_of.setdefault(current[:-len("\\Device Parameters")], value)
+        else:
+            values_of.setdefault(current, {})[name] = value
+    out = {}
+    for instance, videoid in videoid_of.items():
+        got = dict(values_of.get(instance, {}))
+        try:
+            got["ConfigFlags"] = int(got["ConfigFlags"], 0) if "ConfigFlags" in got else None
+        except ValueError:
+            got["ConfigFlags"] = None
+        out[videoid.upper()] = devnode(instance, got, instance in started)
+    return out
+
+
+def slot_owners(claims, devnodes):
+    """`{slot: the devnode whose VideoID names it, or None}`."""
+    return {full: devnodes.get(full.split("\\")[0].upper())
+            for full in claims}
+
+
+def vendor_owns_console(claims):
+    """True when a slot that loads the vendor display driver is the console or reads `VgaCompatible=1`."""
+    return any(VENDOR_DISPLAY in claim["drivers"] and (claim["console"] or claim["vga_compatible"] == 1)
+               for claim in claims.values())
+
+
+def sweep_line(name, reading):
+    """One run on one line: the console, the vendor slots' `VgaCompatible`, and who owns the console."""
+    console = reading["console"] or "not captured"
+
+    def tag(full):
+        guid, number = full.split("\\")
+        return "{%s-...}\\%s" % (guid[1:9], number)
+    vendor = " ".join("%s:VgaCompatible=%s" % (tag(full), reading["slots"][full]["vga_compatible"])
+                      for full in sorted(reading["slots"])
+                      if VENDOR_DISPLAY in reading["slots"][full]["drivers"]) or "none"
+    return "%-40s console=%s vendor-slots=%s vendor-owns-console=%s" % (
+        name, console, vendor, "yes" if vendor_owns_console(reading["slots"]) else "no")
+
+
+def sweep(runs):
+    """Print `sweep_line` for every run under `runs` that holds a collected hive. Returns a count.
+
+    A run whose hive cannot be opened is named and skipped rather than silently dropped, because a
+    sweep that quietly reads fewer runs than exist is the shape of a false "none".
+    """
+    read = failed = 0
+    for hive in sorted(Path(runs).glob("*/evidence/WINDOWS/system32/config/system")):
+        name = hive.parts[-6]
+        try:
+            h = hivex.Hivex(str(hive), write=False)
+            devicemap = hive.parents[2] / "devicemap.txt"
+            text = read_text(devicemap) if devicemap.is_file() else ""
+            print(sweep_line(name, read_from(h, text)))
+            read += 1
+        except Exception as why:  # a broken hive is a finding about that run, not about the sweep
+            print("%-40s unreadable: %s" % (name, why))
+            failed += 1
+    return read, failed
+
+
 class OwnerUnavailable(Exception):
     """The console cannot be read from what the run carries. The reason is the remedy."""
 
@@ -117,7 +240,8 @@ def slot_claims(h, cs, vmap, who):
     The report this tool prints and the line `load-verify.py` grades are one reading, so the walk
     lives here once. The distinction the grader is missing is between a slot that owns the console
     and a slot that merely loads the vendor driver: `['vga','framebuf','vga256','vga64k']` with
-    `VgaCompatible=1` on the console device is the in-box console, and an `ati2dvag` slot elsewhere
+    `VgaCompatible=1` on the console device is the legacy boot console, which belongs to no devnode,
+    and an `ati2dvag` slot elsewhere
     in the map is an adapter attached to the desktop, which is a different claim about the desktop.
     """
     video = rg.descend(h, [cs, "Control", "Video"])
@@ -175,8 +299,11 @@ def reg_query_slots(text):
     return out
 
 
-def read_from_text(slots_text, devicemap_text):
-    """`read_from`'s shape from two `reg.exe` captures, so no hive and no interpreter package is needed."""
+def read_from_text(slots_text, devicemap_text, enum_text=None):
+    """`read_from`'s shape from the `reg.exe` captures, so no hive and no interpreter package is needed.
+
+    `enum_text` is the hook's export of `Enum\\PCI`; without it the slot owners are simply unknown.
+    """
     vmap = video_map(devicemap_text)
     who = console_number(vmap, devicemap_text)
     claims = {}
@@ -186,11 +313,15 @@ def read_from_text(slots_text, devicemap_text):
     if not claims:
         raise OwnerUnavailable("the capture names no Control\\Video slot")
     console = next((k for k, v in claims.items() if v["console"]), None)
+    devnodes = enum_devnodes(enum_text) if enum_text else {}
     return {"control_set": None,
             "console_video": ("\\Device\\Video%s" % who) if who is not None else None,
             "console": console,
             "console_drivers": claims[console]["drivers"] if console else [],
             "slots": claims,
+            "devnodes": devnodes,
+            "slot_owners": slot_owners(claims, devnodes),
+            "vendor_owns_console": vendor_owns_console(claims),
             "witness": "control-video.txt"}
 
 
@@ -201,11 +332,15 @@ def read_from(h, text):
     who = console_number(vmap, text)
     claims = slot_claims(h, cs, vmap, who)
     console = next((k for k, v in claims.items() if v["console"]), None)
+    devnodes = hive_devnodes(h, cs)
     return {"control_set": cs,
             "console_video": ("\\Device\\Video%s" % who) if who is not None else None,
             "console": console,
             "console_drivers": claims[console]["drivers"] if console else [],
-            "slots": claims}
+            "slots": claims,
+            "devnodes": devnodes,
+            "slot_owners": slot_owners(claims, devnodes),
+            "vendor_owns_console": vendor_owns_console(claims)}
 
 
 def console_owner(system, devicemap):
@@ -279,26 +414,53 @@ def report(system, devicemap):
 
     print("\n== every Control\\Video slot, and what it claims ==")
     claims = slot_claims(h, cs, vmap, who)
+    owners = slot_owners(claims, hive_devnodes(h, cs))
     console = None
     for full, claim in sorted(claims.items()):
         print("   %s%s" % (full, "   <== THE CONSOLE" if claim["console"] else ""))
         if claim["console"]:
             console = full
+        owner = owners.get(full)
+        if owner:
+            print("       %-30s %s  Service=%s  ConfigFlags=%s  started=%s"
+                  % ("belongs to the devnode", owner["instance"], owner["service"],
+                     owner["config_flags"],
+                     {True: "yes", False: "no"}.get(owner["started"], "unknown from a hive")))
+        else:
+            print("       %-30s no PCI devnode carries this VideoID" % "belongs to")
         for key in SLOT_WANT:
             if key in claim["values"]:
                 print("       %-30s %s" % (key, claim["values"][key]))
     if console is None:
         print("   no slot matched the console device; the capture may be from another boot")
+    elif owners.get(console):
+        print("the console %s is the devnode %s" % (console, owners[console]["instance"]))
+    else:
+        print("the console %s belongs to no devnode: it is the legacy boot console, which no edit "
+              "under Enum can move" % console)
     return console
 
 
 def main():
     p = argparse.ArgumentParser(prog="console-owner.py", description=__doc__.splitlines()[0])
-    p.add_argument("--system", required=True, type=Path,
-                   help="the SYSTEM hive read back from the run, evidence/WINDOWS/system32/config/system")
-    p.add_argument("--devicemap", required=True, type=Path,
+    how = p.add_mutually_exclusive_group(required=True)
+    how.add_argument("--system", type=Path,
+                     help="the SYSTEM hive read back from the run, evidence/WINDOWS/system32/config/system")
+    how.add_argument("--sweep", type=Path, metavar="RUNS",
+                     help="a runs directory: one line per run under it that holds a collected hive")
+    p.add_argument("--devicemap", type=Path,
                    help="the in-guest DEVICEMAP\\VIDEO capture, evidence/WINDOWS/devicemap.txt")
     a = p.parse_args()
+    if a.sweep is not None:
+        if hivex is None:
+            print("hivex is not importable: `sudo apt install python3-hivex`, or run this with an "
+                  "interpreter that has it", file=sys.stderr)
+            return 2
+        read, failed = sweep(a.sweep)
+        print("-- %d run(s) read, %d unreadable" % (read, failed))
+        return 0 if read else 3
+    if a.devicemap is None:
+        p.error("--system needs --devicemap")
     for path in (a.system, a.devicemap):
         if not path.is_file():
             print("%s is not a file; run ./run-experiment.sh for the run first" % path,

@@ -16,9 +16,14 @@ the timing the KVM's HDMI input detected, not the guest's desktop mode: a run wh
 Needs an interpreter with `websocket` and `PIL` (on this machine, `/usr/bin/python3`), and
 `GLKVM_PASS` in the environment. The credential is never read from a file and never written to one.
 
-usage: feed-capture.py <run-dir> [max-seconds] [--snapshot] [--until-signal N]
+usage: feed-capture.py <run-dir> [max-seconds] [--snapshot] [--until-signal N] [--ready-file PATH]
+       feed-capture.py <run-dir> --bind-snapshot
+       feed-capture.py <run-dir> --audit
   --snapshot  copy the last frame with signal to the run directory's top level, where
               desktop-evidence.py looks when it binds a frame to the verdict record
+  --ready-file  write PATH once the page and the stream are live and the next thing is a frame;
+              the launcher waits for it before it starts the guest
+  --audit     say whether the first photographed frame precedes the guest's start
 """
 import argparse
 import importlib.util
@@ -109,6 +114,55 @@ def keeps_going(now, deadline, with_signal, until_signal):
     return not until_signal or with_signal < until_signal
 
 
+# Seconds between frames. A card that has not woken is photographed every two seconds for its first
+# two minutes, because the window a console reading is judged on is the guest's first ten: whether the
+# legacy console showed before any vendor driver ran. On 2026-12-08 the first frame of both boots of
+# that day came about 40 s after the guest started, with the miniport's file already open. After the
+# window an idle link is photographed as rarely as before, and a live one every twenty seconds.
+IDLE_FAST, IDLE_SLOW, WAKE_WINDOW, SIGNAL_GAP = 2, 25, 120, 20
+
+
+def gap(with_signal, elapsed):
+    """Seconds to wait before the next frame, given whether the last one carried signal."""
+    if with_signal:
+        return SIGNAL_GAP
+    return IDLE_FAST if elapsed < WAKE_WINDOW else IDLE_SLOW
+
+
+def arm(path):
+    """Say from the capture's own side that the page and the stream are live and a frame is next.
+
+    The launcher waits for this file before it starts the guest, which is what puts the guest's first
+    second inside the photographed window rather than before it. The time written is the one the run
+    record carries as `feed_started`.
+    """
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
+    return Path(path).read_text().strip()
+
+
+def audit(run):
+    """Whether the first photographed frame precedes the guest. Prints the times; None when unknown."""
+    run = Path(run)
+    ledger, record = run / "feed" / "feed.jsonl", run / "run.json"
+    if not ledger.is_file() or not record.is_file():
+        print("no feed ledger or no run record under %s" % run, file=sys.stderr)
+        return None
+    rows = [json.loads(l) for l in ledger.read_text().splitlines() if l.strip()]
+    if not rows:
+        print("the ledger holds no frame", file=sys.stderr)
+        return None
+    data = json.loads(record.read_text())
+    first = rows[0]["captured_utc"]
+    woke = next((r["captured_utc"] for r in rows if r.get("signal")), "none")
+    started, armed = data.get("started"), data.get("feed_started", "not recorded")
+    print("first frame %s; first frame with signal %s; feed armed %s; guest started %s"
+          % (first, woke, armed, started or "not recorded"))
+    if not started:
+        return None
+    return first < started
+
+
 def capture(c, out, limit, log=print, until_signal=0):
     """Photograph frames until the limit passes, or until `until_signal` of them carry signal."""
     out.mkdir(parents=True, exist_ok=True)
@@ -116,6 +170,7 @@ def capture(c, out, limit, log=print, until_signal=0):
     records = []
     with ledger.open("a") as fh:
         deadline = time.time() + limit
+        began = time.time()
         with_signal = 0
         while keeps_going(time.time(), deadline, with_signal, until_signal):
             state = observe(c)
@@ -132,9 +187,7 @@ def capture(c, out, limit, log=print, until_signal=0):
                    state.get("t") or 0.0, str(state.get("text", ""))[:48].replace("\n", " ")))
             if has_signal(state):
                 with_signal += 1
-                time.sleep(20)
-            else:
-                time.sleep(25)
+            time.sleep(gap(has_signal(state), time.time() - began))
     return records
 
 
@@ -152,7 +205,16 @@ def main():
                    help="place the last frame with signal from the ledger and photograph nothing; "
                         "the launcher calls this after it stops a capture that ran out of hold, so "
                         "the naming rule stays in this file rather than being copied into the shell")
+    p.add_argument("--ready-file", metavar="PATH",
+                   help="write PATH once the page and the stream are live and a frame is next; the "
+                        "launcher waits for it before it starts the guest")
+    p.add_argument("--audit", action="store_true",
+                   help="say whether the first photographed frame precedes the guest's start, and "
+                        "exit 0 if it does, 1 if it does not, 2 if the run cannot say")
     a = p.parse_args()
+    if a.audit:
+        before = audit(a.run)
+        return 2 if before is None else (0 if before else 1)
     if a.bind_snapshot:
         # The launcher's teardown path: the hold ended or the guest left, so bind whatever the
         # capture already recorded and say plainly if it recorded nothing carrying signal.
@@ -202,6 +264,8 @@ def main():
         return 2
     c.nav(eyes.URL + "/#/kvm")
     time.sleep(8)
+    if a.ready_file:
+        print("armed at %s" % arm(a.ready_file), flush=True)
     records = capture(c, run / "feed", a.limit, until_signal=a.until_signal)
     good = [r for r in records if r["signal"]]
     print("captured %d frame(s), %d carrying signal; ledger %s"

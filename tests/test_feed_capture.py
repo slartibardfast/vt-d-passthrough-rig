@@ -110,3 +110,43 @@ def test_the_launcher_leaves_the_whole_window_to_the_hold():
     assert "--until-signal" not in src, \
         "the launcher asked feed-capture to stop early, which leaves the held session unphotographed"
     assert "feed-capture.py" in src and "--snapshot" in src
+
+
+def test_an_idle_link_is_photographed_quickly_while_the_card_may_wake_and_slowly_after():
+    """The window a console reading is judged on is the guest's first ten seconds, so frames have to be
+    two seconds apart there. Both boots of 2026-12-08 were first photographed about 40 s in."""
+    assert fc.gap(False, 0) == 2 and fc.gap(False, 119) == 2
+    assert fc.gap(False, 120) == 25, "an idle link after the window is photographed as rarely as before"
+    assert fc.gap(True, 0) == 20 and fc.gap(True, 900) == 20, "a live link keeps the hold's cadence"
+
+
+def test_the_capture_says_when_it_is_armed_and_the_time_is_the_one_the_record_carries(tmp_path):
+    ready = tmp_path / "run" / "feed" / "ready"
+    when = fc.arm(ready)
+    assert ready.is_file() and when == ready.read_text().strip() and when.endswith("Z")
+
+
+def test_the_audit_says_whether_the_first_frame_preceded_the_guest(tmp_path):
+    run = tmp_path / "run"
+    (run / "feed").mkdir(parents=True)
+    rows = [{"file": "feed-000000.png", "captured_utc": "2026-12-08T16:30:00Z", "signal": False},
+            {"file": "feed-000002.png", "captured_utc": "2026-12-08T16:30:12Z", "signal": True}]
+    (run / "feed" / "feed.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    audit = [sys.executable, str(RIG / "feed-capture.py"), str(run), "--audit"]
+
+    (run / "run.json").write_text(json.dumps({"started": "2026-12-08T16:30:05Z",
+                                               "feed_started": "2026-12-08T16:29:59Z"}))
+    got = subprocess.run(audit, capture_output=True, text=True)
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "first frame 2026-12-08T16:30:00Z" in got.stdout
+    assert "first frame with signal 2026-12-08T16:30:12Z" in got.stdout
+    assert "feed armed 2026-12-08T16:29:59Z; guest started 2026-12-08T16:30:05Z" in got.stdout
+
+    (run / "run.json").write_text(json.dumps({"started": "2026-12-08T16:29:50Z"}))
+    got = subprocess.run(audit, capture_output=True, text=True)
+    assert got.returncode == 1, "a first frame after the guest started is named, not passed"
+    assert "feed armed not recorded" in got.stdout, "a run that never armed says so"
+
+    (run / "run.json").write_text(json.dumps({"outcome": "booting"}))
+    got = subprocess.run(audit, capture_output=True, text=True)
+    assert got.returncode == 2, "no start time, no claim"
