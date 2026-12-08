@@ -88,6 +88,7 @@ while [ $# -gt 0 ]; do
     --dump-mode) DUMP_MODE=${2:-}; shift 2;;
     --no-bootlog) NO_BOOTLOG=1; shift;;
     --prepare-only) PREPARE=1; shift;;
+    --overlay-edit) OVERLAY_EDIT=${2:-}; shift 2;;
     --dry-run) DRY=1; shift;;
     --list-evidence) TREE=${2:-}; shift 2;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2;;
@@ -376,6 +377,18 @@ if [ -z "$NO_BOOTLOG" ] || [ -n "$DISPLAY_DLL" ] || [ -n "$CLASS_BINDING" ]; the
   if [ -n "$CLASS_BINDING" ]; then
     amend "class_binding_inf=$(basename "$CLASS_BINDING")" \
       "class_binding_sha256=$(sha256sum "$CLASS_BINDING" | cut -d' ' -f1)"
+  fi
+  if [ -n "$OVERLAY_EDIT" ]; then
+    # A per-run act on the overlay, beside the settings above: call/0045 takes the in-box display
+    # devnode out of the contest so PnP opens the console on the vendor adapter. The edit names the
+    # devnode it chose and reads the value back from a clean read-only attachment, and a refused edit
+    # is a run that does not boot, because a boot that skips the act would grade the question wrong.
+    printf 'overlay edit: %s\n' "$(basename "$OVERLAY_EDIT")"
+    sudo /usr/bin/python3 "$OVERLAY_EDIT" --overlay "$OVERLAY" --apply || {
+      printf 'the overlay edit refused; the run cannot boot an unassigned console\n' >&2
+      exit 2; }
+    amend "overlay_edit=$(basename "$OVERLAY_EDIT")"
+
   fi
 fi
 
