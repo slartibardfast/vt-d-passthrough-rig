@@ -644,3 +644,20 @@ def test_a_refused_launch_stops_the_capture_the_launcher_started():
     block = src[refusal:src.index("exit 2; }", refusal)]
     assert 'kill "$FEED_PID"' in block and 'kill "$FEED_BROWSER"' in block, \
         "a browser left holding the DevTools port collides with the next run"
+
+
+def test_every_option_has_a_default_so_a_boot_without_it_does_not_die_on_an_unbound_name():
+    """The first boot launched without `--overlay-edit` died on `OVERLAY_EDIT: unbound variable`.
+
+    The launcher runs under `set -u`, the option's wiring gave the variable a value only when the flag
+    was passed, and every boot since the wiring landed passed the flag. call/0046 retired the edit, and
+    the pair's first boot was the first without it.
+    """
+    import re
+    src = (ROOT / "run-experiment.sh").read_text()
+    declared = set(re.findall(r"--([a-z-]+\))\s+([A-Z_]+)=", src))
+    defaults = src[src.index("GOLDEN=\"\""):src.index("while [ $# -gt 0 ]")]
+    named = set(re.findall(r"([A-Z_]+)=", defaults))
+    missing = sorted(var for flag, var in declared if var not in named)
+    assert not missing, "set by an option and given no default: %s" % ", ".join(missing)
+
