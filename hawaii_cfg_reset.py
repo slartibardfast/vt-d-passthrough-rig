@@ -3003,14 +3003,19 @@ def baco_caps(bar):
             "fusestrap_px_capable": bool(strap & 2)}
 
 
-def baco_engine(bar, table):
+def baco_engine(bar, table, watch=None):
     """common_baco.c's baco_cmd_handler over one table, with the failing row
     named. WRITE: value << shift. READMODIFYWRITE: (data & ~mask) |
     (value << shift). WAITFOR: (data & mask) == value within BACO_WAIT_S
-    one-ms sleeps, whatever timeout the table carries. DELAY_MS: sleep(timeout)."""
+    one-ms sleeps, whatever timeout the table carries. DELAY_MS: the same
+    one-ms sleep, cut into one-ms steps so the PWRGOOD watch samples through the
+    delay instead of jumping over it. When a watch is passed, BACO_CNTL is
+    sampled once per row, once per WAITFOR poll, and once per delay step."""
     for i, row in enumerate(table):
         off = row["mm"] * 4
         cmd = row["cmd"]
+        if watch is not None:
+            watch["samples"].append((time.monotonic(), bar.rd(BACO_CNTL)))
         mask, shift, val = row["mask"], row["shift"], row["val"]
         if cmd == "CMD_WRITE":
             bar.wr(off, (val << shift) & 0xFFFFFFFF)
@@ -3021,9 +3026,12 @@ def baco_engine(bar, table):
             deadline = time.monotonic() + BACO_WAIT_S
             ok = False
             while time.monotonic() < deadline:
-                if (bar.rd(off) & mask) == val:
+                read = bar.rd(off)
+                if (read & mask) == val:
                     ok = True
                     break
+                if watch is not None:
+                    watch["samples"].append((time.monotonic(), bar.rd(BACO_CNTL)))
                 time.sleep(0.001)
             if not ok:
                 return False, {"row": i, "cmd": cmd, "mm": "0x%04x" % row["mm"],
@@ -3036,6 +3044,34 @@ def baco_engine(bar, table):
         else:
             return False, {"row": i, "cmd": cmd, "error": "unknown command"}
     return True, {}
+
+
+PWRGOOD_BITS = (("pwrgood_bf", 0x200), ("pwrgood_gpio", 0x400),
+                ("pwrgood_mem", 0x800), ("pwrgood_dvo", 0x1000),
+                ("baco_mode", 0x40))
+
+
+def summarize_pwrgood(samples):
+    """The witness the electrical question is decided by: did POWER_OFF ever take
+    a PWRGOOD bit down. `samples` carries (clock, BACO_CNTL-value) pairs taken
+    through the tables — once per row, and once per one-ms WAITFOR poll, which is
+    where a regulator verdict is decided; per bit field the count that read clear
+    and the index of the first clear read is the answer, never a return code. The
+    realized cadence is the mean gap, so a reader can judge the density the answer
+    was seen through. baco_mode rides along, since a table run's only chip-owned
+    bit belongs in the same record."""
+    out = {"samples": len(samples)}
+    if not samples:
+        out["note"] = "no sample was taken"
+        return out
+    gaps = [b - a for (a, _), (b, _) in zip(samples, samples[1:])]
+    if gaps:
+        out["gap_mean_s"] = round(sum(gaps) / len(gaps), 6)
+    for name, mask in PWRGOOD_BITS:
+        clear = [i for i, (_, v) in enumerate(samples) if not v & mask]
+        out[name] = {"clear": len(clear),
+                     "first_clear_sample": clear[0] if clear else None}
+    return out
 
 
 def mode_baco(a, rep):
@@ -3057,17 +3093,24 @@ def mode_baco(a, rep):
             rep["skipped"] = "BACO_MODE says the chip is already in BACO"
             return
         failed = None
+        watch = {"samples": []}
         for kind, tname in stage:
             if kind == "exit":
                 step(rep, "20 ms regulator gap before the exit sequence")
                 time.sleep(0.020)
-            ok, info = baco_engine(bar, BACO_TABLES[tname])
+            ok, info = baco_engine(bar, BACO_TABLES[tname], watch)
             # a list, because a cycle runs five enter tables and each keeps its own verdict
             rep.setdefault("stages", []).append({"kind": kind, "table": tname, "ok": ok, **info})
             step(rep, "%s: %s %s" % (kind, tname, "ok" if ok else "REFUSED at row %s" % info.get("row")))
             if not ok:
                 failed = (kind, info)
                 break
+        rep["pwrgood_watch"] = summarize_pwrgood(watch["samples"])
+        if a.out and watch["samples"]:
+            with open(a.out + ".pwrgood.csv", "w") as fh:
+                fh.write("sample,value\n")
+                for j, (_, value) in enumerate(watch["samples"]):
+                    fh.write("%d,%s\n" % (j, hx(value)))
         if failed is None:
             time.sleep(0.05)
         live_after = record_liveness_after(bar, rep)

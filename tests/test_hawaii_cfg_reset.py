@@ -1282,3 +1282,79 @@ def _tool_module():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def test_pwrgood_watch_counts_a_regulator_drop_through_the_wait_polls():
+    """B1's decisive witness: PWRGOOD clearing between the power-off write and the
+    wait's completion is what the report must show, and a field that keeps its
+    value must never be called clear. BACO_CNTL is both the watched register and
+    the table's own target in this fake, at its real BAR5 byte."""
+    hcr = load_tool()
+    row = lambda cmd, **kw: {"cmd": cmd, "mm": 0x14E5, "mm_name": "mmBACO_CNTL", "mask": 0,
+                             "shift": 0, "timeout": 0, "val": 0, "mask_name": "m", **kw}   # noqa: E731
+    watch = {"samples": []}
+    bar = DictBar({0x5394: 0x1E00})            # all four PWRGOOD fields set, BACO_MODE clear
+    ok, info = hcr.baco_engine(bar, [row("CMD_WRITE", val=1, shift=8)], watch)
+    assert ok is True and info == {}
+    got = hcr.summarize_pwrgood(watch["samples"])
+    assert got["samples"] == 1, got
+    for name in ("pwrgood_bf", "pwrgood_gpio", "pwrgood_mem", "pwrgood_dvo"):
+        assert got[name]["clear"] == 0 and got[name]["first_clear_sample"] is None, name
+    # the chip answers the write: the BF field drops at the sample taken after the
+    # write row, comes back by the wait's first poll, and the wait completes at once
+    watch2 = {"samples": []}
+    bar2 = DictBar({0x5394: 0x1C00})
+    seq = iter([0x1E00, 0x1C00, 0x1E00])
+
+    def answered(off):
+        return bar2.mem.get(off) if off != 0x5394 else next(seq, bar2.mem.get(off))
+    bar2.rd = lambda off: answered(off)   # noqa: E731
+    ok, info = hcr.baco_engine(bar2, [
+        row("CMD_WRITE", val=1, shift=8),
+        row("CMD_WAITFOR", mask=0x400, val=0x400),
+    ], watch2)
+    assert ok is True and info == {}
+    got2 = hcr.summarize_pwrgood(watch2["samples"])
+    assert got2["pwrgood_bf"]["clear"] == 1 and got2["pwrgood_bf"]["first_clear_sample"] == 1, got2
+    for name in ("pwrgood_gpio", "pwrgood_mem", "pwrgood_dvo"):
+        assert got2[name]["clear"] == 0, name
+    assert "gap_mean_s" in got2 and got2["samples"] == 2, got2
+
+
+def test_baco_cycle_carries_the_pwrgood_watch_and_its_csv(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    out = tmp_path / "baco.json"
+    code, report, log, clock = inprocess(load_tool(), monkeypatch, capsys, root,
+                                         ["baco", "--out", str(out)])
+    assert code == 0
+    watched = report["pwrgood_watch"]
+    assert watched["samples"] > 0, "the cycle sampled nothing: the witness failed its own question"
+    for name in ("pwrgood_bf", "pwrgood_gpio", "pwrgood_mem", "pwrgood_dvo", "baco_mode"):
+        assert name in watched, name
+        assert isinstance(watched[name]["clear"], int)
+    csv = Path(str(out) + ".pwrgood.csv")      # the report's name with the watch's tail
+    assert csv.exists() and csv.read_text().startswith("sample,value\n")
+
+
+class ControlledBar:
+    """Serves one prepared value per read, then holds the last one: a stand-in for a
+    chip whose answer to POWER_OFF lands between two of the watch's one-ms polls."""
+
+    def __init__(self, values):
+        self.planned = list(values.values())
+        self.held = self.planned[0]
+        self.writes = []
+        self.mem = {}
+
+    def rd(self, off):
+        if off == 0x200 and self.planned:
+            self.held = self.planned.pop(0)
+        elif off == 0x200:
+            self.held = 0x1F0
+        return self.held
+
+    def wr(self, off, val):
+        self.writes.append((off, val))
+        self.mem[off] = val
+        self.held = self.held
+
