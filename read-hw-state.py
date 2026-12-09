@@ -13,7 +13,7 @@ table is VRAM inside the FB window, so the page-table entry for the ring's page 
 through BAR 0, and the ring itself is read from guest memory with `xp` at the guest physical
 address the entry names.
 
-Usage: read-hw-state.py --out FILE [--samples N] [--interval SECONDS] [--ring] [--dma] [--monitor SOCK]
+Usage: read-hw-state.py --out FILE [--samples N] [--interval SECONDS] [--hold SECONDS] [--ring] [--dma] [--monitor SOCK]
 
 With --dma the sample also reads the registers that name the GPU's DMA targets (the ring, its
 read-pointer write-back, the interrupt ring and its write pointer, the compute queue and the two
@@ -21,6 +21,11 @@ copy engines) and prints each as a `target` line with its GPU address and size.
 
 With --gart, after the samples, every GART entry context 0 maps is read through BAR 0 and printed
 as a `gart GPU_PAGE HI LO` line for each valid system entry.
+
+With --hold SECONDS the samples follow hold_schedule instead of --samples and --interval, each
+sample is written to the file as it is taken, and each block ends with an `at` line giving its
+seconds after the first. The launcher uses this during a hold: on 2026-12-08 a boot whose whole
+question was the card's mode ran six hundred seconds and left no register read of that time.
 """
 import argparse
 import datetime
@@ -96,6 +101,63 @@ DISPLAY_REGS = [
     ("EVERGREEN_CRTC_STATUS_POSITION", 0x6E90),
 ]
 REGS = REGS + DISPLAY_REGS
+# The rest of what a reading of the mode needs, under the names of the kernel's amdgpu header for
+# this display engine: drivers/gpu/drm/amd/include/asic_reg/dce/dce_8_0_d.h, whose numbers are
+# dword indexes into BAR 5 and are multiplied by four here. The table above names sixteen. This
+# one adds the pipe's totals and sync on each of the first two pipes, the surface's extent on
+# both, the scaler and line buffer that size one to the other, the cursor and the legacy VGA
+# block, and reads no register twice.
+#
+# The first boot of the pair (2026-12-08, legacy-unposted-20261208T220418Z) left one register
+# read of the card, taken by hand thirty-two minutes after the guest had gone, and none from the
+# six hundred seconds the guest held. Nothing in the loop called this script, so the card was
+# asked about its mode only after everything that chose the mode had finished.
+#
+# The table keeps to configuration and status registers. It leaves out the look-up tables and
+# scaler coefficients, the AUX and interrupt blocks, and anything named clear, reset, test or
+# power: a read of one of those is not known to be inert, and a guest's driver is mid-sequence
+# on this card while it is read. tests/test_read_hw_state_mode.py compares every pair with the
+# header text.
+MODE_REGS = [
+    ("CRTC0_CRTC_H_TOTAL", 0x6E00), ("CRTC0_CRTC_H_BLANK_START_END", 0x6E04), ("CRTC0_CRTC_H_SYNC_A", 0x6E08),
+    ("CRTC0_CRTC_V_TOTAL", 0x6E1C), ("CRTC0_CRTC_V_BLANK_START_END", 0x6E34), ("CRTC0_CRTC_V_SYNC_A", 0x6E38),
+    ("CRTC0_CRTC_CONTROL", 0x6E70), ("CRTC0_CRTC_BLANK_CONTROL", 0x6E74), ("CRTC0_CRTC_INTERLACE_CONTROL", 0x6E78),
+    ("CRTC0_CRTC_STATUS", 0x6E8C), ("CRTC0_CRTC_STATUS_POSITION", 0x6E90), ("CRTC0_CRTC_UPDATE_LOCK", 0x6ED4),
+    ("CRTC0_CRTC_MASTER_EN", 0x6F08), ("CRTC1_CRTC_H_TOTAL", 0x7A00), ("CRTC1_CRTC_H_BLANK_START_END", 0x7A04),
+    ("CRTC1_CRTC_H_SYNC_A", 0x7A08), ("CRTC1_CRTC_V_TOTAL", 0x7A1C), ("CRTC1_CRTC_V_BLANK_START_END", 0x7A34),
+    ("CRTC1_CRTC_V_SYNC_A", 0x7A38), ("CRTC1_CRTC_CONTROL", 0x7A70), ("CRTC1_CRTC_BLANK_CONTROL", 0x7A74),
+    ("CRTC1_CRTC_INTERLACE_CONTROL", 0x7A78), ("CRTC1_CRTC_STATUS", 0x7A8C), ("CRTC1_CRTC_STATUS_POSITION", 0x7A90),
+    ("CRTC1_CRTC_UPDATE_LOCK", 0x7AD4), ("CRTC1_CRTC_MASTER_EN", 0x7B08), ("CRTC2_CRTC_CONTROL", 0x10670),
+    ("CRTC3_CRTC_CONTROL", 0x11270), ("CRTC4_CRTC_CONTROL", 0x11E70), ("CRTC5_CRTC_CONTROL", 0x12A70),
+    ("GRPH_ENABLE", 0x6800), ("GRPH_CONTROL", 0x6804), ("GRPH_PRIMARY_SURFACE_ADDRESS", 0x6810),
+    ("GRPH_SECONDARY_SURFACE_ADDRESS", 0x6814), ("GRPH_PITCH", 0x6818), ("GRPH_PRIMARY_SURFACE_ADDRESS_HIGH",
+    0x681C), ("GRPH_SECONDARY_SURFACE_ADDRESS_HIGH", 0x6820), ("GRPH_X_START", 0x682C), ("GRPH_Y_START", 0x6830),
+    ("GRPH_X_END", 0x6834), ("GRPH_Y_END", 0x6838), ("GRPH_UPDATE", 0x6844), ("GRPH_FLIP_CONTROL", 0x6848),
+    ("GRPH_SURFACE_ADDRESS_INUSE", 0x684C), ("GRPH_SURFACE_ADDRESS_HIGH_INUSE", 0x6860), ("DCP1_GRPH_ENABLE",
+    0x7400), ("DCP1_GRPH_CONTROL", 0x7404), ("DCP1_GRPH_PRIMARY_SURFACE_ADDRESS", 0x7410),
+    ("DCP1_GRPH_SECONDARY_SURFACE_ADDRESS", 0x7414), ("DCP1_GRPH_PITCH", 0x7418),
+    ("DCP1_GRPH_PRIMARY_SURFACE_ADDRESS_HIGH", 0x741C), ("DCP1_GRPH_SECONDARY_SURFACE_ADDRESS_HIGH", 0x7420),
+    ("DCP1_GRPH_X_START", 0x742C), ("DCP1_GRPH_Y_START", 0x7430), ("DCP1_GRPH_X_END", 0x7434), ("DCP1_GRPH_Y_END",
+    0x7438), ("DCP1_GRPH_UPDATE", 0x7444), ("DCP1_GRPH_FLIP_CONTROL", 0x7448), ("DCP1_GRPH_SURFACE_ADDRESS_INUSE",
+    0x744C), ("DCP1_GRPH_SURFACE_ADDRESS_HIGH_INUSE", 0x7460), ("SCL0_SCL_MODE", 0x6D08), ("SCL0_SCL_TAP_CONTROL",
+    0x6D0C), ("SCL0_SCL_CONTROL", 0x6D10), ("SCL0_SCL_BYPASS_CONTROL", 0x6D14), ("SCL0_SCL_HORZ_FILTER_SCALE_RATIO",
+    0x6D24), ("SCL0_SCL_VERT_FILTER_SCALE_RATIO", 0x6D30), ("SCL0_SCL_UPDATE", 0x6D44), ("SCL0_VIEWPORT_START",
+    0x6D70), ("SCL0_VIEWPORT_SIZE", 0x6D74), ("SCL1_SCL_MODE", 0x7908), ("SCL1_SCL_BYPASS_CONTROL", 0x7914),
+    ("SCL1_SCL_HORZ_FILTER_SCALE_RATIO", 0x7924), ("SCL1_SCL_VERT_FILTER_SCALE_RATIO", 0x7930), ("SCL1_SCL_UPDATE",
+    0x7944), ("SCL1_VIEWPORT_START", 0x7970), ("SCL1_VIEWPORT_SIZE", 0x7974), ("LB0_LB_DATA_FORMAT", 0x6B00),
+    ("LB0_LB_MEMORY_CTRL", 0x6B04), ("LB0_LB_MEMORY_SIZE_STATUS", 0x6B08), ("LB0_LB_DESKTOP_HEIGHT", 0x6B0C),
+    ("LB1_LB_DATA_FORMAT", 0x7700), ("LB1_LB_DESKTOP_HEIGHT", 0x770C), ("CUR_SURFACE_ADDRESS", 0x699C),
+    ("CUR_SURFACE_ADDRESS_HIGH", 0x69A4), ("CUR_SIZE", 0x69A0), ("CUR_POSITION", 0x69A8), ("CUR_HOT_SPOT", 0x69AC),
+    ("CUR_UPDATE", 0x69B8), ("VGA_RENDER_CONTROL", 0x0300), ("VGA_SOURCE_SELECT", 0x03F0), ("VGA_MODE_CONTROL",
+    0x0308), ("VGA_SURFACE_PITCH_SELECT", 0x030C), ("VGA_MEMORY_BASE_ADDRESS", 0x0310),
+    ("VGA_MEMORY_BASE_ADDRESS_HIGH", 0x0324), ("VGA_DISPBUF1_SURFACE_ADDR", 0x0318), ("VGA_DISPBUF2_SURFACE_ADDR",
+    0x0320), ("VGA_HDP_CONTROL", 0x0328), ("VGA_STATUS", 0x0340), ("VGA_MAIN_CONTROL", 0x0350),
+    ("VGA_MEM_WRITE_PAGE_ADDR", 0x0048), ("VGA_MEM_READ_PAGE_ADDR", 0x004C), ("D1VGA_CONTROL", 0x0330),
+    ("D2VGA_CONTROL", 0x0338)
+]
+# Each of the first two pipes is read whole, so the table repeats what the radeon-named one
+# already reads of pipe 0 under the amdgpu name; those are left out here, and a register is read once.
+REGS = REGS + [pair for pair in MODE_REGS if pair[1] not in {off for _, off in DISPLAY_REGS}]
 RANGE = re.compile(r"^\s*([0-9a-f]{8,16})-([0-9a-f]{8,16})\s+.*BAR\s+(\d+)\s*$", re.I | re.M)
 # The registers that name where the GPU's engines DMA (plan/0010#iommu-fault-decode), read with --dma.
 # Offsets are radeon cikd.h's; every ring base is the GPU address shifted right by eight with the high
@@ -280,11 +342,32 @@ def sample(mon, bar5, bar0, ring, dma=False, ctx=None):
     return out
 
 
+def hold_schedule(hold):
+    """Seconds after the first sample at which a hold of `hold` seconds takes its other samples.
+
+    Dense where the mode is chosen and sparse once it has settled. On 2026-12-08 the link was
+    live at five seconds, the miniport's file was first opened at eight, the session's picture was
+    on the panel at twenty-five, and a frame taken at forty-five matched one taken at three
+    hundred. The first ten seconds are always read. After them no sample is taken within ninety
+    seconds of the end of the hold, because the monitor takes one connection and the launcher
+    needs it to ask for the shutdown.
+    """
+    at = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 30, 45, 60, 90, 120]
+    later = 240
+    while later + 90 < hold:
+        at.append(later)
+        later += 120
+    return [t for t in at if t < hold and (t <= 10 or t + 90 < hold)]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--samples", type=int, default=1)
     ap.add_argument("--interval", type=float, default=5.0)
+    ap.add_argument("--hold", type=float, metavar="SECONDS",
+                    help="sample on the schedule a hold of this many seconds needs, instead of --samples "
+                         "and --interval, and write each sample to the file as it is taken")
     ap.add_argument("--ring", action="store_true")
     ap.add_argument("--dma", action="store_true")
     ap.add_argument("--gart", action="store_true")
@@ -361,10 +444,24 @@ def main():
                 lines.append("reg %s 0x%04X 0x%08X" % (name, off, got[0]))
             if a.gart_file:
                 lines += gart_dump_file(mon, ctx, bar0, a.gart_file)
-        for n in range(0 if a.ministate else a.samples):
-            if n:
-                time.sleep(a.interval)
-            lines += sample(mon, bar5, bar0, a.ring, a.dma, ctx) + [""]
+        if a.hold:
+            began = time.monotonic()
+            for at in [0.0] + hold_schedule(a.hold):
+                time.sleep(max(0.0, began + at - time.monotonic()))
+                try:
+                    lines += sample(mon, bar5, bar0, a.ring, a.dma, ctx) + ["at %.1f" % at, ""]
+                except OSError as gone:
+                    lines += ["the monitor went away: %s" % gone, ""]
+                    break
+                # On disk as it is taken. The launcher stops this sampler before it asks for the
+                # shutdown, and ten minutes of samples must not live only in this process.
+                with open(a.out, "w") as f:
+                    f.write("\n".join(lines) + "\n")
+        else:
+            for n in range(0 if a.ministate else a.samples):
+                if n:
+                    time.sleep(a.interval)
+                lines += sample(mon, bar5, bar0, a.ring, a.dma, ctx) + [""]
         if a.gart:
             lines += gart_dump(mon, ctx, bar0) + [""]
         if a.gart_file and not a.ministate:

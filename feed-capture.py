@@ -21,11 +21,15 @@ usage: feed-capture.py <run-dir> [max-seconds] [--snapshot] [--until-signal N] [
        feed-capture.py <run-dir> --audit
   --snapshot  copy the last frame with signal to the run directory's top level, where
               desktop-evidence.py looks when it binds a frame to the verdict record
+              every frame that carries signal is also written as feed/frame-<time>.png, the
+              stream's own pixels at the link's size; the photograph feed/feed-<time>.png is
+              the KVM's page, with the stream scaled to fit it
   --ready-file  write PATH once the page and the stream are live and the next thing is a frame;
               the launcher waits for it before it starts the guest
   --audit     say whether the first photographed frame precedes the guest's start
 """
 import argparse
+import base64
 import importlib.util
 import json
 import os
@@ -88,6 +92,31 @@ def sidecar(frame, when, state):
 def has_signal(state):
     """True when the KVM is carrying pixels rather than its own no-signal card."""
     return bool(state and state.get("w") and state.get("rs", 0) >= 2 and not state.get("paused"))
+
+
+# The stream's own pixels, at the size the KVM detected on its input. The page photograph is 444
+# by 355 on this machine, because that is the size the KVM's layout gives the element while the
+# link is 1280 by 1024, so eight pixels in nine were gone before a frame was read. The frames of
+# 2026-12-08 showed a desktop's layout and nothing finer, and whether the stripes across its
+# text were on the panel or came from the KVM's encoder at 282 kbps could not be told from them.
+NATIVE = ("(() => {const v=document.querySelector('video');"
+          "if(!v||!v.videoWidth||!v.videoHeight) return null;"
+          "const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;"
+          "c.getContext('2d').drawImage(v,0,0);"
+          "return c.toDataURL('image/png');})()")
+
+
+def native(c, path):
+    """The stream's own pixels at the link's size, written beside the photograph; None without them.
+
+    A page that gives none is not the capture's failure: the photograph is still taken, and the
+    ledger line says the frame has no copy at the link's size rather than leaving a reader to look.
+    """
+    value = c.ev(NATIVE).get("result", {}).get("value")
+    if not isinstance(value, str) or not value.startswith("data:image/png;base64,"):
+        return None
+    Path(path).write_bytes(base64.b64decode(value.split(",", 1)[1]))
+    return Path(path).name
 
 
 def place_snapshot(run, frame):
@@ -179,6 +208,8 @@ def capture(c, out, limit, log=print, until_signal=0):
             frame = out / name
             c.shot(str(frame))
             rec = sidecar(name, when, state)
+            # A frame carrying signal is also kept at the link's size, under a name of its own.
+            rec["native"] = native(c, out / name.replace("feed-", "frame-", 1)) if has_signal(state) else None
             fh.write(json.dumps(rec) + "\n")
             fh.flush()
             records.append(rec)

@@ -584,6 +584,27 @@ KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
 
 amend "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "outcome=booting"
 
+# The card's registers, read while the guest holds. The instrument existed and nothing in this
+# loop called it, so the pair's first boot (2026-12-08) ran six hundred seconds and left one read
+# of the card, taken by hand thirty-two minutes after the guest had gone. The sampler takes the
+# monitor's one connection once the guest's firmware has mapped the card's BARs and follows the
+# schedule a hold of this length needs. Nothing else uses that connection in this launcher's
+# boots: the composite stays off the bus (GLINET=none), and the shutdown request is sent after the
+# sampler has been stopped below. A sampler that dies costs its own file and nothing of the boot.
+HW_PID=""
+for _ in $(seq 1 40); do [ -S "$RIG/mon.sock" ] && break; sleep 0.25; done
+if [ -S "$RIG/mon.sock" ]; then
+  mkdir -p "$RUN/hw-state"
+  /usr/bin/python3 "$RIG/read-hw-state.py" --monitor "$RIG/mon.sock" --out "$RUN/hw-state/hold.txt" \
+    --hold "$HOLD" >"$RUN/hw-state/hold.log" 2>&1 &
+  HW_PID=$!
+  printf 'hw-state: the card is read through the monitor, every second of the first ten, then slower (pid %s)\n' "$HW_PID"
+  amend "hw_state=attempted" "hw_state_file=hw-state/hold.txt"
+else
+  printf 'hw-state: the monitor socket did not appear, so no register is read during this hold\n'
+  amend "hw_state=unattempted" "hw_state_reason=the monitor socket never appeared"
+fi
+
 # The measurement window. A frame is attempted and, on this argv, always refused: there is no
 # display device attached, so QEMU answers that it has no console to dump. That answer is now
 # surfaced rather than swallowed, and load-verify.py reports the frame claim as unattempted rather
@@ -617,11 +638,25 @@ while [ "$ELAPSED" -lt "$HOLD" ]; do
     printf 'hold: %ss of %ss\n' "$ELAPSED" "$HOLD"
   fi
 done
+# The hold's sampler gives up the monitor's one connection first. It writes each sample as it is
+# taken, so stopping it here loses nothing, and the connection is free for the request.
+if [ -n "$HW_PID" ]; then kill "$HW_PID" 2>/dev/null || true; wait "$HW_PID" 2>/dev/null || true; fi
 if "$RIG/guest-running.sh" check >/dev/null; then
   printf 'close: asking the machine to shut down through the monitor\n'
   /usr/bin/python3 "$RIG/monq.py" system_powerdown >"$RUN/powerdown.out" 2>&1 || {
     printf 'the monitor refused the close request; the timeout will end the run instead\n' >&2
     cat "$RUN/powerdown.out" >&2; }
+fi
+
+# What the shutdown does to the pipe, read through the same connection once the request has been
+# sent: six samples, four seconds apart. On 2026-12-08 the one moment colour reached the panel
+# was the logoff picture, eight seconds after this request, and no register was read of it. The
+# guest usually ends first; the monitor goes with it, the read stops there, and it writes what
+# it had.
+if [ -S "$RIG/mon.sock" ] && "$RIG/guest-running.sh" check >/dev/null; then
+  /usr/bin/python3 "$RIG/read-hw-state.py" --monitor "$RIG/mon.sock" --out "$RUN/hw-state/close.txt" \
+    --samples 6 --interval 4 >"$RUN/hw-state/close.log" 2>&1 &
+  printf 'hw-state: the card is read through the shutdown as well (pid %s)\n' "$!"
 fi
 
 # Whether the guest ended its own run, and how to stop one that will not, belong to
@@ -637,6 +672,13 @@ else
 fi
 amend "ended=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "outcome=$OUTCOME" "lived_seconds=$ELAPSED" \
   "crash_suspected=$([ "$OUTCOME" = timeout-killed ] || [ "$OUTCOME" = ended-early ] && echo true || echo false)"
+# How many register samples the hold and the shutdown left, so a reader of the record need not
+# open the files to know whether the card was asked anything during the run.
+for part in hold close; do
+  n=0
+  [ -f "$RUN/hw-state/$part.txt" ] && n=$(grep -c '^sample$' "$RUN/hw-state/$part.txt")
+  amend "hw_state_${part}_samples=$n"
+done
 
 # The collector has nothing left to read once the guest is gone, and leaving it alive poisons the
 # next run for the reason this script refuses one at the start.

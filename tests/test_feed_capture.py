@@ -4,11 +4,22 @@ A photographed frame is evidence only if a reader can tell a live session from a
 only if the link number is not mistaken for the guest's mode. Those two rules are the whole reason
 the tool exists, so they are the things pinned here.
 """
+import base64
+import http.server
 import importlib.util
+import io
 import json
 from pathlib import Path
+import shutil
+import socket
 import subprocess
 import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+import pytest
 
 RIG = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("feed_capture", (RIG / "feed-capture.py").as_posix())
@@ -150,3 +161,146 @@ def test_the_audit_says_whether_the_first_frame_preceded_the_guest(tmp_path):
     (run / "run.json").write_text(json.dumps({"outcome": "booting"}))
     got = subprocess.run(audit, capture_output=True, text=True)
     assert got.returncode == 2, "no start time, no claim"
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(40))  # not a picture: only the bytes travelling whole is checked
+
+
+class FakePage:
+    """Answers the two expressions the capture asks a page: the stream's state, and its pixels."""
+
+    def __init__(self, state, value):
+        self.state, self.value, self.shots = state, value, []
+
+    def ev(self, expr, await_promise=False):
+        return {"result": {"value": json.dumps(self.state) if expr == fc.STATE else self.value}}
+
+    def shot(self, path):
+        Path(path).write_bytes(b"the page")
+        self.shots.append(Path(path).name)
+
+
+def test_the_native_frame_is_written_byte_for_byte_and_named():
+    """On 2026-12-08 the frames were 444 by 355 photographs of a 1280 by 1024 link: layout, and no finer."""
+    url = "data:image/png;base64," + base64.b64encode(PNG).decode()
+    with tempfile.TemporaryDirectory() as tmp:
+        assert fc.native(FakePage(LIVE, url), Path(tmp) / "frame-000000.png") == "frame-000000.png"
+        assert (Path(tmp) / "frame-000000.png").read_bytes() == PNG
+        for given in (None, "data:,", {"pixels": "not a data URL"}, ""):
+            assert fc.native(FakePage(LIVE, given), Path(tmp) / "frame-000001.png") is None, given
+        assert not (Path(tmp) / "frame-000001.png").exists(), "a frame that was not given is not a file"
+
+
+def test_every_photograph_that_carries_signal_gets_its_copy_at_the_link_s_size(tmp_path, monkeypatch):
+    url = "data:image/png;base64," + base64.b64encode(PNG).decode()
+    now = [0.0]
+    monkeypatch.setattr(fc.time, "time", lambda: now[0])
+    monkeypatch.setattr(fc.time, "sleep", lambda s: now.__setitem__(0, now[0] + max(s, 1)))
+
+    def quiet(*_):
+        pass
+
+    page = FakePage(LIVE, url)
+    out = tmp_path / "feed"
+    records = fc.capture(page, out, 25, log=quiet)
+    assert len(records) == 2 and page.shots == [r["file"] for r in records]
+    for rec in records:
+        assert rec["native"] == rec["file"].replace("feed-", "frame-", 1), "the ledger names the copy"
+        assert (out / rec["native"]).read_bytes() == PNG, "and the copy is the stream's own bytes"
+    idle = FakePage(NO_SIGNAL, None)
+    records = fc.capture(idle, tmp_path / "idle", 3, log=quiet)
+    assert records and all(r["native"] is None for r in records), "the KVM's no-signal card has no pixels to keep"
+    assert not list((tmp_path / "idle").glob("frame-*.png"))
+
+
+def test_the_page_is_asked_for_the_pixels_of_the_video_and_nothing_else():
+    """The copy is drawn from the <video> element at its own size, not read off the page around it."""
+    assert "document.querySelector('video')" in fc.NATIVE
+    assert "c.width=v.videoWidth;c.height=v.videoHeight" in fc.NATIVE
+    assert "drawImage(v,0,0)" in fc.NATIVE and "toDataURL('image/png')" in fc.NATIVE
+    assert "if(!v||!v.videoWidth||!v.videoHeight) return null" in fc.NATIVE, \
+        "a stream with no size gives no copy instead of an exception on the page"
+
+
+PAGE = """<!doctype html><html><body style="margin:0"><video autoplay muted playsinline></video>
+<script>
+const w=64,h=48,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');
+function draw(){x.fillStyle='#000000';x.fillRect(0,0,w,h);x.fillStyle='#ff0000';x.fillRect(0,0,w/2,h/2);
+x.fillStyle='#0000ff';x.fillRect(w/2,h/2,w/2,h/2);x.fillStyle='#ffffff';x.fillRect(w-1,0,1,1);
+requestAnimationFrame(draw);}
+draw();
+const v=document.querySelector('video');v.srcObject=c.captureStream(10);
+</script></body></html>"""
+
+
+def test_a_real_browser_hands_over_the_stream_s_own_pixels(tmp_path):
+    """The expression is JavaScript, and nothing but a browser can say whether it runs.
+
+    Runs only where the bridge's `websocket`, a Chromium and `PIL` are installed, which on this
+    machine is /usr/bin/python3's packages. No KVM and no card are touched: the page draws a 64 by
+    48 pattern and feeds it to a <video> through captureStream, the kind of stream the KVM's page
+    plays, and the copy written must carry the pattern's pixels at 64 by 48. The browser is started
+    with the launcher's own flags on a port of its own, away from the one the launcher uses.
+    """
+    pytest.importorskip("websocket")
+    image = pytest.importorskip("PIL.Image")
+    chromium = shutil.which("chromium") or shutil.which("chromium-browser")
+    if not chromium:
+        pytest.skip("no Chromium on this machine")
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    def free_port():
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    debug = free_port()
+    browser = subprocess.Popen(
+        [chromium, "--headless=new", "--remote-debugging-port=%d" % debug, "--user-data-dir=" + str(tmp_path),
+         "--no-sandbox", "--disable-gpu", "--autoplay-policy=no-user-gesture-required", "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    bridge_spec = importlib.util.spec_from_file_location("cdp", RIG / "cdp.py")
+    bridge = importlib.util.module_from_spec(bridge_spec)
+    bridge_spec.loader.exec_module(bridge)
+    bridge.PORT = debug
+    try:
+        for _ in range(80):
+            try:
+                urllib.request.urlopen("http://127.0.0.1:%d/json/version" % debug, timeout=1).read()
+                break
+            except OSError:
+                time.sleep(0.25)
+        c = bridge.Cdp(bridge.get_ws_url())
+        c.nav("http://127.0.0.1:%d/" % server.server_address[1])
+        out = tmp_path / "frame.png"
+        began = time.time()
+        while time.time() - began < 20:
+            if fc.native(c, out):
+                break
+            time.sleep(0.25)
+        assert fc.native(c, out) == "frame.png", "the page never gave a copy of its stream"
+        got = image.open(io.BytesIO(out.read_bytes()))
+        assert got.size == (64, 48), "the copy is the stream's size, not the page's"
+        px = got.convert("RGB").load()
+        assert px[2, 2] == (255, 0, 0) and px[61, 45] == (0, 0, 255) and px[63, 0] == (255, 255, 255), \
+            "the copy carries the pixels the stream carries"
+    finally:
+        browser.terminate()
+        try:
+            browser.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            browser.kill()
+        server.shutdown()

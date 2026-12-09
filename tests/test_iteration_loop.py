@@ -646,6 +646,41 @@ def test_a_refused_launch_stops_the_capture_the_launcher_started():
         "a browser left holding the DevTools port collides with the next run"
 
 
+def test_the_launcher_reads_the_registers_while_the_guest_holds():
+    """The pair's first boot ran six hundred seconds and left one register read, taken by hand afterwards.
+
+    `read-hw-state.py` existed and read only through a live guest's monitor, and nothing in the loop
+    called it. The sampler now starts once the guest has, on the hold's own schedule, and the record
+    says whether it ran.
+    """
+    src = (ROOT / "run-experiment.sh").read_text()
+    started = src.index('amend "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "outcome=booting"')
+    hold = src.index('"$RIG/read-hw-state.py" --monitor "$RIG/mon.sock" --out "$RUN/hw-state/hold.txt"')
+    assert started < hold < src.index('printf \'hold: %ss before the run is closed\\n\''), \
+        "the hold's read has to start with the guest and before the hold is counted"
+    assert '--hold "$HOLD"' in src, "the schedule is the hold's, not a number of this script's own"
+    assert 'amend "hw_state=attempted" "hw_state_file=hw-state/hold.txt"' in src
+    assert 'amend "hw_state=unattempted" "hw_state_reason=the monitor socket never appeared"' in src, \
+        "a hold with no read has to say so in the record rather than leave a reader to notice an absent file"
+    assert src.index('for _ in $(seq 1 40); do [ -S "$RIG/mon.sock" ] && break; sleep 0.25; done') < hold, \
+        "the sampler connects once the socket exists; before that there is nothing to connect to"
+
+
+def test_the_monitor_is_free_when_the_launcher_asks_for_the_shutdown():
+    """The monitor takes one connection. A sampler still holding it would turn a measured shutdown into a timeout."""
+    src = (ROOT / "run-experiment.sh").read_text()
+    hold = src.index('--out "$RUN/hw-state/hold.txt"')
+    stopped = src.index('if [ -n "$HW_PID" ]; then kill "$HW_PID" 2>/dev/null || true; wait "$HW_PID"')
+    close = src.index('"$RIG/monq.py" system_powerdown')
+    after = src.index('--out "$RUN/hw-state/close.txt"')
+    waited = src.index('"$RIG/guest-running.sh" wait "$TIMEOUT"')
+    assert hold < stopped < close < after < waited, \
+        "the order is: the hold's read, its stop, the shutdown request, the shutdown's read, the wait"
+    assert '--samples 6 --interval 4' in src[after:waited], \
+        "six samples four seconds apart reach the logoff picture, which came eight seconds after the request"
+    assert 'amend "hw_state_${part}_samples=$n"' in src, "the record says how many samples each read left"
+
+
 def test_every_option_has_a_default_so_a_boot_without_it_does_not_die_on_an_unbound_name():
     """The first boot launched without `--overlay-edit` died on `OVERLAY_EDIT: unbound variable`.
 
@@ -660,4 +695,16 @@ def test_every_option_has_a_default_so_a_boot_without_it_does_not_die_on_an_unbo
     named = set(re.findall(r"([A-Z_]+)=", defaults))
     missing = sorted(var for flag, var in declared if var not in named)
     assert not missing, "set by an option and given no default: %s" % ", ".join(missing)
+
+
+@pytest.mark.parametrize("script", sorted(p.name for p in ROOT.glob("*.sh")))
+def test_every_script_parses_as_shell(script):
+    """The tests above read the launcher as text, and text cannot show a quote that closed early.
+
+    On 2026-12-09 a `printf` carrying an apostrophe written as a backslash and a quote, inside
+    single quotes, broke the launcher while every test that reads it passed. `bash -n` starts
+    nothing and runs nothing: it refuses a file it cannot read, and that is the whole of it.
+    """
+    got = subprocess.run(["bash", "-n", str(ROOT / script)], capture_output=True, text=True)
+    assert got.returncode == 0, "%s does not parse: %s" % (script, got.stderr.strip())
 
