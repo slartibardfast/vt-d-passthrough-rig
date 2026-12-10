@@ -94,6 +94,14 @@ fi
 wait "$launcher"
 XC=$?
 printf 'launcher exit=%s\n' "$XC"
+# The H-skip instrument: the SMC SRAM after the guest, pass or fail, read-only, against the
+# firmware the amdgpu guest's driver uploads.
+if [ -n "${RUN:-}" ] && [ -f work/linux-reference/hawaii_smc.bin ]; then
+  sudo -n python3 -I hawaii_cfg_reset.py smc-sram --smc-addr 0x20000 --smc-bytes 0x20000 \
+    --smc-compare work/linux-reference/hawaii_smc.bin \
+    --out "$RUN/smc-after.json" > "$RUN/smc-after.stdout.json" 2> "$RUN/smc-after.err" \
+    || printf 'smc-after: the read did not complete; see smc-after.err\n' >&2
+fi
 ./host-mark.sh qemu-exited "$RUN"
 END=$(date '+%Y-%m-%d %H:%M:%S')
 /usr/bin/python3 - "$RUN" "$EV" "$GL.out" "$START" "$END" "$XC" <<'PY'

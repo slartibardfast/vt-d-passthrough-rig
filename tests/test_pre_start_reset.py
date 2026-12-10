@@ -414,18 +414,22 @@ def stub_tool(tmp_path, baco_stuck=False, reset_fail=False):
     """
     stub = tmp_path / "stub-hawaii.py"
     stub.write_text('''#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 mode = sys.argv[1]
 def opt(name):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
 out = opt("--out")
 baco_stuck = BACO_STUCK
 reset_fail = RESET_FAIL
+state = os.path.join(os.path.dirname(os.path.abspath(__file__)), "halted")
+def set_halted():
+    open(state, "w").write("halted")
 rep = {"mode": mode, "label": opt("--label")}
 if mode == "probe":
     rep.update({"config_id_after": "1002:67b0", "mmio_live": True, "bif_reset_en": "0xabc906d8",
                 "config_memsize": "0x00001000", "asic_init_complete": False, "posted": True,
-                "smc_clock_on": True, "smc_firmware": False, "smc_pc_c": "0x00003254"})
+                "smc_clock_on": not os.path.exists(state), "smc_firmware": False,
+                "smc_pc_c": "0x00003254"})
 elif mode == "snap":
     rep.update({"mmio_live": True, "bif_reset_en": "0xabc906d8", "smc_pc_c": "0x00003254",
                 "regs": {"VM_CONTEXT0_CNTL": {"value": "0x00fffed8"},
@@ -446,7 +450,11 @@ elif mode == "baco":
 elif mode == "smc-start":
     rep.update({"started": True})
 elif mode == "reset":
+    set_halted()
     rep.update({"completion_watch": {"completed": not reset_fail}})
+elif mode == "smc-halt":
+    set_halted()
+    rep.update({"halted": True, "clock_on_after": False})
 elif mode == "unmark":
     rep.update({"unmark": {}})
 if out:
@@ -465,11 +473,12 @@ def test_the_baco_flag_runs_the_universal_sequence(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert entry["branch"] == "baco", entry
     cmds = [a["cmd"] for a in entry["actions"]]
-    for want in ("baco --baco-action cycle", "snap --regs regs-hawaii.json",
+    for want in ("baco --baco-action cycle", "smc-halt", "snap --regs regs-hawaii.json",
                  "snap --tier2 --regs regs-hawaii.json", "probe"):
         assert any(c.startswith(want) for c in cmds), (want, cmds)
     assert entry["baco"]["verify"]["ok"] is True, entry["baco"]
     assert entry["baco"]["verify"]["core_fresh"] is True, entry["baco"]
+    assert entry["baco"]["verify"]["smc_halted"] is True, entry["baco"]
     assert entry["baco"]["verify"]["audio_after"] == {"present": False}, entry["baco"]
     assert entry["baco"]["verify"]["smc_pc"]["before"] == "0x00003254", entry["baco"]
     assert entry["started"], entry
@@ -508,3 +517,27 @@ def test_the_default_mode_is_unchanged_by_the_flag_parser(tmp_path):
     _, legacy = run_step(root_legacy, tmp_path, extra=("--reset", "legacy"), tag="legacy")
     assert default["branch"] == legacy["branch"] == "reset"
     assert [a["cmd"].split()[0] for a in default["actions"]] == [a["cmd"].split()[0] for a in legacy["actions"]]
+
+
+def test_the_baco_halt_mode_halts_after_the_verify(tmp_path):
+    root = build(tmp_path)
+    write_resource_map(root)
+    stub = stub_tool(tmp_path)
+    proc, entry = run_step(root, tmp_path, extra=("--reset", "baco-halt"),
+                           env={"PRE_START_TOOL": str(stub)}, tag="baco-halt")
+    assert proc.returncode == 0, proc.stderr
+    assert entry["branch"] == "baco", entry
+    cmds = [a["cmd"] for a in entry["actions"]]
+    assert any(c.startswith("smc-halt") for c in cmds), cmds
+    assert entry["baco"]["halt"]["halted"] is True, entry["baco"]
+    assert entry["baco"]["verify"]["ok"] is True, entry["baco"]
+
+
+def test_the_passive_mode_reads_and_boots_without_a_write(tmp_path):
+    root = build(tmp_path)
+    stub = stub_tool(tmp_path)
+    proc, entry = run_step(root, tmp_path, extra=("--reset", "passive"),
+                           env={"PRE_START_TOOL": str(stub)}, tag="passive")
+    assert proc.returncode == 0, proc.stderr
+    assert entry["branch"] == "passive", entry
+    assert [a["cmd"] for a in entry["actions"]] == ["probe"], entry["actions"]

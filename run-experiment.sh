@@ -781,6 +781,15 @@ else
   amend "evidence=collection-failed"
 fi
 
+# The H-skip instrument: the SMC SRAM after the guest, pass or fail, read-only. The XP
+# guest's own SMC image is the Catalyst donor its driver's slot carries.
+if [ -f "$RIG/fixtures/graft/donor-smc-win7-14.4.bin" ]; then
+  sudo -n python3 -I "$RIG/hawaii_cfg_reset.py" smc-sram --smc-addr 0x20000 --smc-bytes 0x20000 \
+    --smc-compare "$RIG/fixtures/graft/donor-smc-win7-14.4.bin" \
+    --out "$RUN/smc-after.json" > "$RUN/smc-after.stdout.json" 2> "$RUN/smc-after.err" \
+    || printf 'smc-after: the read did not complete; see smc-after.err\n' >&2
+fi
+
 printf 'run directory: %s\n' "$RUN"
 printf 'outcome: %s\n' "$OUTCOME"
 

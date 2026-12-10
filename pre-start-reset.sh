@@ -68,8 +68,8 @@ done
 # Linux reference launcher owns that variable for its `--pre-start-reset` flag and sets it to 1.
 RESET_MODE=${PRE_START_RESET_MODE:-${RESET_MODE:-legacy}}
 case "$RESET_MODE" in
-  legacy|baco) ;;
-  *) printf 'unknown reset mode: %s (legacy or baco)\n' "$RESET_MODE" >&2; exit 2;;
+  legacy|baco|baco-halt|passive) ;;
+  *) printf 'unknown reset mode: %s (legacy, baco, baco-halt or passive)\n' "$RESET_MODE" >&2; exit 2;;
 esac
 STEP_T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 export PRE_START_T0=$STEP_T0
@@ -293,8 +293,8 @@ print(json.dumps(out, sort_keys=True))
 PY
 }
 
-baco_verify() {   # the post-cycle predicate, written to verify.json
-  python3 - "$WORK" <<'PY'
+baco_verify() {   # the post-cycle predicate, written to verify.json; arg 1 = require halt
+  python3 - "$WORK" "${1:-0}" <<'PY'
 import json, os, sys
 work = sys.argv[1]
 def rd(n):
@@ -317,8 +317,12 @@ bars = rd("bar-check-after.json") or rd("bar-check.json")
 bars_ok = True if not bars else (bool(bars.get("checked")) and (not bars.get("broken") or bool(bars.get("fixed"))))
 ab, aa = rd("audio-before.json"), rd("audio-after.json")
 audio_ok = (not aa.get("present")) or (aa.get("driver") is None and (not ab.get("present") or ab.get("config_sha256") == aa.get("config_sha256")))
-ok = bool(core_ok and bif_ok and scratch_ok and bars_ok and audio_ok and after.get("mmio_live") is True)
+require_halt = len(sys.argv) > 2 and sys.argv[2] == "1"
+halted_ok = after.get("smc_clock_on") is False
+ok = bool(core_ok and bif_ok and scratch_ok and bars_ok and audio_ok and after.get("mmio_live") is True
+          and (halted_ok if require_halt else True))
 out = {"ok": ok, "core_fresh": core_ok, "core": core, "bif_kept": bif_ok,
+       "smc_halted": halted_ok, "smc_clock_on": after.get("smc_clock_on"),
        "bif": {"before": bif_pre, "after": bif_post}, "scratch_clear": scratch_ok,
        "bars": bars_ok, "audio": audio_ok, "audio_before": ab, "audio_after": aa,
        "smc_pc": {"before": before.get("smc_pc_c"), "after": after.get("smc_pc_c")}}
@@ -347,6 +351,7 @@ out = {"aer_before": txt("aer-before.txt"), "aer_after": txt("aer-after.txt"),
                 "caps_after": b.get("caps_after"), "in_baco_before": b.get("in_baco_before"),
                 "in_baco_after": b.get("in_baco_after"), "stages": b.get("stages"),
                 "pwrgood_watch": b.get("pwrgood_watch"), "pwrgood_waits": b.get("pwrgood_waits")},
+       "halt": rd("halt.json"),
        "fallback_rescued": os.environ.get("PRE_START_FALLBACK_RESCUED") or "False"}
 json.dump(out, open(os.path.join(work, "extra.json"), "w"), indent=1, sort_keys=True)
 PY
@@ -408,7 +413,17 @@ baco_start() {
   bar_check bar-check-after.json
   read_aer after
   audio_state after
-  baco_verify
+  # The fix dc chose: halt the SMC after the cycle, with the production 0x7c path's own
+  # writes, and verify the halted card. The verify reads the halt's state.
+  run_tool halt smc-halt
+  case $CODE in 3) finish dead-card 4; return 4;; esac
+  # 4. verify, on the halted card
+  run_tool after probe
+  run_tool post snap --tier2 --regs regs-hawaii.json
+  bar_check bar-check-after.json
+  read_aer after
+  audio_state after
+  baco_verify 1
   baco_extra
   if [ "$(field "$WORK/verify.json" ok)" != "True" ]; then
     finish baco-verify-failed 5
@@ -419,7 +434,18 @@ baco_start() {
   return 0
 }
 
-if [ "$RESET_MODE" = baco ]; then
+passive_start() {   # passive: read the card, log, and let the boot proceed; no writes
+  run_tool before probe
+  case $CODE in 3) finish dead-card 4; return 4;; esac
+  finish passive 0
+  return 0
+}
+
+if [ "$RESET_MODE" = passive ]; then
+  passive_start
+  exit $?
+fi
+if [ "$RESET_MODE" = baco ] || [ "$RESET_MODE" = baco-halt ]; then
   baco_start
   exit $?
 fi
