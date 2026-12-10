@@ -232,7 +232,9 @@ def test_a_posted_card_records_both_witnesses_agreeing(tmp_path):
     assert report["config_memsize"] == "0x40000000"
     assert report["mmio_live"] is True and report["posted"] is True
     assert report["posted_agrees"] is True
-    assert report["bios_scratch_7"] == "0x00000000" and report["asic_init_complete"] is False
+    # the fake now carries the recorded after-pass scratch read (bit 9 set, so the
+    # amdgpu CIK predicate also reads posted): both witnesses agree
+    assert report["bios_scratch_7"] == "0x00030300" and report["asic_init_complete"] is True
 
 
 def test_an_unposted_card_passes_every_gate_with_posted_false(tmp_path):

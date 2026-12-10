@@ -127,7 +127,7 @@ def state(rep):
     if not rep:
         return None
     smc = rep.get("smc") or {}
-    keys = ("mmio_live", "posted", "config_id_after")
+    keys = ("mmio_live", "posted", "config_id_after", "config_memsize", "asic_init_complete")
     out = {k: rep.get(k) for k in keys}
     for k in ("smc_clock_on", "smc_firmware", "smc_dead_index", "smc_pc_c"):
         out[k] = rep.get(k, smc.get(k))
@@ -244,7 +244,14 @@ esac
 [ "$(field "$REPORT" mmio_live)" = "True" ] || { finish dead-card 4; exit 4; }
 [ "$(field "$REPORT" smc_dead_index)" != "True" ] || { finish dead-card 4; exit 4; }
 
-POSTED=$(field "$REPORT" posted)
+# amdgpu's own CIK+ posted test (amdgpu_device_need_post: BIOS_SCRATCH_7 bit 0x200,
+# ATOM_S7_ASIC_INIT_COMPLETE_MASK; the driver's scratch arm runs for Bonaire and later and
+# the CONFIG_MEMSIZE check is the pre-Bonaire fallback). Bit set reads posted, so the step's
+# POSTED is the witness the kernel driver actually uses on this family. The old memsize
+# reading stays beside it: `posted` keeps its old meaning in every report and old log, the
+# disagreement between the two predicates shows as POSTED differing from it, and
+# `posted_agrees` is untouched. A dead path never reaches here: the branches above refuse it.
+POSTED=$(field "$REPORT" asic_init_complete)
 CLOCK=$(field "$REPORT" smc_clock_on)
 FIRMWARE=$(field "$REPORT" smc_firmware)
 

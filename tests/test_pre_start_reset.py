@@ -69,6 +69,7 @@ def run_step(root, tmp_path, extra=(), env=None, tag="x"):
     (("--smc-stopped",), "release-reset", 0),
     (("--smc-rom",), "rom-no-firmware", 5),
     (("--unposted",), "boot", 0),
+    (("--baco-fresh",), "boot", 0),
     (("--smc-index-dead",), "dead-card", 4),
     (("--mmio-dead",), "dead-card", 4),
     (("--card-gone",), "dead-card", 4),
@@ -80,6 +81,27 @@ def test_each_shape_takes_its_registered_branch(tmp_path, options, branch, exit_
     assert entry is not None, "every run must write a log line"
     assert entry["branch"] == branch
     assert entry["exit"] == exit_code
+
+
+def test_the_posted_test_is_amdgpu_s_cik_scratch_not_the_memsize_witness(tmp_path):
+    """pre-registered 2026-12-09 (baco-specimen-20261209's replay): POSTED is read from
+    BIOS_SCRATCH_7 bit 0x200, the arm amdgpu_device_need_post runs for Bonaire and later.
+    The post-BACO bytes (CONFIG_MEMSIZE nonzero from a guest's option ROM, scratch clear
+    from BACO's clean table) therefore read unposted and take the boot arm, while the real
+    X1 read (scratch `0x00120300`, bit 9 set) keeps refusing. The old memsize reading stays
+    in the log beside it, and the disagreement between the two predicates is visible as
+    POSTED differing from the probe's own `posted` field."""
+    root = build(tmp_path, "--baco-fresh")
+    proc, entry = run_step(root, tmp_path, tag="baco")
+    assert proc.returncode == 0 and entry["branch"] == "boot", proc.stderr
+    assert entry["before"]["config_memsize"] == "0x40000000", entry["before"]
+    assert entry["before"]["asic_init_complete"] is False
+    assert entry["before"]["posted"] is True, "the memsize witness keeps its old meaning"
+    root = build(tmp_path, "--smc-rom")
+    proc, entry = run_step(root, tmp_path, tag="smc-rom")
+    assert proc.returncode == 5 and entry["branch"] == "rom-no-firmware", proc.stderr
+    assert entry["before"]["asic_init_complete"] is True, entry["before"]
+    assert entry["before"]["posted"] is True
 
 
 def test_no_branch_suspends_the_host():

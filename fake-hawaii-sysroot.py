@@ -29,7 +29,11 @@ worth seeing offline.
 Options:
   --smc-stopped     0x204 reads 0x00020103 (clock bit set): the gfx scope refuses
   --smc-rom         0x204 reads 0x000032bc: the clock runs, the counter is in the
-                    boot ROM, which is what QEMU's quirk skips
+                    boot ROM, which is what QEMU's quirk skips; the scratch bit
+                    is set, the real X1 read
+  --baco-fresh      CONFIG_MEMSIZE set but BIOS_SCRATCH_7 clear, the post-BACO
+                    bytes: core-fresh, BIF-kept, the state the old posted test
+                    misnamed
   --toggle          0x204 reads 0x00020142: fuse bit 6 equals misc bit 1
   --mmio-dead       CONFIG_MEMSIZE and every register read 0xffffffff
   --unposted        a live BIF path over CONFIG_MEMSIZE 0: the posted witness
@@ -65,7 +69,7 @@ def put(mem, off, val):
 
 
 def build(dest, smc_stopped=False, toggle=False, mmio_dead=False, unposted=False,
-          smc_rom=False, smc_index_dead=False, card_gone=False, holders=()):
+          smc_rom=False, smc_index_dead=False, card_gone=False, baco_fresh=False, holders=()):
     hcr = tool()
     dev = Path(dest) / "sys/bus/pci/devices" / BDF
     dev.mkdir(parents=True)
@@ -88,11 +92,23 @@ def build(dest, smc_stopped=False, toggle=False, mmio_dead=False, unposted=False
     mem = bytearray([0xFF] * BAR5_SIZE) if mmio_dead else bytearray(BAR5_SIZE)
     if not mmio_dead:
         put(mem, hcr.BIF_RESET_EN, BIF_RESET_EN_KNOWN)
+        # BIOS_SCRATCH_7 carries the posted test amdgpu runs on CIK+ (bit 0x200): a card a
+        # guest ran carries the option ROM's flag (`0x00030300`, the executor trials' after
+        # value), the pair's refused X1 specimen carried `0x00120300` with bit 9 set, and the
+        # post-BACO card carries zero (BACO's clean table). memsize stays per option.
+        if baco_fresh:
+            put(mem, hcr.BIOS_SCRATCH_7, 0x00000000)
+        elif not smc_rom and not unposted:
+            put(mem, hcr.BIOS_SCRATCH_7, 0x00030300)
+        elif smc_rom:
+            put(mem, hcr.BIOS_SCRATCH_7, 0x00120300)
+        else:
+            put(mem, hcr.BIOS_SCRATCH_7, 0x00000000)
         if not unposted:
             put(mem, hcr.CONFIG_MEMSIZE, 0x40000000)
         put(mem, hcr.SMC_IND_DATA,
             0x00020142 if toggle else 0x00020103 if smc_stopped
-            else 0x000032bc if smc_rom else 0xFFFFFFFF if smc_index_dead else 0x00020102)
+            else 0x000032bc if (smc_rom or baco_fresh) else 0xFFFFFFFF if smc_index_dead else 0x00020102)
     (dev / "resource5").write_bytes(bytes(mem))
     proc = Path(dest) / "proc"
     proc.mkdir()
@@ -108,6 +124,7 @@ def main():
     ap.add_argument("dest")
     ap.add_argument("--smc-stopped", action="store_true")
     ap.add_argument("--smc-rom", action="store_true")
+    ap.add_argument("--baco-fresh", action="store_true")
     ap.add_argument("--toggle", action="store_true")
     ap.add_argument("--mmio-dead", action="store_true")
     ap.add_argument("--unposted", action="store_true")
@@ -116,7 +133,7 @@ def main():
     ap.add_argument("--holder", action="append", default=[])
     a = ap.parse_args()
     build(a.dest, a.smc_stopped, a.toggle, a.mmio_dead, a.unposted, a.smc_rom,
-          a.smc_index_dead, a.card_gone, a.holder)
+          a.smc_index_dead, a.card_gone, a.baco_fresh, a.holder)
     print(a.dest)
 
 
