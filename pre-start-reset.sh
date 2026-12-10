@@ -62,10 +62,11 @@ while [ $# -gt 0 ]; do
 done
 
 # The reset mode: the default is the production step, byte-identical to the branch table below.
-# `--reset baco` (or PRE_START_RESET=baco, which the launchers pass through their environment) is
-# the universal reset the reviewer registered; it runs the same sequence for every card state and
-# leaves the branch table untouched as its fallback.
-RESET_MODE=${PRE_START_RESET:-${RESET_MODE:-legacy}}
+# `--reset baco` (or PRE_START_RESET_MODE=baco, which the launchers pass through their environment)
+# is the universal reset the reviewer registered; it runs the same sequence for every card state
+# and leaves the branch table untouched as its fallback. The name is not PRE_START_RESET: the
+# Linux reference launcher owns that variable for its `--pre-start-reset` flag and sets it to 1.
+RESET_MODE=${PRE_START_RESET_MODE:-${RESET_MODE:-legacy}}
 case "$RESET_MODE" in
   legacy|baco) ;;
   *) printf 'unknown reset mode: %s (legacy or baco)\n' "$RESET_MODE" >&2; exit 2;;
