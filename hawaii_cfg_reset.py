@@ -3185,6 +3185,9 @@ def mode_smc_sram(a, rep):
         n = max(4, a.smc_bytes)
         words = [bar.smc_rd(a.smc_addr + 4 * i) for i in range(n // 4)]
         data = b"".join(struct.pack("<I", w) for w in words)
+        if a.smc_raw:
+            with open(a.smc_raw, "wb") as fh:
+                fh.write(data)
         out = {"at": hx(a.smc_addr), "bytes": len(data),
                "digest": hashlib.sha256(data).hexdigest(),
                "first_words": [hx(w) for w in words[:16]],
@@ -3428,6 +3431,7 @@ def main():
     ap.add_argument("--smc-bytes", type=lambda x: int(x, 0), default=0x20000,
                     help="smc-sram: how many bytes to read")
     ap.add_argument("--smc-compare", help="smc-sram: a file to compare the region with")
+    ap.add_argument("--smc-raw", help="smc-sram: write the raw region bytes here")
     ap.add_argument("--label", help="free text recorded in the report (trial id)")
     ap.add_argument("--out")
     ap.add_argument("--sysfs-root", default="/", help=argparse.SUPPRESS)

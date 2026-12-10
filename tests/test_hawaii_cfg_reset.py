@@ -1407,3 +1407,14 @@ def test_smc_sram_reads_the_region_and_compares_it(tmp_path, monkeypatch, capsys
                                   "--smc-compare", str(other), "--out", str(out)])
     assert code == 0 and report["smc_sram"]["compare"]["equal"] is False
     assert report["smc_sram"]["compare"]["first_diff"] == 0
+
+
+def test_smc_sram_writes_the_raw_region_when_asked(tmp_path, monkeypatch, capsys):
+    root = build(tmp_path)
+    out = tmp_path / "sram.json"
+    raw = tmp_path / "sram.bin"
+    code, report, log, clock = inprocess(load_tool(), monkeypatch, capsys, root,
+                                         ["smc-sram", "--smc-bytes", "64",
+                                          "--smc-raw", str(raw), "--out", str(out)])
+    assert code == 0
+    assert raw.read_bytes() == bytes.fromhex("02010200") * 16

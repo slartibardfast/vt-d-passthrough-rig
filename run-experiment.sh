@@ -786,7 +786,7 @@ fi
 if [ -f "$RIG/fixtures/graft/donor-smc-win7-14.4.bin" ]; then
   sudo -n python3 -I "$RIG/hawaii_cfg_reset.py" smc-sram --smc-addr 0x20000 --smc-bytes 0x20000 \
     --smc-compare "$RIG/fixtures/graft/donor-smc-win7-14.4.bin" \
-    --out "$RUN/smc-after.json" > "$RUN/smc-after.stdout.json" 2> "$RUN/smc-after.err" \
+    --smc-raw "$RUN/smc-after.bin" --out "$RUN/smc-after.json" > "$RUN/smc-after.stdout.json" 2> "$RUN/smc-after.err" \
     || printf 'smc-after: the read did not complete; see smc-after.err\n' >&2
 fi
 
