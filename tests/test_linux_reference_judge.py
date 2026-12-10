@@ -113,6 +113,7 @@ def step_line(branch="reset", **over):
                "s3": [{"cmd": "probe", "exit": 0}, {"cmd": "rtcwake -m mem -s 20", "exit": 0},
                       {"cmd": "probe", "exit": 0}],
                "boot": [{"cmd": "probe", "exit": 0}],
+               "baco": [{"cmd": "probe", "exit": 0}, {"cmd": "baco --baco-action cycle", "exit": 0}],
                "dead-card": [{"cmd": "probe", "exit": 3}]}[branch]
     line = {"branch": branch, "actions": actions, "scope_at_write": "gfx" if actions and
             any(a["cmd"].startswith("reset ") for a in actions) else None,
@@ -213,6 +214,23 @@ def test_a_rekeyed_direct_boot_line_is_a_witness_on_the_cik_predicate(tmp_path):
             step=[step_line("boot", before={"posted": True, "asic_init_complete": False})])
     assert r.returncode == 0, r.stdout + r.stderr
     assert "branch boot" in r.stdout, r.stdout
+
+
+def test_a_baco_step_line_is_a_witness_when_its_verify_passed(tmp_path):
+    """The universal step's branch is the cycle itself (baco-universal-20261210.md), and its
+    own verify is the witness the judge reads: a post-BACO boot under OVMF has no reset_rung
+    trace of its own when the quirk skips, so the step line is the reset-path evidence."""
+    r = run(tmp_path, regs(), failure=False, trace=False,
+            step=[step_line("baco", baco={"verify": {"ok": True}})])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "branch baco" in r.stdout, r.stdout
+
+
+def test_a_baco_step_line_whose_verify_failed_is_not_a_witness(tmp_path):
+    r = run(tmp_path, regs(), failure=False, trace=False,
+            step=[step_line("baco", baco={"verify": {"ok": False}})])
+    assert r.returncode == 1, r.stdout
+    assert "verify did not pass" in r.stdout, r.stdout
 
 
 def test_a_rekeyed_line_whose_cik_witness_reads_posted_stays_refused(tmp_path):

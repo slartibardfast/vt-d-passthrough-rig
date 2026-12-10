@@ -135,6 +135,14 @@ def step_witness(path, n):
             return None, "%s is the direct-boot branch, but the card read %s=%s" % (
                 cite, name, posted)
         return True, cite
+    if branch == "baco":
+        # The universal reset (baco-universal-20261210.md): the step's cycle is the reset, and
+        # the line is a witness only when its own verify passed. A baco-fallback line is not
+        # accepted, because the cell it belongs to is the fallback's, not the cycle's.
+        verify = (d.get("baco") or {}).get("verify") or {}
+        if verify.get("ok") is True:
+            return True, cite
+        return None, "%s names the baco branch but its verify did not pass" % cite
     if branch == "dead-card":
         return None, "%s refused the boot, so nothing was reset" % cite
     return None, "%s names a branch the judge does not know" % cite
