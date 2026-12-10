@@ -88,7 +88,12 @@ def check(rows, steps, expect):
             if any(str(a.get("cmd", "")).startswith(("reset ", "snap ", "smc-start"))
                    for a in step.get("actions", [])):
                 problems.append("cycle %s: the direct-boot branch recorded an action" % cycle)
-            if (step.get("before") or {}).get("posted") is not False:
+            # the gate's posted test was re-keyed to asic_init_complete on 2026-12-10
+            # (baco-superset-20261210.md); a pre-re-key line falls back to `posted`
+            before = step.get("before") or {}
+            posted = (before.get("asic_init_complete") if "asic_init_complete" in before
+                      else before.get("posted"))
+            if posted is not False:
                 problems.append("cycle %s: the direct-boot branch, but the card did not read unposted"
                                 % cycle)
         if branch == "s3" and not any("rtcwake" in str(a.get("cmd", ""))

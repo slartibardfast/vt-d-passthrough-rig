@@ -1321,6 +1321,14 @@ def test_pwrgood_watch_counts_a_regulator_drop_through_the_wait_polls():
     for name in ("pwrgood_gpio", "pwrgood_mem", "pwrgood_dvo"):
         assert got2[name]["clear"] == 0, name
     assert "gap_mean_s" in got2 and got2["samples"] == 2, got2
+    # the row's own cost is recorded against the 5 s bound the table carries
+    assert "waits" not in watch, "a table with no WAITFOR row has no wait to time"
+    waits = watch2["waits"]
+    assert len(waits) == 1, waits
+    assert waits[0]["row"] == 1 and waits[0]["reg"] == "mmBACO_CNTL", waits
+    assert waits[0]["bound_s"] == hcr.BACO_WAIT_S == 5, waits
+    assert waits[0]["ok"] is True and waits[0]["last_read"] == "0x00001e00", waits
+    assert 0 <= waits[0]["elapsed_s"] <= waits[0]["bound_s"], waits
 
 
 def test_baco_cycle_carries_the_pwrgood_watch_and_its_csv(tmp_path, monkeypatch, capsys):
@@ -1336,6 +1344,19 @@ def test_baco_cycle_carries_the_pwrgood_watch_and_its_csv(tmp_path, monkeypatch,
         assert isinstance(watched[name]["clear"], int)
     csv = Path(str(out) + ".pwrgood.csv")      # the report's name with the watch's tail
     assert csv.exists() and csv.read_text().startswith("sample,value\n")
+    # every table keeps its own cost and the chip's bit after it, and every wait keeps
+    # its elapsed beside the bound the table carries
+    assert report["stages"], "the cycle ran no table"
+    for stage in report["stages"]:
+        assert stage["elapsed_s"] >= 0, stage
+        assert stage["baco_cntl_after"].startswith("0x"), stage
+    assert report["pwrgood_waits"], "a five-table cycle runs WAITFOR rows"
+    for wait in report["pwrgood_waits"]:
+        # FakeTime advances a second per monotonic() call, so a wait that runs its
+        # whole five-second bound lands one tick past it; the field is the row's own
+        # cost beside the bound the table carries.
+        assert wait["bound_s"] == 5, wait
+        assert 0 <= wait["elapsed_s"] <= wait["bound_s"] + 1, wait
 
 
 class ControlledBar:

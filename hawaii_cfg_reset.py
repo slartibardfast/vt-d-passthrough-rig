@@ -3023,8 +3023,9 @@ def baco_engine(bar, table, watch=None):
             data = bar.rd(off)
             bar.wr(off, ((data & ~mask) | ((val << shift) & 0xFFFFFFFF)) & 0xFFFFFFFF)
         elif cmd == "CMD_WAITFOR":
-            deadline = time.monotonic() + BACO_WAIT_S
-            ok = False
+            started = time.monotonic()
+            deadline = started + BACO_WAIT_S
+            ok, read = False, None
             while time.monotonic() < deadline:
                 read = bar.rd(off)
                 if (read & mask) == val:
@@ -3033,6 +3034,14 @@ def baco_engine(bar, table, watch=None):
                 if watch is not None:
                     watch["samples"].append((time.monotonic(), bar.rd(BACO_CNTL)))
                 time.sleep(0.001)
+            if watch is not None:
+                # The row's own cost, against the bound BACO_WAIT_S: the reviewer's record
+                # asks for every wait's elapsed time beside its bound, so a table that
+                # completed only just inside five seconds is visible as such.
+                watch.setdefault("waits", []).append(
+                    {"row": i, "reg": row["mm_name"], "elapsed_s": round(time.monotonic() - started, 6),
+                     "bound_s": BACO_WAIT_S, "ok": ok,
+                     "last_read": hx(read) if read is not None else None})
             if not ok:
                 return False, {"row": i, "cmd": cmd, "mm": "0x%04x" % row["mm"],
                                "reg": row["mm_name"], "mask": "0x%08x" % mask,
@@ -3098,14 +3107,19 @@ def mode_baco(a, rep):
             if kind == "exit":
                 step(rep, "20 ms regulator gap before the exit sequence")
                 time.sleep(0.020)
+            started = time.monotonic()
             ok, info = baco_engine(bar, BACO_TABLES[tname], watch)
             # a list, because a cycle runs five enter tables and each keeps its own verdict
-            rep.setdefault("stages", []).append({"kind": kind, "table": tname, "ok": ok, **info})
+            rep.setdefault("stages", []).append(
+                {"kind": kind, "table": tname, "ok": ok,
+                 "elapsed_s": round(time.monotonic() - started, 6),
+                 "baco_cntl_after": hx(bar.rd(BACO_CNTL)), **info})
             step(rep, "%s: %s %s" % (kind, tname, "ok" if ok else "REFUSED at row %s" % info.get("row")))
             if not ok:
                 failed = (kind, info)
                 break
         rep["pwrgood_watch"] = summarize_pwrgood(watch["samples"])
+        rep["pwrgood_waits"] = watch.get("waits", [])
         if a.out and watch["samples"]:
             with open(a.out + ".pwrgood.csv", "w") as fh:
                 fh.write("sample,value\n")

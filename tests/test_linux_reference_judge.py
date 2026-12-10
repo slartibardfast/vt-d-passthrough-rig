@@ -204,6 +204,24 @@ def test_the_suspend_and_direct_boot_branches_are_witnesses_of_their_own_kind(tm
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_a_rekeyed_direct_boot_line_is_a_witness_on_the_cik_predicate(tmp_path):
+    """The post-BACO bytes read `posted` true on the kept CONFIG_MEMSIZE while
+    asic_init_complete is false, and the gate's direct-boot branch is the one the
+    re-key made for them (baco-superset-20261210.md). The judge must accept the
+    line the gate itself writes, or lane O's judged boot has no witness."""
+    r = run(tmp_path, regs(), failure=False, trace=False,
+            step=[step_line("boot", before={"posted": True, "asic_init_complete": False})])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "branch boot" in r.stdout, r.stdout
+
+
+def test_a_rekeyed_line_whose_cik_witness_reads_posted_stays_refused(tmp_path):
+    r = run(tmp_path, regs(), failure=False, trace=False,
+            step=[step_line("boot", before={"posted": False, "asic_init_complete": True})])
+    assert r.returncode == 1, r.stdout
+    assert "asic_init_complete=True" in r.stdout, r.stdout
+
+
 @pytest.mark.parametrize("branch,over,why", [
     ("reset", {"actions": [{"cmd": "probe", "exit": 0}]}, "names no config write"),
     ("release-reset", {"actions": [{"cmd": "reset --scope gfx", "exit": 0}]}, "claims a release"),

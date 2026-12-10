@@ -121,9 +121,19 @@ def step_witness(path, n):
         if wrote or suspended:
             return None, "%s says the card booted directly yet records an action" % cite
         before = d.get("before") or {}
-        if before.get("posted") is not False:
-            return None, "%s is the direct-boot branch, but the card read posted=%s" % (
-                cite, before.get("posted"))
+        # The gate's posted test was re-keyed to amdgpu's CIK scratch predicate on
+        # 2026-12-10 (baco-superset-20261210.md): a direct boot is a witness when the
+        # step's asic_init_complete reads false, even though the old memsize `posted`
+        # can read true on the post-BACO bytes. Lines written before the re-key carry
+        # no asic_init_complete, so they fall back to the memsize reading they were
+        # written under.
+        if "asic_init_complete" in before:
+            posted, name = before.get("asic_init_complete"), "asic_init_complete"
+        else:
+            posted, name = before.get("posted"), "posted"
+        if posted is not False:
+            return None, "%s is the direct-boot branch, but the card read %s=%s" % (
+                cite, name, posted)
         return True, cite
     if branch == "dead-card":
         return None, "%s refused the boot, so nothing was reset" % cite
