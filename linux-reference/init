@@ -15,8 +15,12 @@ mount -t tmpfs tmpfs /run
 echo "linux-reference: init $(uname -r)"
 # amdgpu is the reference driver (operator direction, 2026-11-30); radeon stays selectable.
 driver=amdgpu
+poweroff_on_done=0
 for arg in $(cat /proc/cmdline); do
-  case "$arg" in linuxref.driver=*) driver=${arg#linuxref.driver=} ;; esac
+  case "$arg" in
+    linuxref.driver=*) driver=${arg#linuxref.driver=} ;;
+    linuxref.poweroff=1) poweroff_on_done=1 ;;
+  esac
 done
 echo "linux-reference: driver $driver"
 modprobe virtio_pci
@@ -295,6 +299,16 @@ if [ -b /dev/vda ]; then
 else
   echo "linux-reference: no /dev/vda; the report follows on serial"
   cat "$R"
+fi
+if [ "$poweroff_on_done" = 1 ]; then
+  # The diagnosis's clean ending: the guest powers the machine off itself, after the report is
+  # on the result disk, instead of the launcher killing it at the hold. The sysrq trigger is the
+  # guest kernel's own poweroff and needs no applet in the image.
+  echo "linux-reference: poweroff requested"
+  sync
+  if [ -w /proc/sysrq-trigger ]; then echo o > /proc/sysrq-trigger; fi
+  poweroff -f 2>/dev/null || true
+  echo "linux-reference: poweroff did not take; holding"
 fi
 echo "linux-reference: holding"
 exec sleep infinity
