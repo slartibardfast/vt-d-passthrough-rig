@@ -394,3 +394,117 @@ def test_the_release_is_gated_on_a_stable_non_blank_image(tmp_path):
     assert img.get("digest"), img
     cmds = [a["cmd"].split(" ")[0] for a in entry["actions"]]
     assert "smc-start" in cmds, cmds
+
+def write_resource_map(root):
+    """A map of zero ranges, so bar-check compares nothing and reports agree.
+
+    The fake tree has no kernel resource map; the step's baco path always runs bar-check, and a
+    missing map reads as "cannot compare", which the verify treats as a failure. A map of zero
+    ranges is the file's own way of saying every range is absent, and its report is "checked" with
+    no disagreement.
+    """
+    (dev_path(root) / "resource").write_text("0x0000000000000000 0x0000000000000000 0x0\n" * 7)
+
+
+def stub_tool(tmp_path, baco_stuck=False, reset_fail=False):
+    """A canned tool: it answers the baco path's modes from fixed reports.
+
+    The step's orchestration is what this test asks about, so the chip's answers are canned; the
+    real tool's own cycle is exercised by its own tests and by hardware.
+    """
+    stub = tmp_path / "stub-hawaii.py"
+    stub.write_text('''#!/usr/bin/env python3
+import json, sys
+mode = sys.argv[1]
+def opt(name):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
+out = opt("--out")
+baco_stuck = BACO_STUCK
+reset_fail = RESET_FAIL
+rep = {"mode": mode, "label": opt("--label")}
+if mode == "probe":
+    rep.update({"config_id_after": "1002:67b0", "mmio_live": True, "bif_reset_en": "0xabc906d8",
+                "config_memsize": "0x00001000", "asic_init_complete": False, "posted": True,
+                "smc_clock_on": True, "smc_firmware": False, "smc_pc_c": "0x00003254"})
+elif mode == "snap":
+    rep.update({"mmio_live": True, "bif_reset_en": "0xabc906d8", "smc_pc_c": "0x00003254",
+                "regs": {"VM_CONTEXT0_CNTL": {"value": "0x00fffed8"},
+                          "CRTC_CONTROL": {"value": "0x00400110"},
+                          "MC_SEQ_SUP_CNTL": {"value": "0x00000000"},
+                          "MC_VM_FB_LOCATION": {"value": "0x00000000"},
+                          "CP_RB0_WPTR": {"value": "0x00000000"}}})
+elif mode == "baco":
+    rep.update({"in_baco_before": False, "in_baco_after": True if baco_stuck else False,
+                "caps_before": {"baco_cntl": "0x00001f84"},
+                "caps_after": {"baco_cntl": "0x0000004b" if baco_stuck else "0x00001f84"},
+                "stages": [{"kind": "enter", "table": "gpio_tbl", "ok": not baco_stuck,
+                            "elapsed_s": 0.0, "baco_cntl_after": "0x00001f84"}],
+                "pwrgood_watch": {"samples": 2},
+                "pwrgood_waits": [{"row": 1, "elapsed_s": 0.001, "bound_s": 5, "ok": True}],
+                "verdict": ({"baco_refused": True, "failed_stage": "enter", "detail": {"row": 9}}
+                            if baco_stuck else {"baco_completed": True})})
+elif mode == "smc-start":
+    rep.update({"started": True})
+elif mode == "reset":
+    rep.update({"completion_watch": {"completed": not reset_fail}})
+elif mode == "unmark":
+    rep.update({"unmark": {}})
+if out:
+    open(out, "w").write(json.dumps(rep))
+print(json.dumps(rep))
+'''.replace("BACO_STUCK", repr(baco_stuck)).replace("RESET_FAIL", repr(reset_fail)))
+    return stub
+
+
+def test_the_baco_flag_runs_the_universal_sequence(tmp_path):
+    root = build(tmp_path)
+    write_resource_map(root)
+    stub = stub_tool(tmp_path)
+    proc, entry = run_step(root, tmp_path, extra=("--reset", "baco"),
+                           env={"PRE_START_TOOL": str(stub)}, tag="baco-ok")
+    assert proc.returncode == 0, proc.stderr
+    assert entry["branch"] == "baco", entry
+    cmds = [a["cmd"] for a in entry["actions"]]
+    for want in ("baco --baco-action cycle", "snap --regs regs-hawaii.json",
+                 "snap --tier2 --regs regs-hawaii.json", "probe"):
+        assert any(c.startswith(want) for c in cmds), (want, cmds)
+    assert entry["baco"]["verify"]["ok"] is True, entry["baco"]
+    assert entry["baco"]["verify"]["core_fresh"] is True, entry["baco"]
+    assert entry["baco"]["verify"]["audio_after"] == {"present": False}, entry["baco"]
+    assert entry["baco"]["verify"]["smc_pc"]["before"] == "0x00003254", entry["baco"]
+    assert entry["started"], entry
+
+
+def test_the_baco_flag_falls_back_when_the_cycle_is_stuck(tmp_path):
+    root = build(tmp_path)
+    write_resource_map(root)
+    stub = stub_tool(tmp_path, baco_stuck=True)
+    proc, entry = run_step(root, tmp_path, extra=("--reset", "baco"),
+                           env={"PRE_START_TOOL": str(stub)}, tag="baco-fallback")
+    assert proc.returncode == 0, proc.stderr
+    assert entry["branch"] == "baco-fallback", entry
+    cmds = [a["cmd"] for a in entry["actions"]]
+    assert any(c.startswith("smc-start") for c in cmds), cmds
+    assert any(c.startswith("reset --scope gfx") for c in cmds), cmds
+    assert entry["baco"]["fallback_rescued"] == "True", entry["baco"]
+    assert entry["baco"]["verify"]["ok"] is True, entry["baco"]
+
+
+def test_the_baco_flag_refuses_when_the_fallback_does_not_rescue(tmp_path):
+    root = build(tmp_path)
+    write_resource_map(root)
+    stub = stub_tool(tmp_path, baco_stuck=True, reset_fail=True)
+    proc, entry = run_step(root, tmp_path, extra=("--reset", "baco"),
+                           env={"PRE_START_TOOL": str(stub)}, tag="baco-stuck")
+    assert proc.returncode == 5, proc.stderr
+    assert entry["branch"] == "baco-stuck", entry
+    assert entry["exit"] == 5
+
+
+def test_the_default_mode_is_unchanged_by_the_flag_parser(tmp_path):
+    root_default = build(tmp_path / "d")
+    root_legacy = build(tmp_path / "l")
+    _, default = run_step(root_default, tmp_path, tag="default")
+    _, legacy = run_step(root_legacy, tmp_path, extra=("--reset", "legacy"), tag="legacy")
+    assert default["branch"] == legacy["branch"] == "reset"
+    assert [a["cmd"].split()[0] for a in default["actions"]] == [a["cmd"].split()[0] for a in legacy["actions"]]

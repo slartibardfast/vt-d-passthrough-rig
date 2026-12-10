@@ -56,9 +56,22 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --sysfs-root) SYSROOT=$2; ARGS+=(--sysfs-root "$2"); shift 2;;
     --log) LOG=$2; shift 2;;
+    --reset) RESET_MODE=$2; shift 2;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2;;
   esac
 done
+
+# The reset mode: the default is the production step, byte-identical to the branch table below.
+# `--reset baco` (or PRE_START_RESET=baco, which the launchers pass through their environment) is
+# the universal reset the reviewer registered; it runs the same sequence for every card state and
+# leaves the branch table untouched as its fallback.
+RESET_MODE=${PRE_START_RESET:-${RESET_MODE:-legacy}}
+case "$RESET_MODE" in
+  legacy|baco) ;;
+  *) printf 'unknown reset mode: %s (legacy or baco)\n' "$RESET_MODE" >&2; exit 2;;
+esac
+STEP_T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+export PRE_START_T0=$STEP_T0
 
 # Real hardware needs root; a fake tree does not, and the tests and the dryrun must not prompt.
 # PRE_START_TOOL names the tool to drive, which is how a test substitutes one whose smc-start fails.
@@ -191,6 +204,8 @@ entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "branch": bra
          "rung_watch": (res.get("rung_watch") if isinstance(res, dict) else None),
          "pattern_test": (res.get("pattern_test") if isinstance(res, dict) else None),
          "boot_only": os.environ.get("PRE_START_BOOT_ONLY") or "0",
+         "started": os.environ.get("PRE_START_T0"),
+         "baco": read("extra.json") or None,
          "s3_save": s3_save()}
 os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
 with open(log, "a") as f:
@@ -205,13 +220,18 @@ PY
 # assignment answers all-ones at every offset and reads as dead; bar-check compares them against the resource
 # map and puts them back, which is the rung that restored this card on 2026-12-05.
 BAR_CHECK=0
-BAR_REPORT=0
-if [ -f bar-check.py ]; then
-  bar_run() { python3 -I bar-check.py --out "$WORK/bar-check.json" "$@" > "$WORK/bar-check.txt" 2>&1; }
-  if [ -n "$SYSROOT" ]; then bar_run --sysfs-root "$SYSROOT"; else sudo python3 -I bar-check.py --out "$WORK/bar-check.json" > "$WORK/bar-check.txt" 2>&1; fi
+bar_check() {   # bar_check <report name>: compare and restore, naming the report in the work dir
+  BAR_CHECK=0
+  [ -f bar-check.py ] || return 0
+  local out=$1
+  if [ -n "$SYSROOT" ]; then
+    python3 -I bar-check.py --out "$WORK/$out" --sysfs-root "$SYSROOT" > "$WORK/$out.txt" 2>&1
+  else
+    sudo python3 -I bar-check.py --out "$WORK/$out" > "$WORK/$out.txt" 2>&1
+  fi
   BAR_CHECK=$?
-  cat "$WORK/bar-check.txt" >&2
-fi
+  cat "$WORK/$out.txt" >&2
+}
 
 # The SMC image check, before any smc-start. D3 could not compare the SRAM with hawaii_smc.bin (no alignment), so
 # what is checked is what can be: the region answers, answers the same way twice, and is neither all-zero nor
@@ -230,6 +250,179 @@ ok = d.get("stable") and not d.get("blank_zero") and not d.get("blank_ones")
 print("yes" if ok else "no")' "$WORK/smc-image.json" 2>/dev/null)
   fi
 }
+
+# The universal reset (`--reset baco`). Every start runs this sequence whatever state the card is
+# in: identity and forensics, the BAR rewrite, the BACO cycle, the verify, then the boot. The branch
+# table below stays the fallback, and it is reached only from the stuck-cycle path here or from the
+# default mode.
+read_aer() {   # read_aer <tag>: the card's and the root port's AER lines, saved whole
+  local tag=$1
+  : > "$WORK/aer-$tag.txt"
+  if [ -n "$SYSROOT" ]; then
+    printf 'skipped: fake tree\n' > "$WORK/aer-$tag.txt"
+    return 0
+  fi
+  { sudo lspci -vvvxxx -s 0000:02:00.0; sudo lspci -vvvxxx -s 0000:00:01.1; } > "$WORK/lspci-$tag.txt" 2>/dev/null || true
+  grep -E 'UESta|CESta|CorrErr|FatalErr' "$WORK/lspci-$tag.txt" > "$WORK/aer-$tag.txt" 2>/dev/null || true
+}
+
+audio_state() {   # audio_state <tag>: the .1 function's config digest, driver and power state
+  local tag=$1
+  local py=(python3)
+  [ -z "$SYSROOT" ] && py=(sudo python3)
+  "${py[@]}" - "$SYSROOT" > "$WORK/audio-$tag.json" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1] if len(sys.argv) > 1 else ""
+base = os.path.join(root, "sys/bus/pci/devices/0000:02:00.1") if root else "/sys/bus/pci/devices/0000:02:00.1"
+out = {"present": os.path.isdir(base)}
+if out["present"]:
+    try:
+        out["config_sha256"] = hashlib.sha256(open(os.path.join(base, "config"), "rb").read(64)).hexdigest()
+    except OSError:
+        out["config_sha256"] = None
+    try:
+        out["driver"] = os.path.basename(os.readlink(os.path.join(base, "driver")))
+    except OSError:
+        out["driver"] = None
+    try:
+        out["power_state"] = open(os.path.join(base, "power_state")).read().strip()
+    except OSError:
+        out["power_state"] = None
+print(json.dumps(out, sort_keys=True))
+PY
+}
+
+baco_verify() {   # the post-cycle predicate, written to verify.json
+  python3 - "$WORK" <<'PY'
+import json, os, sys
+work = sys.argv[1]
+def rd(n):
+    p = os.path.join(work, n)
+    try: return json.load(open(p))
+    except Exception: return {}
+pre, post, after, before = rd("pre.json"), rd("post.json"), rd("after.json"), rd("before.json")
+def reg(snap, name):
+    e = (snap.get("regs") or {}).get(name) or {}
+    return e.get("value")
+want = {"VM_CONTEXT0_CNTL": "0x00fffed8", "CRTC_CONTROL": "0x00400110",
+        "MC_SEQ_SUP_CNTL": "0x00000000", "MC_VM_FB_LOCATION": "0x00000000",
+        "CP_RB0_WPTR": "0x00000000"}
+core = {k: reg(post, k) for k in want}
+core_ok = all(core[k] == want[k] for k in want)
+bif_pre, bif_post = pre.get("bif_reset_en"), post.get("bif_reset_en")
+bif_ok = bif_pre == bif_post == "0xabc906d8"
+scratch_ok = after.get("asic_init_complete") is False
+bars = rd("bar-check-after.json") or rd("bar-check.json")
+bars_ok = True if not bars else (bool(bars.get("checked")) and (not bars.get("broken") or bool(bars.get("fixed"))))
+ab, aa = rd("audio-before.json"), rd("audio-after.json")
+audio_ok = (not aa.get("present")) or (aa.get("driver") is None and (not ab.get("present") or ab.get("config_sha256") == aa.get("config_sha256")))
+ok = bool(core_ok and bif_ok and scratch_ok and bars_ok and audio_ok and after.get("mmio_live") is True)
+out = {"ok": ok, "core_fresh": core_ok, "core": core, "bif_kept": bif_ok,
+       "bif": {"before": bif_pre, "after": bif_post}, "scratch_clear": scratch_ok,
+       "bars": bars_ok, "audio": audio_ok, "audio_before": ab, "audio_after": aa,
+       "smc_pc": {"before": before.get("smc_pc_c"), "after": after.get("smc_pc_c")}}
+json.dump(out, open(os.path.join(work, "verify.json"), "w"), indent=1, sort_keys=True)
+print("verify ok=%s core=%s bif=%s scratch=%s bars=%s audio=%s" % (ok, core_ok, bif_ok, scratch_ok, bars_ok, audio_ok))
+PY
+}
+
+baco_extra() {   # everything the row's record needs, written to extra.json and carried in the line
+  python3 - "$WORK" <<'PY'
+import json, os, sys
+work = sys.argv[1]
+def rd(n):
+    p = os.path.join(work, n)
+    try: return json.load(open(p))
+    except Exception: return None
+def txt(n):
+    p = os.path.join(work, n)
+    try: return open(p).read()
+    except Exception: return None
+b = rd("baco.json") or {}
+out = {"aer_before": txt("aer-before.txt"), "aer_after": txt("aer-after.txt"),
+       "audio_before": rd("audio-before.json"), "audio_after": rd("audio-after.json"),
+       "verify": rd("verify.json"),
+       "baco": {"verdict": b.get("verdict"), "caps_before": b.get("caps_before"),
+                "caps_after": b.get("caps_after"), "in_baco_before": b.get("in_baco_before"),
+                "in_baco_after": b.get("in_baco_after"), "stages": b.get("stages"),
+                "pwrgood_watch": b.get("pwrgood_watch"), "pwrgood_waits": b.get("pwrgood_waits")},
+       "fallback_rescued": os.environ.get("PRE_START_FALLBACK_RESCUED") or "False"}
+json.dump(out, open(os.path.join(work, "extra.json"), "w"), indent=1, sort_keys=True)
+PY
+}
+
+baco_start() {
+  # 1. identity and forensics
+  run_tool before probe
+  case $CODE in 3) finish dead-card 4; return 4;; esac
+  case "$(field "$REPORT" config_id_after)" in ffff:ffff|ffff*) finish dead-card 4; return 4;; esac
+  read_aer before
+  run_tool pre snap --regs regs-hawaii.json
+  # 2. the BAR rewrite, before the cycle because BACO drives BAR5
+  bar_check bar-check.json
+  run_tool before probe
+  run_tool pre snap --regs regs-hawaii.json
+  audio_state before
+  if [ "$(field "$WORK/pre.json" mmio_live)" != "True" ]; then
+    baco_extra
+    finish baco-bar-dead 5
+    return 5
+  fi
+  # 3. the cycle, with the already-offline state exited first
+  run_tool baco baco --baco-action cycle
+  if [ "$(field "$WORK/baco.json" in_baco_before)" = "True" ]; then
+    run_tool baco-exit baco --baco-action exit
+    run_tool baco baco --baco-action cycle
+  fi
+  if [ "$CODE" -eq 3 ]; then finish dead-card 4; return 4; fi
+  local completed=$(field "$WORK/baco.json" verdict.baco_completed)
+  local inb=$(field "$WORK/baco.json" in_baco_after)
+  local cntl=$(field "$WORK/baco.json" caps_after.baco_cntl)
+  if [ "$completed" != "True" ] || [ "$inb" != "False" ] || [ "$cntl" != "0x00001f84" ]; then
+    # BACO stuck: the fallback is smc-start and the 0x7c write, and its rescue is recorded
+    BRANCH=baco-fallback
+    run_tool fallback-smc-start smc-start
+    run_tool fallback-mark snap --mark --tier2 --regs "$REGS"
+    if [ "$WATCH" = 1 ]; then
+      run_tool fallback-reset reset --scope gfx --regs "$REGS" --completion-watch --hold "$HOLD"
+    else
+      run_tool fallback-reset reset --scope gfx --regs "$REGS" --complete "$SENTINEL" --complete-ms "$COMPLETE_MS"
+    fi
+    local rcode=$CODE
+    run_tool fallback-unmark unmark --pre "$WORK/fallback-mark.json" --regs "$REGS"
+    COMPLETED=$(field "$WORK/fallback-reset.json" completion_watch.completed)
+    CODE=$rcode
+    local rescued=False
+    if [ "$CODE" -eq 0 ] && [ "$COMPLETED" = "True" ]; then rescued=True; fi
+    export PRE_START_FALLBACK_RESCUED=$rescued
+    if [ "$rescued" != "True" ]; then
+      baco_extra
+      finish baco-stuck 5
+      return 5
+    fi
+  fi
+  # 4. verify
+  run_tool after probe
+  run_tool post snap --tier2 --regs regs-hawaii.json
+  bar_check bar-check-after.json
+  read_aer after
+  audio_state after
+  baco_verify
+  baco_extra
+  if [ "$(field "$WORK/verify.json" ok)" != "True" ]; then
+    finish baco-verify-failed 5
+    return 5
+  fi
+  # 5. boot
+  finish "${BRANCH:-baco}" 0
+  return 0
+}
+
+if [ "$RESET_MODE" = baco ]; then
+  baco_start
+  exit $?
+fi
+bar_check bar-check.json
 
 # The reading that decides everything. A dead path is refused rather than retried.
 run_tool before probe
