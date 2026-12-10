@@ -3170,6 +3170,44 @@ def mode_smc_image(a, rep):
         bar.close()
 
 
+def mode_smc_sram(a, rep):
+    """Read a region of the SMC's SRAM at an address, hash it, and compare it with a file.
+
+    The diagnosis after the soak's c04 failure asks whether BACO keeps the SMC's SRAM and
+    whether the previous guest's ending changes it. This mode is the read-only instrument for
+    that question: it walks the indirect port word by word from the given address, records the
+    digest and the first words, and compares the region with a file when one is named. It
+    writes nothing to the card.
+    """
+    dev = Dev(a.sysfs_root, a.bdf)
+    bar = Bar(os.path.join(dev.path, "resource5"))
+    try:
+        n = max(4, a.smc_bytes)
+        words = [bar.smc_rd(a.smc_addr + 4 * i) for i in range(n // 4)]
+        data = b"".join(struct.pack("<I", w) for w in words)
+        out = {"at": hx(a.smc_addr), "bytes": len(data),
+               "digest": hashlib.sha256(data).hexdigest(),
+               "first_words": [hx(w) for w in words[:16]],
+               "all_zero": data == b"\x00" * len(data),
+               "all_ones": data == b"\xff" * len(data)}
+        if a.smc_compare:
+            try:
+                ref = open(a.smc_compare, "rb").read()
+            except OSError as e:
+                ref = None
+                out["compare"] = {"file": a.smc_compare, "error": str(e)}
+            if ref is not None:
+                pref = data[:len(ref)]
+                matches = sum(1 for x, y in zip(pref, ref) if x == y)
+                first = next((i for i, (x, y) in enumerate(zip(pref, ref)) if x != y), None)
+                out["compare"] = {"file": a.smc_compare, "file_bytes": len(ref),
+                                  "equal_bytes": matches, "first_diff": first,
+                                  "equal": data[:len(ref)] == ref}
+        rep["smc_sram"] = out
+    finally:
+        bar.close()
+
+
 def mode_snap(a, rep):
     regs = load_regs(a.regs)
 
@@ -3315,7 +3353,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["probe", "reset", "softreset", "baco", "snap", "unmark",
                                      "diff", "mirror-probe", "mirror-reset", "mirror-write", "smc-image",
-                                     "smc-halt", "smc-start", "pc-trace"])
+                                     "smc-halt", "smc-start", "pc-trace", "smc-sram"])
     ap.add_argument("--bdf", default="0000:02:00.0")
     ap.add_argument("--regs", help="register list JSON (snap, unmark)")
     ap.add_argument("--mark", action="store_true", help="snap: write sentinels after reading")
@@ -3385,6 +3423,11 @@ def main():
     ap.add_argument("--fresh")
     ap.add_argument("--dirty")
     ap.add_argument("--after")
+    ap.add_argument("--smc-addr", type=lambda x: int(x, 0), default=0x20000,
+                    help="smc-sram: the SMC SRAM byte address to read from")
+    ap.add_argument("--smc-bytes", type=lambda x: int(x, 0), default=0x20000,
+                    help="smc-sram: how many bytes to read")
+    ap.add_argument("--smc-compare", help="smc-sram: a file to compare the region with")
     ap.add_argument("--label", help="free text recorded in the report (trial id)")
     ap.add_argument("--out")
     ap.add_argument("--sysfs-root", default="/", help=argparse.SUPPRESS)
@@ -3405,7 +3448,7 @@ def main():
          "smc-image": mode_smc_image, "diff": mode_diff, "mirror-probe": mode_mirror_probe,
          "mirror-reset": mode_mirror_reset, "mirror-write": mode_mirror_write,
          "smc-halt": mode_smc_halt, "smc-start": mode_smc_start,
-         "pc-trace": mode_pc_trace}[a.mode](a, rep)
+         "pc-trace": mode_pc_trace, "smc-sram": mode_smc_sram}[a.mode](a, rep)
         if "STOP" in rep:
             code = 3
     except Refused as e:

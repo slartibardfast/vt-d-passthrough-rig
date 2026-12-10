@@ -1381,3 +1381,29 @@ class ControlledBar:
         self.mem[off] = val
         self.held = self.held
 
+
+
+def test_smc_sram_reads_the_region_and_compares_it(tmp_path, monkeypatch, capsys):
+    """The residue diagnosis reads the SMC SRAM at an address, hashes it and compares it with a
+    file. The fake answers every indirect read with its SMC_IND_DATA word, so the region is that
+    word repeated."""
+    root = build(tmp_path)
+    out = tmp_path / "sram.json"
+    word = bytes.fromhex("02010200")          # 0x00020102 little endian, the fake's value
+    ref = tmp_path / "ref.bin"
+    ref.write_bytes(word * 16)
+    code, report, log, clock = inprocess(load_tool(), monkeypatch, capsys, root,
+                                         ["smc-sram", "--smc-bytes", "64",
+                                          "--smc-compare", str(ref), "--out", str(out)])
+    assert code == 0
+    got = report["smc_sram"]
+    assert got["at"] == "0x00020000" and got["bytes"] == 64, got
+    assert len(got["digest"]) == 64 and got["all_zero"] is False, got
+    assert got["compare"]["equal"] is True and got["compare"]["first_diff"] is None, got
+    other = tmp_path / "other.bin"
+    other.write_bytes(b"\x00" * 64)
+    code, report, *_ = inprocess(load_tool(), monkeypatch, capsys, root,
+                                 ["smc-sram", "--smc-bytes", "64",
+                                  "--smc-compare", str(other), "--out", str(out)])
+    assert code == 0 and report["smc_sram"]["compare"]["equal"] is False
+    assert report["smc_sram"]["compare"]["first_diff"] == 0
