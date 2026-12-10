@@ -13,6 +13,16 @@ whose reset the completion witnesses say did not finish, is refused by `pre-star
 exit 5, and the recovery is the ladder's cold-boot rung, PSU off for 30 s so standby power
 drains. The historical rows and verdicts that were measured through a suspend stand as records.
 
+**Revision, 2026-12-10:** BACO is the standard rescue rung. Lane S reached three for three
+(B1-boot, S-R1, S-R2) and lane O reached two for two driver-posted (O-B4, O-B5), each row a
+confirmed wedge, the BACO cycle, and a judged boot; the record and evidence are in the
+project's `plan/0011-amdgpu-vm-path/research/reset-gate/baco-superset-20261210.md`, and the
+decision is `call/0047`. The boxed ladder's S3 row is retired with the suspend, and the rung
+for a card whose previous boot failed is the BACO cycle followed by the unposted boot. On
+this rig the OVMF shape posts through the ROM's EFI half when the ROM is visible, so a
+driver-posted OVMF row hides the ROM BAR (`rombar=0`). The boxed BACO prohibition is
+superseded; the tool still refuses a dead BAR5 or a chip already in BACO.
+
 ---
 
 The body below is quoted verbatim and boxed: the gate's naming scan must not read
