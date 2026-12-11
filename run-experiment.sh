@@ -288,9 +288,10 @@ PY
 
 # The H-int witness (plan/0012): the device's real interrupt configuration and the host's VFIO INTx
 # count. It reads sysfs and /proc/interrupts; it writes nothing to the card.
-intx_state() {   # intx_state <tag> <outfile>
-  /usr/bin/python3 "$RIG/intx-state.py" --label "$1" --out "$2" >/dev/null 2>&1 || \
-    printf 'intx: the %s sample could not be taken\n' "$1"
+intx_state() {   # intx_state <tag> <outfile> [extra args]
+  local tag=$1 out=$2; shift 2
+  /usr/bin/python3 "$RIG/intx-state.py" "$@" --label "$tag" --out "$out" >/dev/null 2>&1 || \
+    printf 'intx: the %s sample could not be taken\n' "$tag"
 }
 
 # The collector is single-occupancy on its socket, so a stale one is refused for the same reason a
@@ -644,8 +645,11 @@ while [ "$ELAPSED" -lt "$HOLD" ]; do
     fi
     break
   fi
+  # The mid-boot sample reads the host's counter only: a config-space read this close to the
+  # driver's start wedged the XP boot (2026-12-11), and the registration puts the config reads
+  # before the boot and at a timeout.
   if [ "$ELAPSED" -eq 60 ]; then
-    intx_state 60s "$RUN/intx-60s.json"
+    intx_state 60s "$RUN/intx-60s.json" --count-only
   fi
   if [ "$((ELAPSED % 60))" -eq 0 ]; then
     printf 'hold: %ss of %ss\n' "$ELAPSED" "$HOLD"

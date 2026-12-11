@@ -85,6 +85,7 @@ def main(argv):
     ap.add_argument("--device", default="0000:02:00.0")
     ap.add_argument("--sysfs-root", default="")
     ap.add_argument("--interrupts", default="/proc/interrupts")
+    ap.add_argument("--count-only", action="store_true")
     ap.add_argument("--label", default="")
     ap.add_argument("--out", default="")
     a = ap.parse_args(argv)
@@ -92,13 +93,21 @@ def main(argv):
         else "/sys/bus/pci/devices/" + a.device
     out = {"time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "device": a.device, "label": a.label}
-    try:
-        raw = open(os.path.join(base, "config"), "rb").read(256)
-    except OSError as e:
-        out["config"] = {"present": False, "reason": str(e)}
+    if a.count_only:
+        # A config-space read while the guest's display driver is mid-init wedged the XP boot on
+        # 2026-12-11 (the X1 rows and a no-predecessor diagnostic all missed the session window;
+        # the same boot on the pre-witness launcher passed). The mid-boot sample therefore reads
+        # only the host's counter, and the config space is read before the boot and at a timeout,
+        # as the registration says.
+        out["config"] = {"skipped": "count-only"}
     else:
-        out["config"] = {"present": True, "bytes": len(raw)}
-        out["config"].update(config_state(raw))
+        try:
+            raw = open(os.path.join(base, "config"), "rb").read(256)
+        except OSError as e:
+            out["config"] = {"present": False, "reason": str(e)}
+        else:
+            out["config"] = {"present": True, "bytes": len(raw)}
+            out["config"].update(config_state(raw))
     out["intx"] = intx_count(a.device, a.interrupts)
     text = json.dumps(out, sort_keys=True)
     if a.out:

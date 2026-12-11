@@ -64,3 +64,16 @@ def test_a_missing_config_names_the_reason(tmp_path):
     d = run(root, irq)
     assert d["config"]["present"] is False
     assert d["config"]["reason"]
+
+
+def test_count_only_skips_the_config_read(tmp_path):
+    root = fake_device(tmp_path)
+    irq = tmp_path / "interrupts"
+    irq.write_text(" 45:         7          0   PCI-MSI  vfio-intx(0000:02:00.0)\n")
+    out = subprocess.run([sys.executable, str(SCRIPT), "--sysfs-root", str(root),
+                          "--interrupts", str(irq), "--count-only"],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    d = json.loads(out.stdout)
+    assert d["config"]["skipped"] == "count-only"
+    assert d["intx"]["count"] == 7
