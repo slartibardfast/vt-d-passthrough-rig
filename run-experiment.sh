@@ -667,6 +667,16 @@ elif "$RIG/guest-running.sh" wait "$TIMEOUT"; then
   OUTCOME=measured-shutdown
 else
   printf 'timeout after %ss: a guest that bugchecked cannot end its own run\n' "$TIMEOUT"
+  # The registered timeout witness, before the kill: the screen and two register reads a few
+  # seconds apart, so a halted CPU can be told from a spinning one.
+  if [ -S "$RIG/mon.sock" ]; then
+    pkill -f 'read-hw-state.py.*close.txt' 2>/dev/null || true
+    /usr/bin/python3 "$RIG/monq.py" "screendump $RUN/timeout-screendump.ppm" \
+      >> "$RUN/timeout-witness.log" 2>&1 || true
+    /usr/bin/python3 "$RIG/monq.py" "info registers" > "$RUN/timeout-registers-1.txt" 2>&1 || true
+    sleep 3
+    /usr/bin/python3 "$RIG/monq.py" "info registers" > "$RUN/timeout-registers-2.txt" 2>&1 || true
+  fi
   "$RIG/guest-running.sh" stop
   OUTCOME=timeout-killed
 fi
