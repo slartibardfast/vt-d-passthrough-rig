@@ -667,11 +667,21 @@ elif "$RIG/guest-running.sh" wait "$TIMEOUT"; then
   OUTCOME=measured-shutdown
 else
   printf 'timeout after %ss: a guest that bugchecked cannot end its own run\n' "$TIMEOUT"
-  # The registered timeout witness, before the kill: two register reads a few seconds apart, so a
-  # halted CPU can be told from a spinning one. A framebuffer capture is not attempted: QEMU
-  # answers that there is no console for it on this passthrough GPU, as the loop's own test
-  # records; the disk's ntbtlog and setupapi are collected by the read-back below.
+  # The registered timeout witness, before the kill: the screen, and two register reads a few
+  # seconds apart so a halted CPU can be told from a spinning one. The screen is the feed's last
+  # frame, not a framebuffer capture from QEMU: QEMU has no console on this argv, as the loop's own
+  # test records, and feed-capture.py photographs the card's HDMI input every 20 s through the hold,
+  # so the frame nearest the timeout is the hang's own picture. The disk's ntbtlog, setupapi and
+  # SysEvent.Evt are collected by the read-back below.
   if [ -S "$RIG/mon.sock" ]; then
+    last_frame=$(ls -1 "$RUN"/feed/frame-*.png 2>/dev/null | tail -1)
+    if [ -n "$last_frame" ]; then
+      amend "timeout_frame=$last_frame"
+      printf 'witness: the screen at the timeout is %s\n' "$last_frame"
+    else
+      amend "timeout_frame=none" "timeout_frame_reason=the feed left no frame in this run"
+      printf 'witness: no feed frame exists for this run, so the screen at the timeout is unrecorded\n'
+    fi
     pkill -f 'read-hw-state.py.*close.txt' 2>/dev/null || true
     /usr/bin/python3 "$RIG/monq.py" "info registers" > "$RUN/timeout-registers-1.txt" 2>&1 || true
     sleep 3
