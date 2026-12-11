@@ -581,12 +581,14 @@ else
   printf 'feed: unattempted, GLKVM_PASS is not set; the run record says so\n'
 fi
 
+# The real interrupt state before the guest exists: the device's config space through sysfs and
+# the host's VFIO INTx count, for the H-int witnesses (plan/0012). It stands outside the boot
+# command's environment prefix: an earlier form put it inside, which dropped WORK, CHANNEL and the
+# sockets and launched the guest on the default channel (2026-12-11).
+intx_state before "$RUN/intx-before.json"
 KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
   KDC_MODULES="$RUN/modules.txt" KDC_CATCHES="$COLLECTOR_CATCHES" \
   WORK="$OVERLAY" CHANNEL="$RUN_CHANNEL" FORMAT=qcow2 CACHE=writeback GLINET=none \
-  # The real interrupt state before the guest exists: the device's config space through sysfs
-  # and the host's VFIO INTx count, for the H-int witnesses (plan/0012).
-  intx_state before "$RUN/intx-before.json"
   LOGDIR="$RUN" LOG="$RUN/driver-stage.log" "$RIG/start-boot-detached.sh" || {
     printf 'the launcher refused to start; the overlay and the channel copy stay for inspection\n' >&2
     if [ -n "$FEED_PID" ]; then kill "$FEED_PID" 2>/dev/null || true; fi
