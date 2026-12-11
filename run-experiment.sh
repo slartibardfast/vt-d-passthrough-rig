@@ -286,6 +286,13 @@ json.dump(data, open(path, "w"), indent=2, sort_keys=True)
 PY
 }
 
+# The H-int witness (plan/0012): the device's real interrupt configuration and the host's VFIO INTx
+# count. It reads sysfs and /proc/interrupts; it writes nothing to the card.
+intx_state() {   # intx_state <tag> <outfile>
+  /usr/bin/python3 "$RIG/intx-state.py" --label "$1" --out "$2" >/dev/null 2>&1 || \
+    printf 'intx: the %s sample could not be taken\n' "$1"
+}
+
 # The collector is single-occupancy on its socket, so a stale one is refused for the same reason a
 # second QEMU is: not because it is untidy, but because the run's evidence would come from one of
 # two possible writers.
@@ -576,6 +583,9 @@ fi
 KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
   KDC_MODULES="$RUN/modules.txt" KDC_CATCHES="$COLLECTOR_CATCHES" \
   WORK="$OVERLAY" CHANNEL="$RUN_CHANNEL" FORMAT=qcow2 CACHE=writeback GLINET=none \
+  # The real interrupt state before the guest exists: the device's config space through sysfs
+  # and the host's VFIO INTx count, for the H-int witnesses (plan/0012).
+  intx_state before "$RUN/intx-before.json"
   LOGDIR="$RUN" LOG="$RUN/driver-stage.log" "$RIG/start-boot-detached.sh" || {
     printf 'the launcher refused to start; the overlay and the channel copy stay for inspection\n' >&2
     if [ -n "$FEED_PID" ]; then kill "$FEED_PID" 2>/dev/null || true; fi
@@ -634,6 +644,9 @@ while [ "$ELAPSED" -lt "$HOLD" ]; do
     fi
     break
   fi
+  if [ "$ELAPSED" -eq 60 ]; then
+    intx_state 60s "$RUN/intx-60s.json"
+  fi
   if [ "$((ELAPSED % 60))" -eq 0 ]; then
     printf 'hold: %ss of %ss\n' "$ELAPSED" "$HOLD"
   fi
@@ -674,6 +687,7 @@ else
   # so the frame nearest the timeout is the hang's own picture. The disk's ntbtlog, setupapi and
   # SysEvent.Evt are collected by the read-back below.
   if [ -S "$RIG/mon.sock" ]; then
+    intx_state timeout "$RUN/intx-timeout.json"
     last_frame=$(ls -1 "$RUN"/feed/frame-*.png 2>/dev/null | tail -1)
     if [ -n "$last_frame" ]; then
       amend "timeout_frame=$last_frame"
@@ -683,9 +697,9 @@ else
       printf 'witness: no feed frame exists for this run, so the screen at the timeout is unrecorded\n'
     fi
     pkill -f 'read-hw-state.py.*close.txt' 2>/dev/null || true
-    /usr/bin/python3 "$RIG/monq.py" "info registers" > "$RUN/timeout-registers-1.txt" 2>&1 || true
+    /usr/bin/python3 "$RIG/monq.py" "info registers -a" > "$RUN/timeout-registers-1.txt" 2>&1 || true
     sleep 3
-    /usr/bin/python3 "$RIG/monq.py" "info registers" > "$RUN/timeout-registers-2.txt" 2>&1 || true
+    /usr/bin/python3 "$RIG/monq.py" "info registers -a" > "$RUN/timeout-registers-2.txt" 2>&1 || true
   fi
   "$RIG/guest-running.sh" stop
   OUTCOME=timeout-killed
@@ -732,6 +746,9 @@ else
   printf 'bars: the registers no longer agree with the kernel map after the run; read %s\n' \
     "$RUN/bar-check-after-exit.json" >&2
 fi
+
+# The end sample, after the guest has stopped: the final INTx count and the config space it left.
+intx_state end "$RUN/intx-end.json"
 
 # A bugcheck is a crash even when the machine later shuts down cleanly. The contract used to infer
 # crashes from how the run ended, so two boots whose guests double-faulted inside the display driver
