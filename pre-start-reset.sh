@@ -61,12 +61,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# The reset mode: the default is the production step, byte-identical to the branch table below.
-# `--reset baco` (or PRE_START_RESET_MODE=baco, which the launchers pass through their environment)
-# is the universal reset the reviewer registered; it runs the same sequence for every card state
-# and leaves the branch table untouched as its fallback. The name is not PRE_START_RESET: the
-# Linux reference launcher owns that variable for its `--pre-start-reset` flag and sets it to 1.
-RESET_MODE=${PRE_START_RESET_MODE:-${RESET_MODE:-legacy}}
+# The reset mode: the default is the universal reset, the BACO cycle with the SMC halt
+# (`call/0048`). It runs the same sequence for every card state and leaves the branch table
+# untouched as its fallback for a cycle that gets stuck or a wait that hits its bound. The
+# legacy branch table stays reachable for comparison with `--reset legacy`. The name is not
+# PRE_START_RESET: the Linux reference launcher owns that variable for its `--pre-start-reset`
+# flag and sets it to 1.
+RESET_MODE=${PRE_START_RESET_MODE:-${RESET_MODE:-baco}}
 case "$RESET_MODE" in
   legacy|baco|baco-halt|passive) ;;
   *) printf 'unknown reset mode: %s (legacy, baco, baco-halt or passive)\n' "$RESET_MODE" >&2; exit 2;;

@@ -23,6 +23,17 @@ this rig the OVMF shape posts through the ROM's EFI half when the ROM is visible
 driver-posted OVMF row hides the ROM BAR (`rombar=0`). The boxed BACO prohibition is
 superseded; the tool still refuses a dead BAR5 or a chip already in BACO.
 
+**Revision, 2026-12-11:** the default step is the universal reset: identity and forensics, the
+BAR rewrite, the BACO cycle, the SMC halt with the production `0x7c` path's own writes, a verify
+that requires the SMC halted, then the boot. The `0x7c` write and `smc-start` remain in the
+tool as the fallback for a cycle that gets stuck or a wait that hits its bound. Rungs 3 and 4
+of the boxed ladder merge into the default step, and the boxed BACO prohibition stays
+superseded by the 2026-12-10 revision. The decision is `call/0048`, and it supersedes the
+routine role of `call/0047`: the BACO cycle is the step every boot takes, and the rescue
+ladder keeps its BACO rung for the shapes the step refuses. The guard on the flip judges the
+first five production starts on the card side; any card-side failure in them reverts the
+default to the `0x7c` step.
+
 ---
 
 The body below is quoted verbatim and boxed: the gate's naming scan must not read

@@ -47,18 +47,21 @@ def dev_path(root):
     return root / "sys/bus/pci/devices" / BDF
 
 
-def run_step(root, tmp_path, extra=(), env=None, tag="x"):
+def run_step(root, tmp_path, extra=(), env=None, tag="x", reset="legacy"):
     """One step run against a fake tree, with its own log.
 
     The log is per tag on purpose: a loop over several shapes must not read an earlier run's line
     as this run's. There is no suspend marker to hand the step, because nothing in it suspends.
+    The branch-table cases ask for `--reset legacy` by name, because the default is the universal
+    reset (`call/0048`); a case that passes `reset=None` runs without the flag.
     """
     log = tmp_path / ("log-%s.jsonl" % tag)
     import os
     run_env = dict(os.environ)
     run_env.setdefault("PRE_START_COMPLETE_MS", "60")
     run_env.update(env or {})
-    proc = subprocess.run([str(STEP), "--sysfs-root", str(root), "--log", str(log), *extra],
+    mode = ("--reset", reset) if reset else ()
+    proc = subprocess.run([str(STEP), "--sysfs-root", str(root), "--log", str(log), *mode, *extra],
                           capture_output=True, text=True, timeout=180, env=run_env)
     entries = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
     return proc, (entries[-1] if entries else None)
@@ -510,13 +513,16 @@ def test_the_baco_flag_refuses_when_the_fallback_does_not_rescue(tmp_path):
     assert entry["exit"] == 5
 
 
-def test_the_default_mode_is_unchanged_by_the_flag_parser(tmp_path):
+def test_the_default_mode_is_the_universal_reset(tmp_path):
     root_default = build(tmp_path / "d")
-    root_legacy = build(tmp_path / "l")
-    _, default = run_step(root_default, tmp_path, tag="default")
-    _, legacy = run_step(root_legacy, tmp_path, extra=("--reset", "legacy"), tag="legacy")
-    assert default["branch"] == legacy["branch"] == "reset"
-    assert [a["cmd"].split()[0] for a in default["actions"]] == [a["cmd"].split()[0] for a in legacy["actions"]]
+    write_resource_map(root_default)
+    root_baco = build(tmp_path / "b")
+    write_resource_map(root_baco)
+    _, default = run_step(root_default, tmp_path, tag="default", reset=None)
+    _, baco = run_step(root_baco, tmp_path, tag="baco", reset="baco")
+    assert default["branch"] == baco["branch"]
+    assert default["branch"] not in ("reset", "release-reset"), "the default took the branch table"
+    assert [a["cmd"].split()[0] for a in default["actions"]] == [a["cmd"].split()[0] for a in baco["actions"]]
 
 
 def test_the_baco_halt_mode_halts_after_the_verify(tmp_path):
