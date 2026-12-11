@@ -660,6 +660,9 @@ done
 # The hold's sampler gives up the monitor's one connection first. It writes each sample as it is
 # taken, so stopping it here loses nothing, and the connection is free for the request.
 if [ -n "$HW_PID" ]; then kill "$HW_PID" 2>/dev/null || true; wait "$HW_PID" 2>/dev/null || true; fi
+# The end sample, while the guest still holds its IRQ line: after the guest exits the VFIO INTx
+# line is released and the counter reads zero for a reason that has nothing to do with delivery.
+intx_state end "$RUN/intx-end.json"
 if "$RIG/guest-running.sh" check >/dev/null; then
   printf 'close: asking the machine to shut down through the monitor\n'
   /usr/bin/python3 "$RIG/monq.py" system_powerdown >"$RUN/powerdown.out" 2>&1 || {
@@ -752,9 +755,6 @@ else
   printf 'bars: the registers no longer agree with the kernel map after the run; read %s\n' \
     "$RUN/bar-check-after-exit.json" >&2
 fi
-
-# The end sample, after the guest has stopped: the final INTx count and the config space it left.
-intx_state end "$RUN/intx-end.json"
 
 # A bugcheck is a crash even when the machine later shuts down cleanly. The contract used to infer
 # crashes from how the run ended, so two boots whose guests double-faulted inside the display driver
