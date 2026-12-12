@@ -290,7 +290,9 @@ PY
 # count. It reads sysfs and /proc/interrupts; it writes nothing to the card.
 intx_state() {   # intx_state <tag> <outfile> [extra args]
   local tag=$1 out=$2; shift 2
-  /usr/bin/python3 "$RIG/intx-state.py" "$@" --label "$tag" --out "$out" >/dev/null 2>&1 || \
+  # Root reads the whole config space: the unprivileged read stops at 64 bytes and the MSI
+  # capability sits at 0xA0 on this card (plan/0012).
+  sudo -n /usr/bin/python3 "$RIG/intx-state.py" "$@" --label "$tag" >"$out" 2>/dev/null || \
     printf 'intx: the %s sample could not be taken\n' "$tag"
 }
 
@@ -650,6 +652,9 @@ while [ "$ELAPSED" -lt "$HOLD" ]; do
   # The mid-boot sample reads the host's counter only: a config-space read this close to the
   # driver's start wedged the XP boot (2026-12-11), and the registration puts the config reads
   # before the boot and at a timeout.
+  if [ "$ELAPSED" -eq 10 ]; then
+    intx_state 10s "$RUN/intx-10s.json" --count-only
+  fi
   if [ "$ELAPSED" -eq 60 ]; then
     intx_state 60s "$RUN/intx-60s.json" --count-only
   fi
@@ -663,6 +668,20 @@ if [ -n "$HW_PID" ]; then kill "$HW_PID" 2>/dev/null || true; wait "$HW_PID" 2>/
 # The end sample, while the guest still holds its IRQ line: after the guest exits the VFIO INTx
 # line is released and the counter reads zero for a reason that has nothing to do with delivery.
 intx_state end "$RUN/intx-end.json"
+# The pass comparison dump (DUMP_AT_HOLD), at the same point the hangs are dumped: the guest is
+# paused for the dump and resumed, so its own shutdown still follows and the run keeps its verdict.
+if [ -n "${DUMP_AT_HOLD:-}" ] && [ -S "$RIG/mon.sock" ]; then
+  /usr/bin/python3 "$RIG/monq.py" "stop" >/dev/null 2>&1 || true
+  /usr/bin/python3 "$RIG/monq.py" "dump-guest-memory $RUN/pass-dump.elf" > "$RUN/dump.log" 2>&1 || true
+  if [ -s "$RUN/pass-dump.elf" ]; then
+    sha256sum "$RUN/pass-dump.elf" > "$RUN/pass-dump.sha256" 2>/dev/null || true
+    amend "pass_dump=$RUN/pass-dump.elf" "pass_dump_sha256=$(cut -d' ' -f1 "$RUN/pass-dump.sha256" 2>/dev/null)"
+  fi
+  /usr/bin/python3 "$RIG/monq.py" "info registers -a" > "$RUN/pass-registers-paused.txt" 2>&1 || true
+  /usr/bin/python3 "$RIG/monq.py" "info pic" > "$RUN/pass-pic.txt" 2>&1 || true
+  /usr/bin/python3 "$RIG/monq.py" "info irq" > "$RUN/pass-irq.txt" 2>&1 || true
+  /usr/bin/python3 "$RIG/monq.py" "cont" >/dev/null 2>&1 || true
+fi
 if "$RIG/guest-running.sh" check >/dev/null; then
   printf 'close: asking the machine to shut down through the monitor\n'
   /usr/bin/python3 "$RIG/monq.py" system_powerdown >"$RUN/powerdown.out" 2>&1 || {
@@ -706,9 +725,25 @@ else
       printf 'witness: no feed frame exists for this run, so the screen at the timeout is unrecorded\n'
     fi
     pkill -f 'read-hw-state.py.*close.txt' 2>/dev/null || true
+    # Halted or spinning, before the pause: every vCPU, twice.
     /usr/bin/python3 "$RIG/monq.py" "info registers -a" > "$RUN/timeout-registers-1.txt" 2>&1 || true
     sleep 3
     /usr/bin/python3 "$RIG/monq.py" "info registers -a" > "$RUN/timeout-registers-2.txt" 2>&1 || true
+    # The memory dump for the offline thread analysis, with the guest paused and hashed
+    # (plan/0012). The same paused state gives the register set, the PIC and the IRQ lines.
+    /usr/bin/python3 "$RIG/monq.py" "stop" >/dev/null 2>&1 || true
+    /usr/bin/python3 "$RIG/monq.py" "dump-guest-memory $RUN/hang-dump.elf" > "$RUN/dump.log" 2>&1 || true
+    if [ -s "$RUN/hang-dump.elf" ]; then
+      sha256sum "$RUN/hang-dump.elf" > "$RUN/hang-dump.sha256" 2>/dev/null || true
+      amend "hang_dump=$RUN/hang-dump.elf" "hang_dump_sha256=$(cut -d' ' -f1 "$RUN/hang-dump.sha256" 2>/dev/null)"
+      printf 'dump: the guest memory is %s\n' "$RUN/hang-dump.elf"
+    else
+      amend "hang_dump=none" "hang_dump_reason=the monitor produced no ELF"
+      printf 'dump: the memory dump did not appear; the record says so\n'
+    fi
+    /usr/bin/python3 "$RIG/monq.py" "info registers -a" > "$RUN/timeout-registers-paused.txt" 2>&1 || true
+    /usr/bin/python3 "$RIG/monq.py" "info pic" > "$RUN/timeout-pic.txt" 2>&1 || true
+    /usr/bin/python3 "$RIG/monq.py" "info irq" > "$RUN/timeout-irq.txt" 2>&1 || true
   fi
   "$RIG/guest-running.sh" stop
   OUTCOME=timeout-killed
