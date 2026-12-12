@@ -725,6 +725,13 @@ else
       printf 'witness: no feed frame exists for this run, so the screen at the timeout is unrecorded\n'
     fi
     pkill -f 'read-hw-state.py.*close.txt' 2>/dev/null || true
+    # The debugger break-in, through the rig's kd client (plan/0012): the target's KD engine
+    # polls, the client's break packet makes it break and hold, and the context request
+    # follows so the log carries RIP and RSP for the stack read.
+    printf 'break\n' > "$RIG/cmd" 2>/dev/null || true
+    sleep 5
+    printf 'ctx\n' > "$RIG/cmd" 2>/dev/null || true
+    sleep 5
     # Halted or spinning, before the pause: every vCPU, twice.
     /usr/bin/python3 "$RIG/monq.py" "info registers -a" > "$RUN/timeout-registers-1.txt" 2>&1 || true
     sleep 3
