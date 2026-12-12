@@ -728,6 +728,10 @@ else
     # The debugger break-in, through the rig's kd client (plan/0012): the target's KD engine
     # polls, the client's break packet makes it break and hold, and the context request
     # follows so the log carries RIP and RSP for the stack read.
+    # hold-all keeps the client from reading this break as the kernel's boot breakpoint and
+    # stepping over it: without it, the target is released and the context is never taken
+    # (measured 2026-12-12, dbg10).
+    touch "$RIG/hold-all" 2>/dev/null || true
     printf 'break\n' > "$RIG/cmd" 2>/dev/null || true
     sleep 5
     printf 'ctx\n' > "$RIG/cmd" 2>/dev/null || true
@@ -751,6 +755,7 @@ else
     /usr/bin/python3 "$RIG/monq.py" "info registers -a" > "$RUN/timeout-registers-paused.txt" 2>&1 || true
     /usr/bin/python3 "$RIG/monq.py" "info pic" > "$RUN/timeout-pic.txt" 2>&1 || true
     /usr/bin/python3 "$RIG/monq.py" "info irq" > "$RUN/timeout-irq.txt" 2>&1 || true
+    rm -f "$RIG/hold-all" 2>/dev/null || true
   fi
   "$RIG/guest-running.sh" stop
   OUTCOME=timeout-killed
