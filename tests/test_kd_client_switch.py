@@ -107,7 +107,7 @@ def test_the_timeout_path_sends_the_break_through_the_link_when_the_switch_is_se
     else_at = src.index("else", branch)
     end = src.index("fi", else_at)
     kd_branch = src[branch:else_at]
-    assert "\\162\\162\\162\\162" in kd_branch, "the break is the four-hello packet"
+    assert "\\142\\142\\142\\142" in kd_branch, "the break is the four-hello packet"
     assert "KD_LINK_RUN" in kd_branch, "the break rides the relay's link"
     assert "printf 'break" not in kd_branch and "printf 'ctx" not in kd_branch, \
         "the kdc text commands stay in their own branch"
@@ -125,3 +125,24 @@ def test_the_kd_host_is_stopped_at_the_runs_end():
     assert 'pkill -f "$RIG/kdrun.sh"' in tail, "the kd host is this run's"
     assert 'pkill -f "$RIG/ptyrelay.py"' in tail, "the relay's socket and COM1 pair are this run's"
     assert "rm -f /tmp/com1" in tail, "the leftover link goes with them"
+
+
+def test_the_hang_capture_runs_inside_the_timeout_path():
+    """kd-cycle-03's -c dance raced the launcher's kd cleanup; the capture belongs to the
+    launcher's kd branch, between the break and the dump."""
+    src = EXPERIMENT.read_text()
+    marker = src.index("The debugger break-in, through whichever client the run uses")
+    branch = src.index('if [ "${KD_CLIENT:-}" = none ]; then', marker)
+    else_at = src.index("else", branch)
+    kd_branch = src[branch:else_at]
+    assert "kd-hang-capture.sh" in kd_branch, "the capture is the launcher's own act"
+    break_at = kd_branch.index("printf")
+    assert branch + break_at < src.index("dump-guest-memory", branch), \
+        "the capture runs before the launch stops the guest"
+
+    cap = (ROOT / "kd-hang-capture.sh").read_text()
+    assert "kdrun.sh" in cap, "the capture relaunches the host"
+    assert "q'" in cap or "; q" in cap, "the capture's script quits the debugger when done"
+    assert "KDOUT" in cap, "the capture's output lands in the run directory"
+    for cmd in ("!running -ti", "!stacks 2 ati2mtag", "!stacks 2 videoprt", "!dpcs", "!timer"):
+        assert cmd in cap, "%s belongs in the command set" % cmd

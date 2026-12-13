@@ -774,7 +774,12 @@ else
     # is the four-hello packet itself, written to the relay's link and forwarded to the
     # guest; kd.exe takes its own context at break, so the ctx step is that branch's only.
     if [ "${KD_CLIENT:-}" = none ]; then
-      printf '\162\162\162\162' > "${KD_LINK_RUN:-/tmp/com1}" 2>/dev/null || true
+      printf '\142\142\142\142' > "${KD_LINK_RUN:-/tmp/com1}" 2>/dev/null || true
+      # The kd command set's evidence, inside the break-to-dump window: the capture kills
+      # the attached (stalled) kd.exe, relaunches one kd.exe with the -c command script
+      # against the held target, and returns when its output is written.
+      KD_OUT="$RUN/kd-hang.txt" "$RIG/kd-hang-capture.sh" 2>/dev/null || true
+
     else
       touch "$RIG/hold-all" 2>/dev/null || true
       printf 'break\n' > "$RIG/cmd" 2>/dev/null || true
