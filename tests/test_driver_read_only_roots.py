@@ -7,6 +7,10 @@ to it as the thing to boot" and "a channel that is the golden"; run-driver.sh, t
 direct caller reaches first, refused neither, so the refusal moves one layer down and holds
 for every caller: a WORK or CHANNEL that shares the golden's or the channel's inode is
 refused before QEMU, whatever path spelling reaches it.
+
+The shared roots are gitignored and live only on hosts that materialized them, so the tests
+materialize them when absent and remove exactly what they created (the local host keeps its
+real multi-gigabyte images; the CI runner runs against one-byte stand-ins).
 """
 import os
 import subprocess
@@ -18,12 +22,31 @@ DRIVER = ROOT / "run-driver.sh"
 GOLDEN = ROOT / "work/goldens/os.qcow2"
 CHANNEL = ROOT / "work/channels/combined.img"
 
-BASE_ENV = {"PRINT_ONLY": "1"}
+
+class _SharedStandIn:
+    """Materialize a shared root if the host lacks it; remove only a created file."""
+
+    def __init__(self, *paths):
+        self._paths = paths
+        self._created = []
+
+    def __enter__(self):
+        for p in self._paths:
+            if not p.is_file():
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"read-only stand-in")
+                self._created.append(p)
+        return self
+
+    def __exit__(self, *exc):
+        for p in self._created:
+            p.unlink()
+        return False
 
 
 def _run_driver(work, channel):
     env = dict(os.environ)
-    env.update(BASE_ENV, WORK=str(work), CHANNEL=str(channel))
+    env.update({"PRINT_ONLY": "1", "WORK": str(work), "CHANNEL": str(channel)})
     return subprocess.run(["bash", str(DRIVER)], capture_output=True, text=True, env=env)
 
 
@@ -33,26 +56,43 @@ def test_the_refusal_names_read_only_shared_state():
     assert "work/goldens/os.qcow2" in src and "work/channels/combined.img" in src
 
 
-def test_the_driver_refuses_the_golden_as_the_working_disk():
-    p = _run_driver(GOLDEN, os.path.join(ROOT, "gpudrv.img"))
+def test_the_driver_refuses_the_golden_as_the_working_disk(tmp_path):
+    chan = tmp_path / "channel.img"
+    chan.write_bytes(b"")
+    with _SharedStandIn(GOLDEN):
+        p = _run_driver(GOLDEN, chan)
     assert p.returncode == 1, p.stdout + p.stderr
-    assert "read-only shared state" in p.stderr
+    assert "read-only shared state" in p.stderr, p.stdout + p.stderr
 
 
 def test_the_driver_refuses_the_channel_as_the_working_disk(tmp_path):
-    # The channel handed as the working disk, through a different path: the refusal is
-    # inode-based, so the run-directory copy (work/...) would pass and the shared original
-    # must not. A copy is a different inode and stays bootable.
-    real = ROOT / "work/channels/combined.img"
-    p = _run_driver(real, os.path.join(ROOT, "gpudrv.img"))
+    disk = tmp_path / "disk.img"
+    disk.write_bytes(b"")
+    with _SharedStandIn(CHANNEL):
+        p = _run_driver(CHANNEL, disk)
     assert p.returncode == 1, p.stdout + p.stderr
+    assert "read-only shared state" in p.stderr, p.stdout + p.stderr
 
 
-def test_the_driver_still_boots_a_private_copy():
+def test_the_driver_refuses_either_disk_handed_either_way(tmp_path):
+    """The guard covers WORK and CHANNEL symmetrically, so the golden refuses as the channel."""
+    disk = tmp_path / "disk.img"
+    disk.write_bytes(b"")
+    with _SharedStandIn(GOLDEN):
+        p = _run_driver(disk, GOLDEN)
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "read-only shared state" in p.stderr, p.stdout + p.stderr
+
+
+def test_the_driver_still_boots_a_private_copy(tmp_path):
     """A WORK and CHANNEL that are neither inode are untouched by the guard."""
     src = DRIVER.read_text()
-    loop = src.index("for shared in")
-    work_check = src.index("-ef", loop)
-    channel_check = src.index("-ef", work_check)
-    assert work_check < loop + 4000, "the guard covers WORK"
     assert 'for arg in "$WORK" "$CHANNEL"' in src, "the guard covers both disks"
+    disk = tmp_path / "disk.img"
+    disk.write_bytes(b"")
+    chan = tmp_path / "channel.img"
+    chan.write_bytes(b"")
+    p = _run_driver(disk, chan)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "read-only shared state" not in p.stderr
+    assert "qemu-argv:" in p.stdout
