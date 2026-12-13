@@ -57,6 +57,17 @@ def test_each_arms_check_is_grouped_to_its_own_kind():
         "the amdgpu arm's check is braced to its kind test"
 
 
+def test_the_amdgpu_run_directory_comes_from_the_run_line():
+    """capture-reference-boot announces its run as `run: <name>` on stdout; the launcher's
+    own `run directory:` line never reaches the caller (measured 2026-12-13, ce-03: three
+    amdgpu state guests powered off as intended and the runner read none of them)."""
+    src = RUNNER.read_text()
+    assert 'dir=$(grep -oE \'run directory: .*\' "$out"' not in src, \
+        "the broken extraction is gone"
+    assert "grep -oE 'run: \\S+' \"$out\"" in src, "the run name comes from the run line"
+    assert 'dir="work/runs/$(grep' in src, "the name resolves under work/runs"
+
+
 def test_the_runner_skips_judged_rows():
     src = RUNNER.read_text()
     assert "verdict.txt" in src, "a judged row is known by its verdict"
@@ -77,12 +88,14 @@ def test_the_judged_boot_carries_the_registered_witnesses():
 
 
 def test_a_dry_run_prints_the_rows_and_boots_nothing(tmp_path):
+    import os
     import subprocess
     order = tmp_path / "order.tsv"
     order.write_text(
         "ce-01-xp-killed\nce-02-amdgpu-clean\nce-03-xp-clean\nce-04-amdgpu-killed\n")
+    env = dict(os.environ, CE_EVIDENCE=str(tmp_path / "ev"))
     out = subprocess.run(["bash", str(RUNNER), str(order), "--dry-run"],
-                         cwd=ROOT, capture_output=True, text=True, timeout=120)
+                         cwd=ROOT, capture_output=True, text=True, timeout=120, env=env)
     assert out.returncode == 0, out.stderr[-400:]
     for tag in ("ce-01-xp-killed", "ce-02-amdgpu-clean", "ce-03-xp-clean", "ce-04-amdgpu-killed"):
         assert tag in out.stdout, "%s printed by the dry run" % tag

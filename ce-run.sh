@@ -69,7 +69,10 @@ state_guest() {  # state_guest <tag> <kind> <ending> <ev>: prints the state run 
         --name "$tag-state" --hold 300 --end quit > "$out" 2>&1 ;;
   esac
   [ "$kind" = xp ] && dir=$(ls -d work/runs/"$tag-state"-* 2>/dev/null | tail -1)
-  [ "$kind" = amdgpu ] && dir=$(grep -oE 'run directory: .*' "$out" | cut -d' ' -f3 | tail -1)
+  # capture-reference-boot announces the run as `run: <name>` (the launcher's own
+  # `run directory:` line never reaches this script's stdout), so the amdgpu branch
+  # derives the run directory from that line (measured 2026-12-13, ce-03).
+  [ "$kind" = amdgpu ] && dir="work/runs/$(grep -oE 'run: \S+' "$out" | tail -1 | cut -d' ' -f2)"
   printf '%s' "$dir"
 }
 
