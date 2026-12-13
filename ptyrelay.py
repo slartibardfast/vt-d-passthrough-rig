@@ -12,8 +12,10 @@ import select
 import socket
 import time
 
-SOCK = "/tmp/opencode/kd.sock"
-LINK = "/tmp/com1"
+# The launcher uses a per-run KD socket, so the relay reads the same variable the client does;
+# the fixed path stays the default for a hand-run session.
+SOCK = os.environ.get("KD_SOCK", "/tmp/opencode/kd.sock")
+LINK = os.environ.get("KD_LINK", "/tmp/com1")
 
 import termios
 master, slave = pty.openpty()

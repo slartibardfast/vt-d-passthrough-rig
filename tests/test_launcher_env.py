@@ -49,3 +49,9 @@ def test_a_closed_window_refuses_before_any_boot(tmp_path):
                        capture_output=True, text=True, env=env)
     assert p.returncode == 2, p.stdout + p.stderr
     assert "the hardware window is closed" in p.stderr
+
+
+def test_the_relay_follows_the_run_socket():
+    src = (ROOT / "ptyrelay.py").read_text()
+    assert 'os.environ.get("KD_SOCK"' in src, "the relay must read the per-run KD socket"
+    assert 'os.environ.get("KD_LINK"' in src
