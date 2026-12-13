@@ -93,8 +93,11 @@ for row in $(cat "$ORDER"); do
   for try in 1 2 3; do
     say "$row state guest try $try ($kind $ending) start"
     dir=$(state_guest "$row" "$kind" "$ending" "$ev")
-    if [ -n "$dir" ] && { [ "$kind" = xp ] && xp_ended_as_intended "$dir" "$ending" \
-        || [ "$kind" = amdgpu ] && amdgpu_ended_as_intended "$dir" "$ending"; }; then
+    # The braces group each arm's check to its own kind test: A && B || C && D parses as
+    # ((A && B) || C) && D, which would run the amdgpu check last on every xp row and read
+    # its verdict from a serial.log the xp run never has (measured 2026-12-13, ce-01).
+    if [ -n "$dir" ] && { { [ "$kind" = xp ] && xp_ended_as_intended "$dir" "$ending"; } \
+        || { [ "$kind" = amdgpu ] && amdgpu_ended_as_intended "$dir" "$ending"; }; }; then
       say "$row state guest ended as intended ($dir)"
       break
     fi

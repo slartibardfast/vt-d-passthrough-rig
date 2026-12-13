@@ -46,6 +46,17 @@ def test_a_state_guest_that_ends_otherwise_is_replaced():
     assert "replace" in src, "the replacement is recorded as such"
 
 
+def test_each_arms_check_is_grouped_to_its_own_kind():
+    """A && B || C && D parses as ((A && B) || C) && D: the amdgpu check would run last on
+    every xp row and read its verdict from a serial.log the xp run never has (measured
+    2026-12-13, ce-01: two healthy state guests were eaten that way)."""
+    src = RUNNER.read_text()
+    assert '{ [ "$kind" = xp ] && xp_ended_as_intended "$dir" "$ending"; }' in src, \
+        "the xp arm's check is braced to its kind test"
+    assert '{ [ "$kind" = amdgpu ] && amdgpu_ended_as_intended "$dir" "$ending"; }' in src, \
+        "the amdgpu arm's check is braced to its kind test"
+
+
 def test_the_runner_skips_judged_rows():
     src = RUNNER.read_text()
     assert "verdict.txt" in src, "a judged row is known by its verdict"
