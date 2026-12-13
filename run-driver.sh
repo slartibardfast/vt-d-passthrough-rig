@@ -48,6 +48,25 @@ for wrong in "$RIG/install-blank.raw" "$RIG/rollback/xp64-disk-good.raw"; do
   fi
 done
 
+# The golden and the channel are read-only shared state (call/0010): whatever boots through
+# this launcher is a private overlay and a run-directory copy of the channel, never the
+# shared originals. run-experiment.sh refuses a golden as the thing to boot and a channel
+# that is the golden; this refusal holds the same rule one layer down, for a direct caller.
+# The 2026-12-13 unplanned guest (a test ran this launcher without its dry-run flag) booted
+# the golden as its working disk and was killed; the images verified intact after, and this
+# guard is what catches it instead of luck. The test is inode-based (-ef), so every path
+# spelling and every alias of either shared original lands here.
+for shared in "$RIG/work/goldens/os.qcow2" "$RIG/work/channels/combined.img"; do
+  if [ -f "$shared" ]; then
+    for arg in "$WORK" "$CHANNEL"; do
+      if [ "$arg" -ef "$shared" ]; then
+        printf 'refusing read-only shared state as a boot disk: %s\n' "$arg" >&2
+        exit 1
+      fi
+    done
+  fi
+done
+
 # The installer CD is deliberately not attached. Boot order c is the first hard disk, and
 # the guest has to come up on its own installed Windows for the driver to bind.
 # ACCEL/CPU are parameterized for A/B work (defaults reproduce the October
@@ -92,6 +111,16 @@ QEMU=(qemu-system-x86_64
   -drive "file=$WORK,format=$FORMAT,cache=$CACHE,if=ide,index=0,media=disk"
   -drive "file=$CHANNEL,format=raw,if=ide,index=2,media=disk"
   -device "vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,x-vga=on")
+
+# The SMC access trace (plan/0012, approved 2026-12-13): when SMC_TRACE names a path, QEMU
+# records every write the guest makes to the card's VFIO regions into that file. The SMC
+# index and data pair read as writes at offsets 0x200 and 0x204 on BAR5 (VFIO region 5), so
+# the last index write names the register the driver was polling. Writes only: the SMC wait
+# loops poll the data port, so the read event would write a line per poll at the spin arm's
+# rate and flood the file.
+if [ -n "${SMC_TRACE:-}" ]; then
+  QEMU+=(-trace "enable=vfio_region_write,file=$SMC_TRACE")
+fi
 
 if [ -n "${PRINT_ONLY:-}" ]; then
   printf 'qemu-argv: %s\n' "${QEMU[*]}"

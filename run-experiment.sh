@@ -61,7 +61,7 @@ set -uo pipefail
 
 RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 GOLDEN="" CHANNEL="" NAME="" RUNS="$RIG/work/runs" TIMEOUT=600 PREPARE="" DRY="" TREE=""
-HOLD=240 NO_BOOTLOG="" DEST="" FORCE="" DISPLAY_DLL="" CLASS_BINDING="" CLASS_KEY="" DISPLAY_MODE="" DISPLAY_PACKAGE="" DISPLAY_INF="" DROP_PHANTOMS="" DISPLAY_OMIT="" KERNEL_DUMP="" GUEST_FILES="" OVERLAY_EDIT="" NO_DEBUG="" HOOK="" DUMP_MODE=""
+HOLD=240 NO_BOOTLOG="" DEST="" FORCE="" DISPLAY_DLL="" CLASS_BINDING="" CLASS_KEY="" DISPLAY_MODE="" DISPLAY_PACKAGE="" DISPLAY_INF="" DROP_PHANTOMS="" DISPLAY_OMIT="" KERNEL_DUMP="" GUEST_FILES="" OVERLAY_EDIT="" NO_DEBUG="" HOOK="" DUMP_MODE="" SMC_TRACE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -87,6 +87,7 @@ while [ $# -gt 0 ]; do
     --startup-hook) HOOK=${2:-}; shift 2;;
     --dump-mode) DUMP_MODE=${2:-}; shift 2;;
     --no-bootlog) NO_BOOTLOG=1; shift;;
+    --smc-trace) SMC_TRACE=1; shift;;
     --prepare-only) PREPARE=1; shift;;
     --overlay-edit) OVERLAY_EDIT=${2:-}; shift 2;;
     --dry-run) DRY=1; shift;;
@@ -599,16 +600,31 @@ fi
 # command's environment prefix: an earlier form put it inside, which dropped WORK, CHANNEL and the
 # sockets and launched the guest on the default channel (2026-12-11).
 intx_state before "$RUN/intx-before.json"
+
+# The SMC access trace (plan/0012, approved 2026-12-13). --smc-trace gives QEMU's
+# vfio_region_write trace a file inside the run directory; writes only, and the reason is
+# named where the argument is appended in run-driver.sh. The assignment always rides the
+# boot prefix, empty when the run was not asked to trace, so the boot command keeps one
+# shape and an empty value switches nothing on.
+SMC_TRACE_RUN=""
+if [ -n "${SMC_TRACE:-}" ]; then SMC_TRACE_RUN="$RUN/vfio-trace.log"; fi
+
 KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
   KDC_MODULES="$RUN/modules.txt" KDC_CATCHES="$COLLECTOR_CATCHES" \
   WORK="$OVERLAY" CHANNEL="$RUN_CHANNEL" FORMAT=qcow2 CACHE=writeback GLINET=none \
-  LOGDIR="$RUN" LOG="$RUN/driver-stage.log" "$RIG/start-boot-detached.sh" || {
+  LOGDIR="$RUN" LOG="$RUN/driver-stage.log" SMC_TRACE="$SMC_TRACE_RUN" "$RIG/start-boot-detached.sh" || {
     printf 'the launcher refused to start; the overlay and the channel copy stay for inspection\n' >&2
     if [ -n "$FEED_PID" ]; then kill "$FEED_PID" 2>/dev/null || true; fi
     if [ -n "$FEED_BROWSER" ]; then kill "$FEED_BROWSER" 2>/dev/null || true; fi
     exit 2; }
 
 amend "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "outcome=booting"
+
+if [ -n "$SMC_TRACE_RUN" ]; then
+  amend "smc_trace=attempted" "smc_trace_file=vfio-trace.log"
+else
+  amend "smc_trace=unattempted" "smc_trace_reason=the run was not asked to trace the SMC pair"
+fi
 
 # The card's registers, read while the guest holds. The instrument existed and nothing in this
 # loop called it, so the pair's first boot (2026-12-08) ran six hundred seconds and left one read
