@@ -114,3 +114,14 @@ def test_the_timeout_path_sends_the_break_through_the_link_when_the_switch_is_se
     kdc_branch = src[else_at:end]
     assert "hold-all" in kdc_branch and "printf 'break" in kdc_branch, \
         "the kdc branch keeps its measured shape"
+
+
+def test_the_kd_host_is_stopped_at_the_runs_end():
+    """A kd host outliving its run refuses the next launch (measured, kd-cycle-02); the
+    launcher stops its own relay and kd where it closes the run."""
+    src = EXPERIMENT.read_text()
+    tail_start = src.rindex("if [ \"${KD_CLIENT:-}\" = none ]; then")
+    tail = src[tail_start:]
+    assert 'pkill -f "$RIG/kdrun.sh"' in tail, "the kd host is this run's"
+    assert 'pkill -f "$RIG/ptyrelay.py"' in tail, "the relay's socket and COM1 pair are this run's"
+    assert "rm -f /tmp/com1" in tail, "the leftover link goes with them"

@@ -929,6 +929,14 @@ fi
 printf 'run directory: %s\n' "$RUN"
 printf 'outcome: %s\n' "$OUTCOME"
 
+# The kd host is this run's: the relay holds the run's socket and kd.exe holds its COM1,
+# so leaving either alive would refuse the next run's launch (measured, kd-cycle-02).
+if [ "${KD_CLIENT:-}" = none ]; then
+  pkill -f "$RIG/kdrun.sh" 2>/dev/null || true
+  pkill -f "$RIG/ptyrelay.py" 2>/dev/null || true
+  rm -f /tmp/com1
+fi
+
 # The run's own contract, derived from the evidence this boot left behind. It is a file rather than
 # a heredoc because every field in it is a claim, and a claim a test cannot call is a claim no later
 # session can re-derive. `pp_verdict.py`, the campaign's strict PowerPlay grader, refuses to answer
