@@ -660,9 +660,9 @@ while [ "$ELAPSED" -lt "$HOLD" ]; do
     fi
     break
   fi
-  # The mid-boot sample reads the host's counter only: a config-space read this close to the
-  # driver's start wedged the XP boot (2026-12-11), and the registration puts the config reads
-  # before the boot and at a timeout.
+  # The mid-boot sample reads the host's counter only, because the registration puts the config
+  # reads before the boot and at a timeout. The wedge first blamed on a mid-boot config read
+  # (2026-12-11) was the broken environment prefix (f934928, plan/0012), not the read.
   if [ "$ELAPSED" -eq 10 ]; then
     intx_state 10s "$RUN/intx-10s.json" --count-only
   fi

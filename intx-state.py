@@ -104,11 +104,12 @@ def main(argv):
     out = {"time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "device": a.device, "label": a.label}
     if a.count_only:
-        # A config-space read while the guest's display driver is mid-init wedged the XP boot on
-        # 2026-12-11 (the X1 rows and a no-predecessor diagnostic all missed the session window;
-        # the same boot on the pre-witness launcher passed). The mid-boot sample therefore reads
-        # only the host's counter, and the config space is read before the boot and at a timeout,
-        # as the registration says.
+        # The mid-boot sample reads only the host's counter, and the config space is read before
+        # the boot and at a timeout, as the registration says. The first reason given for this,
+        # that a mid-boot config read wedged the XP boot on 2026-12-11, was disproved: a count-only
+        # boot failed the same way, and the fault was the launcher's broken environment prefix
+        # (f934928, plan/0012). No mid-boot read has been shown to harm a boot. The rule stays
+        # because the registration fixed it, not because a read is known to wedge the guest.
         out["config"] = {"skipped": "count-only"}
     else:
         try:
