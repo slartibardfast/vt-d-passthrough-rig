@@ -129,6 +129,15 @@ done
 [ -n "$GOLDEN" ] && [ -n "$CHANNEL" ] && [ -n "$NAME" ] || {
   printf 'usage: run-experiment.sh --golden <qcow2> --channel <img> --name NAME [--timeout S] [--prepare-only] [--dry-run]\n' >&2
   exit 2; }
+
+# The hardware window is the machine-sharing contract, and a boot outside it is outside the
+# bounds. The row runners carry the same guard; this one is the launcher's, because a boot taken
+# from anywhere else has the same effect on a shared machine (2026-12-12, 10:57Z).
+NOW=$(date -u +%H%M)
+if [ "$NOW" -lt 1200 ] && [ "$NOW" -ge 615 ]; then
+  printf 'the hardware window is closed (06:15 to 12:00 UTC); no guest is started\n' >&2
+  exit 2
+fi
 # The guest check comes from guest-running.sh, which holds the rule and the reason for it:
 # a command-line match was measured catching shells that only mention the binary.
 if "$RIG/guest-running.sh" check >/dev/null; then
