@@ -36,7 +36,6 @@ KD_FLAGS=()
 case "${KD_B:-}" in
   1) KD_FLAGS+=("-b") ;;
 esac
-KD_ARGS="$KD_FLAGS"
 case "${KD_C:-}" in
   "") ;;
   *) KD_FLAGS+=(-c "$KD_C") ;;
