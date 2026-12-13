@@ -29,5 +29,12 @@ cd "$WINEPREFIX/drive_c"
 # kd-none boot's kd.exe never started). O_RDWR opens at once, and the held descriptor keeps
 # the FIFO writable for the operator's whole session, so commands land whenever they are
 # written and kd.exe reads them across the wire.
+# A KD_B=1 boot breaks in with the debugger's own -b during its initial communication: the
+# kd-none boots' kd.exe waited for the target's packet first and never left its reconnect
+# loop, so the debugger initiating is the next probe on the wire's same shape.
+KD_FLAGS=()
+case "${KD_B:-}" in
+  1) KD_FLAGS+=("-b") ;;
+esac
 exec 3<> "$KDIN"
-wine 'C:\dtw\kd.exe' -y "$KD_SYMBOL_PATH" -k 'com:port=\\.\COM1,baud=115200' <&3 > "$KDOUT" 2>&1
+wine 'C:\dtw\kd.exe' -y "$KD_SYMBOL_PATH" -k 'com:port=\\.\COM1,baud=115200' "${KD_FLAGS[@]}" <&3 > "$KDOUT" 2>&1

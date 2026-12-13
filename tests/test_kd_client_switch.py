@@ -74,6 +74,14 @@ def test_kdrun_opens_the_fifo_nonblocking():
     assert 'exec 3<> "$KDIN"' in src, "the FIFO is opened read-write, non-blocking"
 
 
+def test_kdrun_can_break_in_on_connect():
+    """KD_B=1 adds the debugger's own -b, which breaks the target during kd.exe's initial
+    communication — the debugger-side break that kd-none's first boots lacked."""
+    src = KDRUN.read_text()
+    assert '"$KD_B"' in src or "${KD_B:-}" in src, "the break-on-connect is env-gated"
+    assert '"-b"' in src, "the flag is kd.exe's plain -b"
+
+
 def test_the_launcher_starts_the_kd_host_on_the_run_socket():
     """With the switch set, the launcher starts the relay and the host before the guest."""
     src = EXPERIMENT.read_text()

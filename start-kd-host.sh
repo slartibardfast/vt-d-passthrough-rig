@@ -47,7 +47,8 @@ KDOUT=${KDOUT:-$LOGDIR/kd-out.log}
 
 # kd.exe connects when the guest exists; its handshake waits in the pty buffer until then
 # and is re-sent until acknowledged, so the host starts detached like the launcher does.
-setsid nohup env WINEPREFIX="$KDPREFIX" KDIN="$KDIN" KDOUT="$KDOUT" \
+# KD_B=1 rides through to kd.exe's own -b (break on connect).
+setsid nohup env WINEPREFIX="$KDPREFIX" KDIN="$KDIN" KDOUT="$KDOUT" KD_B="${KD_B:-}" \
   "$RIG/kdrun.sh" >"$LOGDIR/kdrun-detached.log" 2>&1 < /dev/null &
 printf 'kd pid %s\n' "$!"
 printf 'logs: %s/kd-relay.log %s/kdrun-detached.log %s\n' "$LOGDIR" "$LOGDIR" "$KDOUT"

@@ -617,7 +617,7 @@ KDIN_RUN="$RUN/kdin"
 KD_LINK_RUN="${KD_LINK:-/tmp/com1}"
 if [ "${KD_CLIENT:-}" = none ]; then
   KD_SOCK="$KD_SOCK" KD_LINK="$KD_LINK_RUN" KDIN="$KDIN_RUN" KDOUT="$RUN/kd-out.log" \
-    LOGDIR="$RUN" "$RIG/start-kd-host.sh" || {
+    KD_B="${KD_B:-}" LOGDIR="$RUN" "$RIG/start-kd-host.sh" || {
       printf 'the kd host refused to start; the run is abandoned before the boot\n' >&2
       exit 2; }
 fi
