@@ -42,12 +42,20 @@ if "$RIG/kdc-running.sh" check >/dev/null; then
   exit 2
 fi
 rm -f "$RIG/mon.sock"
-setsid nohup env KD_SOCK="${KD_SOCK:-/tmp/opencode/kd.sock}" KDC_LOG="${KDC_LOG:-$RIG/kdc-live.log}" \
-  KDC_MODULES="${KDC_MODULES:-$RIG/modules.txt}" \
-  KDC_CATCHES="${KDC_CATCHES:-$RIG/work/captor-catches.log}" \
-  python3 "$RIG/kdc.py" >"$LOGDIR/kdc-detached.log" 2>&1 < /dev/null &
-printf 'kdc pid %s\n' "$!"
-sleep 1
+# plan/0012's launch path: KD_CLIENT=none keeps kdc.py off the run's KD socket, so the
+# Wine-side kd.exe (through ptyrelay.py, started by start-kd-host.sh) owns it. The racing-
+# collector refusal above is unconditioned on purpose: another client on the socket races
+# this boot whichever client it serves.
+if [ "${KD_CLIENT:-kdc}" != none ]; then
+  setsid nohup env KD_SOCK="${KD_SOCK:-/tmp/opencode/kd.sock}" KDC_LOG="${KDC_LOG:-$RIG/kdc-live.log}" \
+    KDC_MODULES="${KDC_MODULES:-$RIG/modules.txt}" \
+    KDC_CATCHES="${KDC_CATCHES:-$RIG/work/captor-catches.log}" \
+    python3 "$RIG/kdc.py" >"$LOGDIR/kdc-detached.log" 2>&1 < /dev/null &
+  printf 'kdc pid %s\n' "$!"
+  sleep 1
+else
+  printf 'KD_CLIENT=none: no collector starts; the run KD socket stays free for the relay\n'
+fi
 setsid nohup env WORK="$DISK" KD_SOCK="${KD_SOCK:-/tmp/opencode/kd.sock}" \
   SEABIOS_LOG="${SEABIOS_LOG:-/tmp/opencode/seabios.log}" \
   "$RIG/run-driver.sh" >"$LOGDIR/run-driver-detached.log" 2>&1 < /dev/null &

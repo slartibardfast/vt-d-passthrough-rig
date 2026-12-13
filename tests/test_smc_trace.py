@@ -75,14 +75,16 @@ def test_the_launcher_passes_the_run_trace_through_the_prefix():
     """The run's trace file rides the boot prefix, named by the run directory, empty when off."""
     lines = EXPERIMENT.read_text().splitlines()
     prefix = max(i for i, l in enumerate(lines) if l.startswith('KD_SOCK="$KD_SOCK"'))
-    boot = next(i for i, l in enumerate(lines) if 'SMC_TRACE="$SMC_TRACE_RUN"' in l
-                and "start-boot-detached.sh" in l)
-    assert boot > prefix, "the trace rides the boot command's environment prefix"
+    boot = next(i for i, l in enumerate(lines)
+                if '"$RIG/start-boot-detached.sh"' in l and not l.lstrip().startswith("#"))
+    joined = "\n".join(lines[prefix:boot + 1])
+    assert 'SMC_TRACE="$SMC_TRACE_RUN"' in joined, "the trace assignment rides the boot prefix"
+    assert boot > prefix, "the boot command follows the prefix it opens"
     for l in lines[prefix:boot]:
         assert l.rstrip().endswith("\\"), "a prefix line must continue the prefix: %r" % l
-    head, sep, rest = lines[boot].partition('SMC_TRACE="$SMC_TRACE_RUN"')
-    assert sep, "the assignment is present on the boot line"
-    assert "$RIG/start-boot-detached.sh" in rest, "the assignment precedes its command"
+    trace_index = joined.index('SMC_TRACE="$SMC_TRACE_RUN"')
+    launcher_index = joined.index('"$RIG/start-boot-detached.sh"')
+    assert trace_index < launcher_index, "the assignment precedes its command"
     mapping = [l for l in lines if 'SMC_TRACE_RUN="$RUN/vfio-trace.log"' in l]
     assert mapping, "the trace file must be named inside the run directory"
 

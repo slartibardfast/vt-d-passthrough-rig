@@ -12,8 +12,10 @@ SOURCE = ROOT / "run-experiment.sh"
 
 
 def _boot_prefix(lines):
-    """The index of the `KD_SOCK=` line that opens the boot command's environment prefix."""
-    boot = next(i for i, l in enumerate(lines) if "start-boot-detached.sh" in l and "LOGDIR" in l)
+    """The index of the `KD_SOCK=` line that opens the boot command's environment prefix,
+    and the index of the line that closes it with the launcher call."""
+    boot = next(i for i, l in enumerate(lines)
+                if '"$RIG/start-boot-detached.sh"' in l and not l.lstrip().startswith("#"))
     prefix = max(i for i in range(boot) if lines[i].startswith('KD_SOCK="$KD_SOCK"'))
     return prefix, boot
 

@@ -61,7 +61,7 @@ set -uo pipefail
 
 RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 GOLDEN="" CHANNEL="" NAME="" RUNS="$RIG/work/runs" TIMEOUT=600 PREPARE="" DRY="" TREE=""
-HOLD=240 NO_BOOTLOG="" DEST="" FORCE="" DISPLAY_DLL="" CLASS_BINDING="" CLASS_KEY="" DISPLAY_MODE="" DISPLAY_PACKAGE="" DISPLAY_INF="" DROP_PHANTOMS="" DISPLAY_OMIT="" KERNEL_DUMP="" GUEST_FILES="" OVERLAY_EDIT="" NO_DEBUG="" HOOK="" DUMP_MODE="" SMC_TRACE=""
+HOLD=240 NO_BOOTLOG="" DEST="" FORCE="" DISPLAY_DLL="" CLASS_BINDING="" CLASS_KEY="" DISPLAY_MODE="" DISPLAY_PACKAGE="" DISPLAY_INF="" DROP_PHANTOMS="" DISPLAY_OMIT="" KERNEL_DUMP="" GUEST_FILES="" OVERLAY_EDIT="" NO_DEBUG="" HOOK="" DUMP_MODE="" SMC_TRACE="" KD_CLIENT=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -88,6 +88,7 @@ while [ $# -gt 0 ]; do
     --dump-mode) DUMP_MODE=${2:-}; shift 2;;
     --no-bootlog) NO_BOOTLOG=1; shift;;
     --smc-trace) SMC_TRACE=1; shift;;
+    --kd-none) KD_CLIENT=none; shift;;
     --prepare-only) PREPARE=1; shift;;
     --overlay-edit) OVERLAY_EDIT=${2:-}; shift 2;;
     --dry-run) DRY=1; shift;;
@@ -612,7 +613,8 @@ if [ -n "${SMC_TRACE:-}" ]; then SMC_TRACE_RUN="$RUN/vfio-trace.log"; fi
 KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
   KDC_MODULES="$RUN/modules.txt" KDC_CATCHES="$COLLECTOR_CATCHES" \
   WORK="$OVERLAY" CHANNEL="$RUN_CHANNEL" FORMAT=qcow2 CACHE=writeback GLINET=none \
-  LOGDIR="$RUN" LOG="$RUN/driver-stage.log" SMC_TRACE="$SMC_TRACE_RUN" "$RIG/start-boot-detached.sh" || {
+  LOGDIR="$RUN" LOG="$RUN/driver-stage.log" SMC_TRACE="$SMC_TRACE_RUN" KD_CLIENT="$KD_CLIENT" \
+  "$RIG/start-boot-detached.sh" || {
     printf 'the launcher refused to start; the overlay and the channel copy stay for inspection\n' >&2
     if [ -n "$FEED_PID" ]; then kill "$FEED_PID" 2>/dev/null || true; fi
     if [ -n "$FEED_BROWSER" ]; then kill "$FEED_BROWSER" 2>/dev/null || true; fi
@@ -752,17 +754,22 @@ else
       printf 'witness: no feed frame exists for this run, so the screen at the timeout is unrecorded\n'
     fi
     pkill -f 'read-hw-state.py.*close.txt' 2>/dev/null || true
-    # The debugger break-in, through the rig's kd client (plan/0012): the target's KD engine
-    # polls, the client's break packet makes it break and hold, and the context request
-    # follows so the log carries RIP and RSP for the stack read.
-    # hold-all keeps the client from reading this break as the kernel's boot breakpoint and
-    # stepping over it: without it, the target is released and the context is never taken
-    # (measured 2026-12-12, dbg10).
-    touch "$RIG/hold-all" 2>/dev/null || true
-    printf 'break\n' > "$RIG/cmd" 2>/dev/null || true
-    sleep 5
-    printf 'ctx\n' > "$RIG/cmd" 2>/dev/null || true
-    sleep 5
+    # The debugger break-in, through whichever client the run uses (plan/0012): the target's
+    # KD engine polls, the break packet makes it break and hold. Through kdc.py the packet
+    # rides the client's command file, and hold-all keeps the client from reading this break
+    # as the kernel's boot breakpoint and stepping over it (measured 2026-12-12, dbg10).
+    # Through the Wine-side host, the run's KD socket belongs to ptyrelay.py, and the break
+    # is the four-hello packet itself, written to the relay's link and forwarded to the
+    # guest; kd.exe takes its own context at break, so the ctx step is that branch's only.
+    if [ "${KD_CLIENT:-}" = none ]; then
+      printf '\162\162\162\162' > "${KD_LINK:-/tmp/com1}" 2>/dev/null || true
+    else
+      touch "$RIG/hold-all" 2>/dev/null || true
+      printf 'break\n' > "$RIG/cmd" 2>/dev/null || true
+      sleep 5
+      printf 'ctx\n' > "$RIG/cmd" 2>/dev/null || true
+      sleep 5
+    fi
     # Halted or spinning, before the pause: every vCPU, twice.
     /usr/bin/python3 "$RIG/monq.py" "info registers -a" > "$RUN/timeout-registers-1.txt" 2>&1 || true
     sleep 3

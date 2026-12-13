@@ -8,6 +8,13 @@ export LD_PRELOAD=$RIG/ttyshim.so
 KDIN=${KDIN:-/tmp/opencode/kdin}
 KDOUT=${KDOUT:-/tmp/opencode/kdout.log}
 
+# The symbol path (plan/0012's launch path): the public Microsoft server through a local
+# cache inside the prefix. The cache is created before wine runs; if the server no longer
+# serves this build's PDBs, the record says so and the kd command set falls back to raw
+# reads and the PnP-path breakpoint.
+KD_SYMBOL_PATH=${KD_SYMBOL_PATH:-srv*C:\\dtw\\symcache*https://msdl.microsoft.com/download/symbols}
+mkdir -p "$WINEPREFIX/drive_c/dtw/symcache"
+
 for drive in "$WINEPREFIX"/dosdevices/*:; do
   [ -L "$drive" ] || continue
   if [ "$(readlink -- "$drive")" = / ]; then
@@ -17,4 +24,4 @@ for drive in "$WINEPREFIX"/dosdevices/*:; do
 done
 
 cd "$WINEPREFIX/drive_c"
-wine 'C:\dtw\kd.exe' -k 'com:port=\\.\COM1,baud=115200' < "$KDIN" > "$KDOUT" 2>&1
+wine 'C:\dtw\kd.exe' -y "$KD_SYMBOL_PATH" -k 'com:port=\\.\COM1,baud=115200' < "$KDIN" > "$KDOUT" 2>&1
