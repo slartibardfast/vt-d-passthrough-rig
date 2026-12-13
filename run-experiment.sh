@@ -50,6 +50,8 @@
 # monitor (system_powerdown, an ACPI request, not a reset), and then waits for QEMU to exit
 # on its own so the writeback cache and the hive logs land clean. --no-bootlog skips the
 # loader flag; it exists for a synthetic image with no system volume, not for a real run.
+# --end quit ends the guest with the monitor `quit` instead: no ACPI request, the C-E
+# killed arm's ending (plan/0012), so the guest is killed at its session after the hold.
 #
 # --display-dll installs one user-mode DLL into the overlay's system32. The registry has named
 # `ati2dvag` as the display driver for every boot of this campaign, and the file has never been on the
@@ -61,7 +63,7 @@ set -uo pipefail
 
 RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 GOLDEN="" CHANNEL="" NAME="" RUNS="$RIG/work/runs" TIMEOUT=600 PREPARE="" DRY="" TREE=""
-HOLD=240 NO_BOOTLOG="" DEST="" FORCE="" DISPLAY_DLL="" CLASS_BINDING="" CLASS_KEY="" DISPLAY_MODE="" DISPLAY_PACKAGE="" DISPLAY_INF="" DROP_PHANTOMS="" DISPLAY_OMIT="" KERNEL_DUMP="" GUEST_FILES="" OVERLAY_EDIT="" NO_DEBUG="" HOOK="" DUMP_MODE="" SMC_TRACE="" KD_CLIENT=""
+HOLD=240 ENDING=powerdown NO_BOOTLOG="" DEST="" FORCE="" DISPLAY_DLL="" CLASS_BINDING="" CLASS_KEY="" DISPLAY_MODE="" DISPLAY_PACKAGE="" DISPLAY_INF="" DROP_PHANTOMS="" DISPLAY_OMIT="" KERNEL_DUMP="" GUEST_FILES="" OVERLAY_EDIT="" NO_DEBUG="" HOOK="" DUMP_MODE="" SMC_TRACE="" KD_CLIENT=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -71,6 +73,7 @@ while [ $# -gt 0 ]; do
     --runs) RUNS=${2:-}; shift 2;;
     --timeout) TIMEOUT=${2:-}; shift 2;;
     --hold) HOLD=${2:-}; shift 2;;
+    --end) ENDING=${2:-}; shift 2;;
     --dest) DEST=${2:-}; shift 2;;
     --force) FORCE=1; shift;;
     --display-dll) DISPLAY_DLL=${2:-}; shift 2;;
@@ -129,8 +132,13 @@ for need in qemu-img python3 realpath date; do
 done
 
 [ -n "$GOLDEN" ] && [ -n "$CHANNEL" ] && [ -n "$NAME" ] || {
-  printf 'usage: run-experiment.sh --golden <qcow2> --channel <img> --name NAME [--timeout S] [--prepare-only] [--dry-run]\n' >&2
+  printf 'usage: run-experiment.sh --golden <qcow2> --channel <img> --name NAME [--timeout S] [--end powerdown|quit] [--prepare-only] [--dry-run]\n' >&2
   exit 2; }
+
+case "$ENDING" in
+  powerdown|quit) ;;
+  *) printf 'unknown ending: %s (powerdown or quit)\n' "$ENDING" >&2; exit 2;;
+esac
 
 # The hardware window is the machine-sharing contract, and a boot outside it is outside the
 # bounds. The row runners carry the same guard; this one is the launcher's, because a boot taken
@@ -724,10 +732,19 @@ if [ -n "${DUMP_AT_HOLD:-}" ] && [ -S "$RIG/mon.sock" ]; then
   /usr/bin/python3 "$RIG/monq.py" "cont" >/dev/null 2>&1 || true
 fi
 if "$RIG/guest-running.sh" check >/dev/null; then
-  printf 'close: asking the machine to shut down through the monitor\n'
-  /usr/bin/python3 "$RIG/monq.py" system_powerdown >"$RUN/powerdown.out" 2>&1 || {
-    printf 'the monitor refused the close request; the timeout will end the run instead\n' >&2
-    cat "$RUN/powerdown.out" >&2; }
+  if [ "$ENDING" = quit ]; then
+    amend "end=quit"
+    printf 'close: ending the guest with the monitor quit, no ACPI request\n'
+    /usr/bin/python3 "$RIG/monq.py" quit >"$RUN/quit.out" 2>&1 || {
+      printf 'the monitor refused the quit; the timeout will end the run instead\n' >&2
+      cat "$RUN/quit.out" >&2; }
+  else
+    amend "end=powerdown"
+    printf 'close: asking the machine to shut down through the monitor\n'
+    /usr/bin/python3 "$RIG/monq.py" system_powerdown >"$RUN/powerdown.out" 2>&1 || {
+      printf 'the monitor refused the close request; the timeout will end the run instead\n' >&2
+      cat "$RUN/powerdown.out" >&2; }
+  fi
 fi
 
 # What the shutdown does to the pipe, read through the same connection once the request has been
