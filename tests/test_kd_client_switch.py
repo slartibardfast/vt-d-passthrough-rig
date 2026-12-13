@@ -1,9 +1,10 @@
 """The debug arm's launch path (plan/0012's launch-path task, work of 2026-12-13).
 
-Five checks, each visible in the scripts as text because the boot is the only other way to
-see them: the collector switch, the collector refusal that stays unconditioned, the relay
-helper the launcher drives, the symbol path kdrun.sh carries, and the timeout path's break
-dispatch to whichever client the run uses.
+The checks are visible in the scripts as text, because the boot is the only other way to see
+them: the collector switch, the collector refusal that stays unconditioned, the relay helper
+with its detached Wine-side host, the symbol path kdrun.sh carries, the launcher's kd-host
+hookup on the run's per-nonce socket, and the timeout path's break dispatch to whichever
+client the run uses.
 """
 from pathlib import Path
 
@@ -21,8 +22,7 @@ def test_the_boot_starts_the_collector_only_without_the_switch():
     assert guard in src, "the collector switch is missing"
     start = src.index(guard)
     end = src.index("fi", start)
-    block = src[start:end]
-    assert "kdc.py" in block, "the collector start belongs inside the guard"
+    assert "kdc.py" in src[start:end], "the collector start belongs inside the guard"
     assert 'printf \'KD_CLIENT=none' in src, "the run says when it leaves the socket free"
 
 
@@ -40,15 +40,25 @@ def test_the_relay_helper_names_the_run_socket_and_repoints_com1(tmp_path):
     src = RELAY.read_text()
     assert 'SOCK=${KD_SOCK:-/tmp/opencode/kd.sock}' in src, "the relay reads the run's socket"
     assert 'LINK=${KD_LINK:-/tmp/com1}' in src, "the link keeps its default"
-    assert 'dosdevices/com1' in src, "the helper repoints Wine's com1 at the relay's link"
-    assert 'ln -sfn' in src, "the mapping is a symlink, as the harness records"
+    assert 'dosdevices/com1' in src and 'ln -sfn' in src, \
+        "the helper repoints Wine's com1 at the relay's link"
     assert "kdc-running.sh" in src, "the helper refuses a collector for the same reason"
     assert "ptyrelay.py" in src, "the helper is the relay's launcher"
-    assert "ptyrelay" in src and "refus" in src, "a stale relay is refused before the boot"
+    assert "pgrep" in src and "$RIG/ptyrelay.py" in src, \
+        "a stale relay is refused before the boot (a changed pts breaks kd.exe mid-boot)"
     assert "mkfifo" in src and "KDIN" in src, "the command FIFO is created fresh"
 
 
-def test_kdrun_carries_a_symbol_path(tmp_path):
+def test_the_relay_helper_starts_the_host_detached():
+    """kd.exe owns the socket from before the guest; its INIT waits in the pty until then."""
+    src = RELAY.read_text()
+    assert "kdrun.sh" in src, "the helper starts the Wine-side host"
+    assert "nohup" in src, "the host runs detached, outside the caller's group"
+    assert "KDOUT" in src, "the kd log is the host's own artifact"
+    assert "KDIN" in src, "the host reads its commands through the fresh FIFO"
+
+
+def test_kdrun_carries_a_symbol_path():
     src = KDRUN.read_text()
     assert "https://msdl.microsoft.com/download/symbols" in src, "the public server is named"
     assert "-y" in src, "kd.exe takes the symbol path"
@@ -57,14 +67,28 @@ def test_kdrun_carries_a_symbol_path(tmp_path):
     assert "mkdir" in src, "the cache is created before wine runs"
 
 
+def test_the_launcher_starts_the_kd_host_on_the_run_socket():
+    """With the switch set, the launcher starts the relay and the host before the guest."""
+    src = EXPERIMENT.read_text()
+    idx = src.index('"$RIG/start-kd-host.sh"')
+    guard = src.rindex('if [ "${KD_CLIENT:-}" = none ]; then', 0, idx)
+    call = src[guard:src.index("fi", idx)]
+    assert 'KD_SOCK="$KD_SOCK"' in call, "the helper takes the run's per-nonce socket"
+    assert "$RUN" in call, "the relay's artifacts land in the run directory"
+    assert "KDIN" in call, "the host's command FIFO is the run's"
+
+
 def test_the_timeout_path_sends_the_break_through_the_link_when_the_switch_is_set():
     src = EXPERIMENT.read_text()
-    branch = 'if [ "${KD_CLIENT:-}" = none ]; then'
-    assert branch in src, "the timeout dispatch names the switch"
-    start = src.index(branch)
-    else_at = src.index("else", start)
-    ctx = src.index("printf 'ctx\\n'", start)
-    assert abs(start) < 10 ** 9 and start < else_at < ctx, \
-        "the kdc commands sit in the else branch"
-    bytes_line = next(l for l in src[start:].splitlines() if "\\162\\162\\162\\162" in l)
-    assert "KD_LINK" in bytes_line, "the break rides the relay's link"
+    marker = src.index("The debugger break-in, through whichever client the run uses")
+    branch = src.index('if [ "${KD_CLIENT:-}" = none ]; then', marker)
+    else_at = src.index("else", branch)
+    end = src.index("fi", else_at)
+    kd_branch = src[branch:else_at]
+    assert "\\162\\162\\162\\162" in kd_branch, "the break is the four-hello packet"
+    assert "KD_LINK_RUN" in kd_branch, "the break rides the relay's link"
+    assert "printf 'break" not in kd_branch and "printf 'ctx" not in kd_branch, \
+        "the kdc text commands stay in their own branch"
+    kdc_branch = src[else_at:end]
+    assert "hold-all" in kdc_branch and "printf 'break" in kdc_branch, \
+        "the kdc branch keeps its measured shape"

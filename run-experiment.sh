@@ -610,6 +610,18 @@ intx_state before "$RUN/intx-before.json"
 SMC_TRACE_RUN=""
 if [ -n "${SMC_TRACE:-}" ]; then SMC_TRACE_RUN="$RUN/vfio-trace.log"; fi
 
+# plan/0012's launch path, the Wine-side branch: with the switch, the relay owns the run's
+# KD socket from before the guest exists (a hand-started relay would hold a stale socket),
+# and start-kd-host.sh starts ptyrelay.py and kd.exe detached beside the launcher.
+KDIN_RUN="$RUN/kdin"
+KD_LINK_RUN="${KD_LINK:-/tmp/com1}"
+if [ "${KD_CLIENT:-}" = none ]; then
+  KD_SOCK="$KD_SOCK" KD_LINK="$KD_LINK_RUN" KDIN="$KDIN_RUN" KDOUT="$RUN/kd-out.log" \
+    LOGDIR="$RUN" "$RIG/start-kd-host.sh" || {
+      printf 'the kd host refused to start; the run is abandoned before the boot\n' >&2
+      exit 2; }
+fi
+
 KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
   KDC_MODULES="$RUN/modules.txt" KDC_CATCHES="$COLLECTOR_CATCHES" \
   WORK="$OVERLAY" CHANNEL="$RUN_CHANNEL" FORMAT=qcow2 CACHE=writeback GLINET=none \
@@ -762,7 +774,7 @@ else
     # is the four-hello packet itself, written to the relay's link and forwarded to the
     # guest; kd.exe takes its own context at break, so the ctx step is that branch's only.
     if [ "${KD_CLIENT:-}" = none ]; then
-      printf '\162\162\162\162' > "${KD_LINK:-/tmp/com1}" 2>/dev/null || true
+      printf '\162\162\162\162' > "${KD_LINK_RUN:-/tmp/com1}" 2>/dev/null || true
     else
       touch "$RIG/hold-all" 2>/dev/null || true
       printf 'break\n' > "$RIG/cmd" 2>/dev/null || true

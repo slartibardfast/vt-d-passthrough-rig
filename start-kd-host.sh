@@ -24,6 +24,11 @@ if pgrep -f "$RIG/ptyrelay.py" >/dev/null; then
   printf 'holds the old COM1 pair, and kd.exe would open a changed pts mid-boot)\n'
   exit 2
 fi
+if pgrep -f "$RIG/kdrun.sh" >/dev/null; then
+  printf 'a kd.exe host of an earlier session is running; stop it first (two hosts on one\n'
+  printf 'COM1 would both answer the target)\n'
+  exit 2
+fi
 
 rm -f "$LINK"
 setsid nohup env KD_SOCK="$SOCK" KD_LINK="$LINK" python3 "$RIG/ptyrelay.py" \
@@ -37,4 +42,12 @@ printf 'com1: %s -> %s\n' "$KDPREFIX/dosdevices/com1" "$(readlink "$KDPREFIX"/do
 rm -f "$KDIN"
 mkfifo "$KDIN"
 printf 'kdin fifo %s\n' "$KDIN"
-printf 'logs: %s/kd-relay.log\n' "$LOGDIR"
+KDIN=${KDIN:-/tmp/opencode/kdin}
+KDOUT=${KDOUT:-$LOGDIR/kd-out.log}
+
+# kd.exe connects when the guest exists; its handshake waits in the pty buffer until then
+# and is re-sent until acknowledged, so the host starts detached like the launcher does.
+setsid nohup env WINEPREFIX="$KDPREFIX" KDIN="$KDIN" KDOUT="$KDOUT" \
+  "$RIG/kdrun.sh" >"$LOGDIR/kdrun-detached.log" 2>&1 < /dev/null &
+printf 'kd pid %s\n' "$!"
+printf 'logs: %s/kd-relay.log %s/kdrun-detached.log %s\n' "$LOGDIR" "$LOGDIR" "$KDOUT"
