@@ -51,12 +51,22 @@ def test_the_usage_names_the_end_flag():
     assert "[--end powerdown|quit]" in src, "the usage line carries the flag"
 
 
-def test_a_dry_run_accepts_the_quit_ending():
+def _dry_fixtures(tmp_path):
     import subprocess
+    golden = tmp_path / "golden.qcow2"
+    subprocess.run(["qemu-img", "create", "-f", "qcow2", str(golden), "64M"],
+                   check=True, capture_output=True, timeout=60)
+    channel = tmp_path / "channel.img"
+    channel.write_text("")
+    return golden, channel
+
+
+def test_a_dry_run_accepts_the_quit_ending(tmp_path):
+    import subprocess
+    golden, channel = _dry_fixtures(tmp_path)
     out = subprocess.run(
         ["bash", str(EXPERIMENT),
-         "--golden", "work/goldens/os.qcow2",
-         "--channel", "work/channels/combined.img",
+         "--golden", str(golden), "--channel", str(channel),
          "--name", "end-quit-dryrun", "--hold", "10", "--end", "quit",
          "--dry-run"],
         cwd=ROOT, capture_output=True, text=True, timeout=120)
@@ -64,12 +74,12 @@ def test_a_dry_run_accepts_the_quit_ending():
     assert out.stdout.count("dry run") >= 1, out.stdout[-400:]
 
 
-def test_a_dry_run_refuses_an_unknown_ending():
+def test_a_dry_run_refuses_an_unknown_ending(tmp_path):
     import subprocess
+    golden, channel = _dry_fixtures(tmp_path)
     out = subprocess.run(
         ["bash", str(EXPERIMENT),
-         "--golden", "work/goldens/os.qcow2",
-         "--channel", "work/channels/combined.img",
+         "--golden", str(golden), "--channel", str(channel),
          "--name", "end-bogus-dryrun", "--hold", "10", "--end", "yolo",
          "--dry-run"],
         cwd=ROOT, capture_output=True, text=True, timeout=120)
