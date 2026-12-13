@@ -82,7 +82,8 @@ def test_the_runner_stops_at_the_window_edge():
 
 def test_the_judged_boot_carries_the_registered_witnesses():
     src = RUNNER.read_text()
-    assert "smc-sram" in src, "smc-sram before the judged boot"
+    assert "sudo -n /usr/bin/python3 hawaii_cfg_reset.py smc-sram" in src, \
+        "smc-sram reads the card as root (resource5 is root-only; measured 2026-12-13)"
     assert "smc-pc-after.py" in src, "the next launch's SMC counter after it"
     assert "intx-" in src, "the interrupt samples ride the row's evidence"
 

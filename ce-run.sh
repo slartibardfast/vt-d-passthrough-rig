@@ -110,8 +110,10 @@ for row in $(cat "$ORDER"); do
   done
   [ -n "$dir" ] || { say "$row stop: the state guest would not end as its arm intended"; break; }
 
-  # The judged boot, with the witnesses the registration names.
-  /usr/bin/python3 hawaii_cfg_reset.py smc-sram --smc-bytes 64 > "$ev/smc-sram-before.json" 2>&1 \
+  # The judged boot, with the witnesses the registration names. smc-sram reads the card's
+  # resource5, which is root-only, so it rides sudo -n (measured 2026-12-13, ce-04: the
+  # unprivileged call refused with PermissionError and the row carried the refusal).
+  sudo -n /usr/bin/python3 hawaii_cfg_reset.py smc-sram --smc-bytes 64 > "$ev/smc-sram-before.json" 2>&1 \
     || say "$row note: smc-sram refused; the row carries the refusal"
   say "$row judged boot start"
   ./run-experiment.sh --golden work/goldens/os.qcow2 --channel work/channels/combined.img \
