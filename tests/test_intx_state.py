@@ -77,3 +77,31 @@ def test_count_only_skips_the_config_read(tmp_path):
     d = json.loads(out.stdout)
     assert d["config"]["skipped"] == "count-only"
     assert d["intx"]["count"] == 7
+
+
+def test_the_pm_and_pcie_words(tmp_path):
+    b = bytearray(256)
+    b[0x04], b[0x05] = 0x06, 0x00
+    b[0x06], b[0x07] = 0x10, 0x00
+    b[0x34] = 0x40
+    b[0x40] = 0x01          # PM capability
+    b[0x41] = 0x50
+    b[0x44], b[0x45] = 0x03, 0x00   # PMCSR: D3hot
+    b[0x50] = 0x10          # PCIe capability
+    b[0x51] = 0x00
+    b[0x58], b[0x59] = 0x07, 0x00   # DevCtl
+    b[0x60], b[0x61] = 0x08, 0x00   # LnkCtl
+    b[0x62], b[0x63] = 0x11, 0x00   # LnkSta
+    dev = tmp_path / "sys/bus/pci/devices/0000:02:00.0"
+    dev.mkdir(parents=True)
+    (dev / "config").write_bytes(bytes(b))
+    irq = tmp_path / "interrupts"
+    irq.write_text("")
+    out = subprocess.run([sys.executable, str(SCRIPT), "--sysfs-root", str(tmp_path / "sys"),
+                          "--interrupts", str(irq)], capture_output=True, text=True)
+    d = json.loads(out.stdout)
+    assert d["config"]["pm"]["power_state"] == 3
+    assert d["config"]["pm"]["pmcsr"] == "0x0003"
+    assert d["config"]["pcie"]["devctl"] == "0x0007"
+    assert d["config"]["pcie"]["lnkctl"] == "0x0008"
+    assert d["config"]["pcie"]["lnksta"] == "0x0011"

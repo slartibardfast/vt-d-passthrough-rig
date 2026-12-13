@@ -43,17 +43,27 @@ def capabilities(b):
 
 def config_state(b):
     msi = {}
+    pm = {"present": False}
+    pcie = {"present": False}
     for cid, off in capabilities(b):
-        if cid == 0x05 and off + 4 <= len(b):
+        if cid == 0x05 and off + 4 <= len(b) and not msi:
             ctl = u16(b, off + 2)
             msi = {"cap_offset": off, "message_control": "0x%04x" % ctl,
                    "enable": bool(ctl & 0x0001)}
-            break
+        elif cid == 0x01 and off + 6 <= len(b):
+            csr = u16(b, off + 4)
+            pm = {"present": True, "cap_offset": off, "pmcsr": "0x%04x" % csr,
+                  "power_state": csr & 0x3}
+        elif cid == 0x10 and off + 0x14 <= len(b):
+            pcie = {"present": True, "cap_offset": off,
+                    "devctl": "0x%04x" % u16(b, off + 8),
+                    "lnkctl": "0x%04x" % u16(b, off + 0x10),
+                    "lnksta": "0x%04x" % u16(b, off + 0x12)}
     command = u16(b, 0x04)
     status = u16(b, 0x06)
     return {"command": "0x%04x" % command, "intx_disable": bool(command & 0x0400),
             "status": "0x%04x" % status, "interrupt_status": bool(status & 0x0008),
-            "msi": msi or {"present": False}}
+            "msi": msi or {"present": False}, "pm": pm, "pcie": pcie}
 
 
 def intx_count(device, path):
