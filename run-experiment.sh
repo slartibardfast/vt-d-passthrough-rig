@@ -133,7 +133,9 @@ done
 # The hardware window is the machine-sharing contract, and a boot outside it is outside the
 # bounds. The row runners carry the same guard; this one is the launcher's, because a boot taken
 # from anywhere else has the same effect on a shared machine (2026-12-12, 10:57Z).
-NOW=$(date -u +%H%M)
+# The clock is read from the machine; WINDOW_NOW exists so a test can exercise both sides of the
+# condition without waiting for the hour. Production never sets it.
+NOW=${WINDOW_NOW:-$(date -u +%H%M)}
 if [ "$NOW" -lt 1200 ] && [ "$NOW" -ge 615 ]; then
   printf 'the hardware window is closed (06:15 to 12:00 UTC); no guest is started\n' >&2
   exit 2

@@ -37,5 +37,15 @@ def test_the_pre_boot_witness_stands_outside_the_prefix():
 def test_the_launcher_refuses_a_start_outside_the_window():
     src = SOURCE.read_text()
     assert "the hardware window is closed (06:15 to 12:00 UTC)" in src
-    assert 'NOW=$(date -u +%H%M)' in src
+    assert 'NOW=${WINDOW_NOW:-$(date -u +%H%M)}' in src
     assert '[ "$NOW" -lt 1200 ] && [ "$NOW" -ge 615 ]' in src
+
+
+def test_a_closed_window_refuses_before_any_boot(tmp_path):
+    import os, subprocess
+    env = dict(os.environ)
+    env["WINDOW_NOW"] = "1030"
+    p = subprocess.run([str(SOURCE), "--golden", "x", "--channel", "y", "--name", "z"],
+                       capture_output=True, text=True, env=env)
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "the hardware window is closed" in p.stderr
