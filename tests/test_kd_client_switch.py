@@ -56,6 +56,13 @@ def test_the_relay_helper_starts_the_host_detached():
     assert "nohup" in src, "the host runs detached, outside the caller's group"
     assert "KDOUT" in src, "the kd log is the host's own artifact"
     assert "KDIN" in src, "the host reads its commands through the fresh FIFO"
+    assert "KD_B" in src, "the break-on-connect rides to the host"
+
+
+def test_kdrun_can_take_an_initial_command_string():
+    """The kd command set's commands ride kd.exe's -c; the measured shape of the proof boot."""
+    src = KDRUN.read_text()
+    assert "KD_C" in src and "-c \"$KD_C\"" in src, "the command string rides kd.exe's -c"
 
 
 def test_kdrun_carries_a_symbol_path():

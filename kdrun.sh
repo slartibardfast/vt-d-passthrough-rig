@@ -36,5 +36,10 @@ KD_FLAGS=()
 case "${KD_B:-}" in
   1) KD_FLAGS+=("-b") ;;
 esac
+KD_ARGS="$KD_FLAGS"
+case "${KD_C:-}" in
+  "") ;;
+  *) KD_FLAGS+=(-c "$KD_C") ;;
+esac
 exec 3<> "$KDIN"
 wine 'C:\dtw\kd.exe' -y "$KD_SYMBOL_PATH" -k 'com:port=\\.\COM1,baud=115200' "${KD_FLAGS[@]}" <&3 > "$KDOUT" 2>&1
