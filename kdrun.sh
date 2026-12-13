@@ -24,4 +24,10 @@ for drive in "$WINEPREFIX"/dosdevices/*:; do
 done
 
 cd "$WINEPREFIX/drive_c"
-wine 'C:\dtw\kd.exe' -y "$KD_SYMBOL_PATH" -k 'com:port=\\.\COM1,baud=115200' < "$KDIN" > "$KDOUT" 2>&1
+# The FIFO is opened read-write: a bare reader open blocks forever without a writer, and a
+# first writer open blocks the same way without the reader (measured 2026-12-13, the first
+# kd-none boot's kd.exe never started). O_RDWR opens at once, and the held descriptor keeps
+# the FIFO writable for the operator's whole session, so commands land whenever they are
+# written and kd.exe reads them across the wire.
+exec 3<> "$KDIN"
+wine 'C:\dtw\kd.exe' -y "$KD_SYMBOL_PATH" -k 'com:port=\\.\COM1,baud=115200' <&3 > "$KDOUT" 2>&1

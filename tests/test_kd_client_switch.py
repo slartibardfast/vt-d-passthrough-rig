@@ -67,6 +67,13 @@ def test_kdrun_carries_a_symbol_path():
     assert "mkdir" in src, "the cache is created before wine runs"
 
 
+def test_kdrun_opens_the_fifo_nonblocking():
+    """A reader open blocks forever without a writer, and a first writer open the same way;
+    O_RDWR opens at once and keeps the FIFO writable for the operator's whole session."""
+    src = KDRUN.read_text()
+    assert 'exec 3<> "$KDIN"' in src, "the FIFO is opened read-write, non-blocking"
+
+
 def test_the_launcher_starts_the_kd_host_on_the_run_socket():
     """With the switch set, the launcher starts the relay and the host before the guest."""
     src = EXPERIMENT.read_text()
