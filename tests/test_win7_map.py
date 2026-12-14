@@ -342,3 +342,21 @@ def test_powertune_tables_match_the_radeon_oracle(image):
     assert image[o:o + len(pro)] == pro
     o = off_of(secs, 0x337560)
     assert image[o:o + len(bon)] == bon
+
+
+def test_leakage_patch_sites(image, stagee):
+    """The [6696] assert is PhwCIslands_PatchWithVddcLeakage: ati2mtag's call
+    site (file 0xff8f6) carries the four argument strings; Win7's counterpart
+    function 0xb31780 walks the leakage table and asserts the same two laws at
+    cislands_hwmgr.c[0x1c3d] and [0x1c43] (our generation sits at 6696). The
+    delta is the table's population (the EVV path), not the patch function."""
+    win = stagee[0xFF896:0xFF900]                                  # the [6696] call block
+    assert bytes.fromhex("41b9281a0000") in win                    # r9d = 6696
+    for s in (b"PhwCIslands_PatchWithVddcLeakage", b"Voltage value looks like a Leakage ID"):
+        assert s in stagee                                         # the assert's own text
+    wsecs = sections(image)
+    o = off_of(wsecs, 0xB31780)
+    assert image[o:o + 23] == bytes.fromhex("48895c240848896c24104889742418574883ec30488b59")
+    body = image[o:o + 0x200]
+    assert bytes.fromhex("41b93d1c0000") in body                   # r9d = 0x1c3d
+    assert bytes.fromhex("41b9431c0000") in body                   # r9d = 0x1c43

@@ -234,3 +234,24 @@ contents are now cross-checked against a second, independent implementation.
 
 **Still open in this task:** the method-set installer's Win7 counterpart, the leakage-ID path
 (the `[6696]` counterpart), and the DPM clock/power state tables.
+
+## The `[6696]` site: the same function in both drivers; the gap is the table (2026-12-14, seventh pass)
+
+The assert our driver prints 42 times per boot is `PhwCIslands_PatchWithVddcLeakage` in
+`cislands_hwmgr.c[6696]`, asserting `*vddc < 0xff01` with `Voltage value looks like a Leakage ID
+but it's not patched` (call site file `0xff8f6`, its four argument strings resolved: function
+name, file, message, expression). Win7's counterpart is the **same function** at `0xb31780`:
+it walks the `(leakage_id, actualVddc)` table (`count` at `pInfo+0x5d4`, ids at `+0x5d6`, values
+at `+0x5e6`), replaces a matching voltage-ID field with the table's actual voltage (validating
+`< 2000`, `cislands_hwmgr.c[0x1c3d]`), and asserts the same `*vddc < 0xff01` law at `[0x1c43]` —
+the same source function, a later source line than our `[6696]`.
+
+**The gap is upstream of the patch.** Our driver has the patch function; what it lacks is the
+table's population — `PhwIceland_GetEVVVoltages` (the EVV parse, this file's earlier section),
+which our driver does not carry at all (zero EVV strings). Empty table, voltages that still look
+like leakage ids, 42 asserts per boot. So the `[6696]` delta is the EVV path port, which also
+carries the `[209]` payload's neighbour tables. The leakage-id item in this map now reads:
+function present in both, population absent in ours, fix named.
+
+**Still open in this task:** the method-set installer's Win7 counterpart and the DPM clock/power
+state tables.
