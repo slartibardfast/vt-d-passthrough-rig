@@ -1,0 +1,8 @@
+{
+  "description": "SMC family delta: admit our driver's Hawaii family tag at both upload guards. XP-idiomatic rationale (AGENTS.md principle): the family tag 0x78 is OUR device table's Hawaii value, derived from the DID the video port supplies in HwFindAdapter; the guards' upper bounds are data for our table, so the table's range becomes [0x14, 0x79). No Win7 bracket and no query bus are copied.",
+  "ops": [
+    {"op": "patch", "at": "0xFA70E", "bytes": "79", "note": "TF_PhwCIslands_UploadFirmware guard upper bound: cmp [rbx+8],0x28 -> 0x79"},
+    {"op": "patch", "at": "0xFEEC6", "bytes": "79", "note": "the second upload guard's upper bound (the record's dispatch site)"},
+    {"op": "pe-checksum"}
+  ]
+}

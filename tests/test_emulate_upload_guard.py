@@ -39,6 +39,19 @@ def image():
     return data
 
 
+
+
+CANDIDATE = os.path.abspath(os.path.join(
+    os.path.dirname(__file__), "..", "work", "candidates", "smc-family.sys"))
+
+
+@pytest.fixture(scope="function")
+def candidate_image():
+    if not os.path.exists(CANDIDATE):
+        pytest.skip("the smc-family candidate is not built; nothing is faked")
+    return open(CANDIDATE, "rb").read()
+
+
 @pytest.fixture(scope="function")
 def harness(image):
     h = emulate.Harness(image)
@@ -93,3 +106,29 @@ def test_family_0x78_accepted_once_the_bound_is_widened(harness):
     assert r["reason"] == "stopped_at"
     assert r["regs"]["RDX"] == 0xA32
     assert r["regs"]["RCX"] == emulate.SCRATCH_BASE
+
+
+GUARD2 = 0x10B105          # TF_PhwCIslands_UploadFirmware's guard (function 0x10B0A0)
+GUARD2_CALL = 0x10B122     # the upload call on the accept path (file 0xfa722)
+IMAGE_TABLE = 0x34BF0E     # the table the accept path hands the uploader
+
+
+def test_the_family_delta_admits_hawaii_at_our_own_guard(candidate_image):
+    """The XP-idiomatic SMC family delta (fixtures/graft/manifest-smc-family.json)
+    widens OUR upload guard's upper bound to admit our own family tag 0x78.
+    Emulated on the patched candidate: family 0x78 passes the second guard and
+    reaches the upload call with the image table pointer, where the base's
+    function asserts instead."""
+    h = emulate.Harness(candidate_image)
+    h.bind_imports()
+    addr = emulate.SCRATCH_BASE
+    h.write_bytes(addr, bytes(0x420))
+    h.write_bytes(addr + 8, (0x78).to_bytes(4, "little"))       # our family tag
+    h.write_bytes(addr + 0x3FC, (0xA5A5).to_bytes(4, "little")) # the upload argument
+    import unicorn.x86_const as xc
+    h.uc.reg_write(xc.UC_X86_REG_RBX, addr)                     # enter at the guard
+    h.uc.reg_write(xc.UC_X86_REG_RDI, addr)
+    r = h.call_function(GUARD2, stop_at=(GUARD2_CALL,))
+    assert r["reason"] == "stopped_at", r
+    assert r["regs"]["RDX"] == IMAGE_TABLE
+    assert r["regs"]["R8"] == 0xA5A5
