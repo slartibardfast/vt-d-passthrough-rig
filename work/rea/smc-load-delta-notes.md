@@ -331,3 +331,25 @@ sampling through `0x210`/`0x214` does not collide with the driver's observed acc
 **For the guard:** pair 2 (`0x210` index, `0x214` data) is therefore the safe read pair. The
 thresholds are the plan's: stop the load at 90 C, abort at 95 C, abort when the fan duty does not
 rise past 80 C, abort above the VBIOS `MaximumPowerDeliveryLimit` (which must not exceed 300 W).
+
+## The first load-time read failed, and why: the site was one step too late (2026-12-14)
+
+Witness boot `q1-witness-1-20261214T180906Z`, channel `smc-witness.img` (candidate `a604c8aa…`, int3
+at file `0xfa727` = the caller's return after `CALL 0x12bb30`). The break fired
+(`STATE CHANGE 0x3030 ... HOLDING`), the host read SMC SRAM through the clock-on instrument, and the
+image **did not equal the ucode** (`63e3ac07…`, first `0x1FDEC` bytes differ).
+
+The cause is in the uploader, not the card: the `0x90` upload-enable bit is cleared **inside**
+`CIslands_UploadSMCFirmware`, immediately before it returns. Once that bit clears, the firmware can
+begin fetching, so a break at the caller's return is already after the start. Reading there can only
+ever see a rewritten image - the same reason a post-run read cannot serve.
+
+**The correct site** is the `MOV EDX, 0x90` that follows the copy loop and precedes the latch clear:
+`VA 0x12bc1e` = **file `0x11b21e`** (`BA 90 00 00 00`). At that instruction every dword has been
+written and the latch is still set, so the firmware is still held. The clear follows at `VA 0x12bc39`
+(file `0x11b239`): read `0x90`, clear bit 0, write it back.
+
+`manifest-smc-load-witness.json` now patches `0x11b21e`; candidate `smc-load-witness.sys` is
+`ccd2c84f…` with exactly two bytes changed (`0x150` checksum, `0x11b21e`). The site's test derives
+the loop exit, the read call's target (`0xE8358`) and the write call after the clear
+(`0xE83B0`) from the candidate itself, so a carried address cannot slip back in.

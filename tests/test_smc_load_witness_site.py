@@ -1,33 +1,36 @@
 """The load-time witness site (plan/0012#the-smc-load-boots).
 
-Q1's load identity can only be read at one moment: the uploader's return, before the
-firmware starts writing its own SRAM. The site is derived from the driver, not guessed:
+The load identity can only be read while the firmware is still held: the uploader copies every
+dword through the `0x81` port with the `0x90` upload-enable bit set, and only clears that bit
+*after* the loop. A break at the caller's return is too late - the first witness boot proved it
+by reading a rewritten image - so the site is inside `CIslands_UploadSMCFirmware`, at the
+`MOV EDX, 0x90` that follows the copy loop and precedes the latch clear.
 
-  - the accept path calls CIslands_UploadSMCFirmware (VA 0x12bb30) from VA 0x10b122, which is
-    file 0xfa722 in this packed image (the .text delta is pinned by the guard's own patched
-    immediate: VA 0x10b10e is file 0xfa70e, so file = VA - 0x10a00);
-  - the instruction at file 0xfa727 is `MOV EAX, 1` - the accept path taken, the uploader
-    returned;
-  - the witness manifest patches that byte with int3 and nothing else.
+Derived from the driver, not carried:
 
-A wrong address here spends a card session and, worse, reads the wrong instruction. The
-orphan `manifest-upload-int3.json` at file 0xfe9b4 is not this site: that offset lies in an
-unrelated function, which is why this test derives the site instead of trusting a carried
-number.
+  - the copy loop ends in a `JNZ` back to its head;
+  - the next instruction is `MOV EDX, 0x90` (BA 90 00 00 00), then a call to PHM_ReadRegister;
+  - the following block reads that value, clears bit 0 and writes it back through
+    PHM_WriteRegister - which is the latch clear, the moment the firmware is released.
+
+Exactly one such site may exist. The packed `.text` maps by `file = VA - 0x10a00` (pinned by the
+guard's own patched immediate and by the guard's call site).
 """
 import json
 import os
+
+import pytest
 
 RIG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CANDIDATE = os.path.join(RIG, "work", "candidates", "smc-load.sys")
 MANIFEST = os.path.join(RIG, "fixtures", "graft", "manifest-smc-load-witness.json")
 
-GUARD_CALL_FILE = 0xFA722          # E8 rel32, call CIslands_UploadSMCFirmware
-RETURN_FILE = 0xFA727              # MOV EAX,1, reached only when the uploader accepted
+TEXT_DELTA = 0x10A00
 UPLOADER_VA = 0x12BB30
-CALL_RETURN_VA = 0x10B127
-
-import pytest
+READ_ACCESSOR_VA = 0x0E8358
+WRITE_ACCESSOR_VA = 0x0E83B0
+LATCH_REG = 0x90
+COPY_REG = 0x81
 
 
 def blob():
@@ -36,22 +39,51 @@ def blob():
     return open(CANDIDATE, "rb").read()
 
 
-def test_the_call_at_the_witness_site_targets_the_uploader():
-    b = blob()
-    assert b[GUARD_CALL_FILE] == 0xE8, "the site must hold a rel32 call"
-    rel = int.from_bytes(b[GUARD_CALL_FILE + 1:GUARD_CALL_FILE + 5], "little", signed=True)
-    assert (CALL_RETURN_VA + rel) & 0xFFFFFFFFFFFFFFFF == UPLOADER_VA
-    assert RETURN_FILE + 0x10A00 == CALL_RETURN_VA, "the .text delta must stay pinned"
+def sites(b):
+    """Every `(VA, file)` where MOV EDX,0x90 follows a JNZ, i.e. a latch read after a loop."""
+    found = []
+    needle = b"\xba" + LATCH_REG.to_bytes(4, "little")
+    start = 0
+    while True:
+        i = b.find(needle, start)
+        if i < 0:
+            break
+        va = i + TEXT_DELTA
+        # the loop-exit jump sits within a few bytes before, and the read call within a few after
+        before = b[max(0, i - 4):i]
+        after = b[i + 5:i + 16]
+        if len(before) >= 2 and before[-2] == 0x75 and b"\xe8" in after:
+            found.append((va, i))
+        start = i + 1
+    return found
 
 
-def test_the_return_is_the_accept_path_instruction():
+def test_exactly_one_latch_read_follows_the_copy_loop():
     b = blob()
-    assert b[RETURN_FILE:RETURN_FILE + 5] == b"\xb8\x01\x00\x00\x00", "expected MOV EAX,1"
-    assert RETURN_FILE + 0x10A00 == CALL_RETURN_VA
+    found = [s for s in sites(b) if s[0] > UPLOADER_VA]
+    assert len(found) == 1, "expected one post-loop latch read, got %r" % (found,)
+    va, _ = found[0]
+    assert va == 0x12BC1E, hex(va)
+
+
+def test_the_site_precedes_the_latch_clear():
+    """The instruction after the site calls the read accessor; the clear follows a few bytes on."""
+    b = blob()
+    va, f = [s for s in sites(b) if s[0] > UPLOADER_VA][0]
+    after = b[f + 5:f + 45]
+    # mov rcx, rsi ; call PHM_ReadRegister ; mov edx,0x90 ; mov rcx,rsi ; and eax,~1 ; mov r8d,eax ; call
+    assert after[0:3] == b"\x48\x8b\xce", after.hex(" ")
+    rel = int.from_bytes(after[4:8], "little", signed=True)
+    assert (va + 13 + rel) & 0xFFFFFFFFFFFFFFFF == READ_ACCESSOR_VA
+    clear = after.find(b"\xba" + LATCH_REG.to_bytes(4, "little"))
+    assert clear > 0, "the latch clear must follow the site"
+    call = after.find(b"\xe8", clear)
+    rel2 = int.from_bytes(after[call + 1:call + 5], "little", signed=True)
+    assert (va + 5 + call + 5 + rel2) & 0xFFFFFFFFFFFFFFFF == WRITE_ACCESSOR_VA
 
 
 def test_the_witness_manifest_patches_that_byte_and_nothing_else():
     ops = json.load(open(MANIFEST))["ops"]
     patches = [o for o in ops if o["op"] == "patch"]
-    assert [(o["at"], o["bytes"]) for o in patches] == [(RETURN_FILE, "cc")]
+    assert [(o["at"], o["bytes"]) for o in patches] == [(0x11B21E, "cc")]
     assert any(o["op"] == "pe-checksum" for o in ops)

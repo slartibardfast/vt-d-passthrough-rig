@@ -1,0 +1,19 @@
+{
+ "delta_id": "smc-load-witness",
+ "base_size": 8525824,
+ "base_sha256": "dc8d2651475a6b3c9c0c0b5845725df1facf9d51c727bfbd42091a70e0179d09",
+ "output_sha256": "ccd2c84f1f55b4074becf89b9f10ee7026b719a620ada4fc3c1582f392f4c0c6",
+ "deployable": true,
+ "diff_mode": "within",
+ "changed_ranges": [
+  [
+   "0x150",
+   "0x151"
+  ],
+  [
+   "0x11b21e",
+   "0x11b21f"
+  ]
+ ],
+ "donors": {}
+}

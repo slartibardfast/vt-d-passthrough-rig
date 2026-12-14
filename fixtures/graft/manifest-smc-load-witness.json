@@ -1,1 +1,12 @@
-{"ops": [{"op": "patch", "at": 1025831, "bytes": "cc"}, {"op": "pe-checksum"}]}
+{
+ "ops": [
+  {
+   "op": "patch",
+   "at": 1159710,
+   "bytes": "cc"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}
