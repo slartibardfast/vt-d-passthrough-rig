@@ -188,9 +188,16 @@ Records: `plan/0011-amdgpu-vm-path/research/reset-gate/` in the project reposito
 ## Limits and open items
 
 - One card, one board, one host. Bonaire and other Hawaii boards are untested.
-- Windows XP x64 with Catalyst is untested. If its driver never starts SMC firmware, step 5 reaches ROM and the protocol falls to S3.
+- Windows XP x64 with Catalyst **does** start SMC firmware: three completed guest boots on
+  2026-12-14 (`q1-smc-load-3/4/5`) each read `smc_firmware=True` with the PC moving in SRAM
+  (0x20574-class), so the firmware-running branch of step 4 is the branch our card takes and
+  S3 is never reached on that path. The image those boots carried is not yet witnessed at the
+  uploader's return, which is the load-time check below.
 - What corrupted the BARs is unknown. The check after QEMU exits (step 10) is in place to catch a recurrence.
-- SMC image integrity before smc-start is unchecked. The planned check reads SRAM from 0x20000 and compares it with `hawaii_smc.bin`.
+- SMC image integrity before smc-start is unchecked. The check is planned at the uploader's
+  return (file `0xfa727`, VA `0x10b127` after `CALL 0x12bb30`), where SRAM 0x20000 must equal
+  `hawaii_smc.bin` byte for byte; a post-run read cannot serve, because a running firmware
+  rewrites its own SRAM.
 - Whole-GPU scope (X5), bus reset as a recovery rung, and BACO are parked. The PX strap reading set reopens BACO as a candidate.
 - “Identical state” covers the 70 tracked registers only.
 - The upstream note to QEMU/VFIO maintainers is parked.
