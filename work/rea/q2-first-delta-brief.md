@@ -30,11 +30,31 @@ Two pieces, and neither exists in our image:
    (`0x12A7E3`) instead of the assert path. `graft.py`'s `add-section` carries the stub; a 5-byte
    entry patch redirects the function to it.
 
-## Why it is not cut yet
+## Cut and gated (2026-12-14)
 
-The stub can be written and *executed* without an assembler - unicorn is the harness's tool, so the
-stub's bytes are testable against a fake hwmgr before they are ever grafted. The missing input is
-the table's contents: cutting the stub before the radeon `ci_pt_defaults` Hawaii values are
-extracted would put a pointer to a guessed table into the driver, which is the transposition this
-project forbids. So the order is: extract the oracle values, pin them, write and emulate the stub,
-then the manifest, then `emulation-gate.py`.
+The oracle values are radeon's `defaults_hawaii_xt` / `defaults_hawaii_pro` (ci_dpm.c), and the
+struct is 80 bytes - the 0x50 stride the Win7 tables use. The stub is built by `powertune_stub.py`
+and **executed in unicorn before it is grafted** (8 tests: both Hawaii pairs get their tables, the
+`0x67B9/0x67BE` pair keeps our existing table, another CI DID takes the original path untouched).
+The slot is the five-byte `sub eax,0x6640` at `0x12A74F`, replaced by a far `jmp`; the stub reads
+EAX (already the DID), and for a non-Hawaii DID performs the displaced subtraction and jumps to the
+original chain at `0x12A754`.
+
+`graft-check` gained a declared-`output_size` path, because `add-section` had no checker at all
+(two tests). The delta:
+
+```
+PASS ci-did-switch: 8526336 bytes, sha256 6ec119f5…, behavioral changes range-bound
+emulation-gate: guard-reject ok, guard-accept ok, smc-copy ok, PASS
+```
+
+**Function-level check (2026-12-14):** `tests/test_powertune_select_emulated.py` runs
+`FUN_0012a73c` itself on the patched candidate: with our DID `0x67B0`, control reaches the label
+after the select with the Hawaii XT table stored (verified by its `0xB0000` gradient) and the assert
+printer never called; with a control DID it performs the displaced `sub eax,0x6640` and lands on the
+original chain head. The task's check is met.
+
+**Two defects the emulation caught, both in the stub itself:** the table reference is RIP-relative
+(a `mov rax,imm64` would not be relocated in a section with no `.reloc` entry), and the stub must be
+built at the section's *preferred* VA (`image base + RVA`), not the RVA alone - the first attempt
+jumped 0x10000 short and unicorn faulted on the unmapped read.

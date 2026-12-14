@@ -3,7 +3,7 @@
  "base_size": 8525824,
  "base_sha256": "dc8d2651475a6b3c9c0c0b5845725df1facf9d51c727bfbd42091a70e0179d09",
  "output_size": 8526336,
- "output_sha256": "6ec119f52a16895032a643c51fbe6df4a44a9e7d317297532eff418d17bce308",
+ "output_sha256": "c7bc0f5537cd69ca333f9c3d8842cde13c4d41a2f5d8d157cca69dc9df9fc6a7",
  "deployable": true,
  "changed_ranges": [
   [
@@ -49,8 +49,8 @@
  ],
  "donors": {
   "donor-ptstub.bin": {
-   "size": 292,
-   "sha256": "960631990ed2fe67cb9be2933d6cd946cc308382eb513a4fd48433dbba6f1f57"
+   "size": 288,
+   "sha256": "eb782ab99436205ffeb41284f6dfe3440f9680c76aaa5396adf66c610b42539a"
   }
  }
 }

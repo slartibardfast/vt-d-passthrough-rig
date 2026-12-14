@@ -100,7 +100,11 @@ def build(base_va, resume=ORIG_RESUME, after=AFTER_SELECT):
     lea_table("xt", HAWAII_XT)
     lea_table("pro", HAWAII_PRO)
     blocks["bon"] = len(code)
-    code.extend(b"\x48\xb8" + struct.pack("<Q", EXISTING_BONAIRE_TABLE))  # mov rax, imm64
+    # lea rax,[rip+disp32] to the existing table: a RIP-relative reference survives relocation,
+    # while a mov rax,imm64 in a section with no .reloc entry would not.
+    pos = len(code)
+    code.extend(b"\x48\x8d\x05\x00\x00\x00\x00")
+    fix.append((pos + 3, "rel32", EXISTING_BONAIRE_TABLE))
     code.extend(b"\x52\x48\x8b\x51\x48\x48\x89\x82\xc8\x15\x00\x00\x5a")
     jpos = len(code)
     code.extend(b"\xe9\x00\x00\x00\x00")

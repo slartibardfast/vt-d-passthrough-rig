@@ -5,14 +5,14 @@
   {
    "op": "patch",
    "at": "0x119d4f",
-   "bytes": "e9ac187500"
+   "bytes": "e9ac187600"
   },
   {
    "op": "add-section",
    "name": ".ptstub",
    "donor": "donor-ptstub.bin",
    "donor_at": 0,
-   "size": 292
+   "size": 288
   },
   {
    "op": "pe-checksum"
