@@ -127,12 +127,31 @@ SMC upload. "The donor SMC never lands in SRAM" is therefore not a failure of th
 blob was never SMC ucode. The firmware Win7 actually loads for CIK is the Iceland SRAM image
 `DAT_00d7f280`, copied wholesale (0x20000 bytes) when its family bracket accepts.
 
-**The lead this opens (the Q1 design):** the two drivers' guards differ because their
-`hwmgr->chip_family` values differ. ati2mtag builds `chip_family = 0x78` (the device-table
-family) and its CI guards accept `[0x14, 0x28)`; atikmdag builds the iceland_smumgr expectation
-(`< 0x14`) from its own enum. The divergence to map next — in
-`#the-x64-miniport-powerplay-path-mapped-with-its-divergences` — is where each driver *writes*
-`hwmgr+8`. If ati2mtag copied the internal family the way atikmdag does, its own CI guards would
-still reject (`< 0x14` is outside `[0x14, 0x28)`), so the port is either atikmdag's family
-handling transplanted whole, or ati2mtag's guards and builder changed together. That decision
-belongs to the SMC-load delta task, informed by this map.
+## The registration layer's data source, and the transplant's free set (2026-12-14, third pass)
+
+**The second upload caller, `0xa77ec`, is a wrapper:** upload (`0xa6e0c`) must return 1, then
+`0xa779c` must return 1, then `0xa74ec` runs.
+
+**`0xa74ec` is the CAC-enabled reload variant.** It reads four driver settings named
+`PP_IcelandCacInfo1`..`4` (through the registry-getter `FUN_00b1998c`); from `CacInfo1+2` it
+takes `ulTOCHiAddress`/`ulTOCLoAddress`, and from `CacInfo3+4` a second pair — if both pairs are
+nonzero it writes the same task program (ids 10, 3, 4, 5, 6, 7, 8, …) into the TOC region those
+addresses name, then requests the load. So the task-program buffer is **TOC memory whose address
+comes from driver settings**, not a fixed structure. If the CAC info is absent the function
+returns early with `SmuIceland_RequestSMULoadFW…skipped` printed.
+
+**The transplant's free set, banked.** `sessions/identical-bodies-stageE-win7x64.json` holds the
+**353 stageE functions whose body bytes are byte-identical to a Win7 x64 function** (left image
+`stageE…8a77818c`, right `win7-x64-atikmdag…119c8549`, joined by body hash through
+`tools/body_match.py`). Each pair names both VAs and the body hash. The method-set installer's
+function (`0x11c484` in stageE, containing the known installer site `0x11c532`) is **not** in
+that set — the family handling is exactly where the two libraries diverge, which is the
+divergence map's subject.
+
+**Map items this pass closed:** the registration layer's context and data source (task program +
+TOC from `PP_IcelandCacInfo`), the byte-exact transplant set. Still open: the method-set
+installer's Win7 counterpart, the EVV parse, the clock/power/powertune tables, and the completion
+marker. The chip-family constructor hunt belongs to the divergence-map task
+(`#the-x64-miniport-powerplay-path-mapped-with-its-divergences`); the immediate-store scan found
+no `0x78` immediate written to `+8` in either driver — the value arrives by register from the
+device-table record, so the hunt follows the record read, not an immediate.
