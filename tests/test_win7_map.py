@@ -458,3 +458,20 @@ def test_pp_tables_initialize_chain(stagee):
     for k, tgt in chain.items():
         rel = struct.unpack_from("<i", stagee, o + k + 1)[0]
         assert 0xE823C + k + 5 + rel == tgt, hex(k)
+
+
+def test_pp_table_parsers_read_these_offsets(stagee):
+    """The parsers of PP_Tables_Initialize read the PowerPlay table at fixed
+    offsets: 0xe6358 the platform-caps bytes (+0x19..+0x1e) and the +0x2a
+    sub-table; 0xe6dfc the powertune/thermal fields (+0x42,+0x46,+0x4a,+0x4e
+    pointer table,+0x50,+0x54,+0x56) into hwmgr+0x238..+0x256; 0xe6678 the
+    version dispatch; 0xe7dd8 the entry-count offsets (+0x13,+0x2c). The call
+    chain is pinned by the PP_Tables_Initialize test."""
+    secs = sections(stagee)
+    body = stagee[off_of(secs, 0xE6DFC):off_of(secs, 0xE6DFC) + 0x60]
+    assert body[:8] == bytes.fromhex("48535556574883ec")
+    # the gate: cmp word [rdx+0x13], 0x58 - the table's +0x13 field
+    assert bytes.fromhex("66837a1358") in body
+    # the powertune field reads and their hwmgr stores, byte-exact
+    for pair in ("8b4242", "89813802", "8b4246", "89813c02", "0fb74254", "6689814c02"):
+        assert bytes.fromhex(pair) in body, pair

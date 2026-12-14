@@ -59,3 +59,27 @@ walk our 14.4 driver runs: it copies the table from the BIOS (`FUN_000d5314`), s
 pinned byte-exact (call offsets in the test). The state and clock arrays are read by one of these
 parsers; naming which one and reading its field offsets is the next decompile, and it will give
 the decode the same authority the parser has in the driver.
+
+## The parser map, read against the ROM (2026-12-14, fourth pass)
+
+The parsers of `PP_Tables_Initialize` named and their table reads identified:
+
+| parser | reads (table-relative) | into |
+|---|---|---|
+| `0xe6358` | `+0x19..+0x1e` (platform caps bytes), the `+0x2a` sub-table (`+1,+2,+4,+6,+8,+0xa,+0xc`) | caps/feature words on the hwmgr |
+| `0xe6dfc` | gate `u16+0x13 > 0x57`; `+0x42`, `+0x46`, `+0x4a`, `+0x4e` (pointer sub-table via `0xe6ce0`), `+0x50`, `+0x54`, `+0x56` | `hwmgr+0x238`, `+0x23c`, `+0x240`, `+0x244`, `+0x248`, `+0x24c`, `+0x256` (powertune/thermal fields) |
+| `0xe6678` | version dispatch on table id 4: `byte+2==1` & `u16+0 >= 0x59` → `0xe64d4`; `byte+2==2` & `>= 0x5c` → `0xe65a4` | the two table-version parsers |
+| `0xe7dd8` | gate `u16+0x13 > 0x2d`, offset `+0x2c`, entry count at `offset+0xa` | entry counting (`0xe6758`) |
+
+**Read against the ROM's PowerPlay table at `0xA582`:** `u16+0x13 = 0x58` — past both gates
+(`0x2d` and `0x57`), which confirms the parser offsets land where the table expects them;
+caps bytes at `+0x19..+0x1e` = `12 00 00 02 00 3c`; `+0x4e` = `0x132`, `+0x54` = `0x32`;
+`+0x2c` = `0xc4`, and the sub-table there begins `16 00 f0 49 02 00 …` (22 entries, a 150,000
+value). The powertune `+0x42/+0x46/+0x4a/+0x50/+0x56` fields read zero on this table — the
+Hawaii numbers live in the profiling/powertune constants, not these legacy fields, consistent
+with the table being a version-6 CI-era table.
+
+Still open: the **state and clock arrays** — the parser that walks them is among `0xe5ef0`,
+`0xe71a0` and the `0xe6758`/`0xe6fc0` pair, and the `+0x2c` sub-table (`0x16` entries) is the
+current best candidate for the state array. The next pass reads those two parsers and follows
+the stride the driver uses.
