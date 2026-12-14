@@ -104,7 +104,14 @@ def verify(base_path, manifest_path, expectation_path, notes_path=None,
         raise CheckError(f"graft rejected: {error}")
 
     if len(output) != len(base):
-        raise CheckError("graft changed the image size")
+        # `add-section` is a real builder capability, so a growth is checkable - but only when the
+        # expectation declares the size it should land at. An undeclared growth stays refused.
+        declared = expectation.get("output_size")
+        if declared is None:
+            raise CheckError("graft changed the image size")
+        if expect_int(declared, "output_size") != len(output):
+            raise CheckError("graft's output size %d does not match the declared %s"
+                             % (len(output), declared))
     if sha256(output) != expectation["output_sha256"]:
         raise CheckError(
             f"output digest mismatch: expected {expectation['output_sha256']}, "

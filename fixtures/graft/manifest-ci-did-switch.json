@@ -1,0 +1,21 @@
+{
+ "delta_id": "ci-did-switch",
+ "route": "our powertune select gains the Hawaii DID case; stub in the new section, five-byte slot at 0x12A74F; tables are radeon's ci_pt_defaults values",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0x119d4f",
+   "bytes": "e9ac187500"
+  },
+  {
+   "op": "add-section",
+   "name": ".ptstub",
+   "donor": "donor-ptstub.bin",
+   "donor_at": 0,
+   "size": 292
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}
