@@ -288,3 +288,26 @@ tables" (Tests C to G) have no static x64 counterpart in this driver; the work e
 runtime TOC write.
 
 That closes the map's last item.
+
+## The device-match table, and the record that carries the family (2026-12-14, divergence hunt, 14.4 only)
+
+Win7 carries **two** device tables, and the earlier passes conflated them in naming:
+
+- the **family table** at `.data 0x3048f0` (pinned earlier): `{u32 family 0x78; u32 did;
+  u32 flags; u32 val; u64 cfg ptr; u64 tile ptr}` — the family/did/val descriptor a PowerPlay
+  path reads once it knows the ASIC;
+- the **device-match table** at `.data 0x300630` (0x20-byte records, `-1` terminator): its
+  records hold the DID at `+4` and a subsystem class at `+8`, and the matcher indexes it.
+
+`FUN_00089218` (the matcher): walks `DAT_00300634` (record 0's DID), matches the adapter's DID
+and, when the caller passes a subsystem, the record's `+8`; among equal-DID records it prefers
+the one whose `+0xc` value is largest (`uVar13` tracks the maximum, `uVar8` the chosen index).
+On a match it writes:
+- `adapter+0xe0 = record base` (`&DAT_00300630 + idx*0x20`);
+- `adapter+6 = record's DID` (int);
+- `adapter+10` and `adapter+0xc` = the record's `+0xc` field.
+
+The record pointer at `adapter+0xe0` is what a later init reads to carry the family value into
+`hwmgr+8`; the hunt continues from `adapter+0xe0`. The `0x6640`-switch function our driver carries
+(`FUN_0012b13c`) is the same match/select layer on the 14.4 XP side — the divergence to compare is
+in what each lineage's record carries and where the family lands, inside 14.4 only.
