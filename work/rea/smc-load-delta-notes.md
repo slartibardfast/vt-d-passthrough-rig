@@ -310,3 +310,24 @@ attempts lacked. That is a card session and it waits behind the sensor guard, pe
 
 The runtime half of the pair question is unaffected and stands: the guest writes only BAR5
 `0x200`/`0x204`, so a guard sampling through `0x210`/`0x214` cannot collide with it.
+
+## The pair, settled at the layer that matters (2026-12-14)
+
+The callback's name is not needed to answer the pair question, because there is exactly one
+transport: `PHM_ReadRegister`/`PHM_WriteRegister` each delegate to PECI, and PECI has a single
+indirect call site (`VA 0xd4d83`, `CALL qword ptr [RAX+0xf8]`). One callback serves every site,
+so the pair is one value for all of them; the registered BAR5 trace fixes that value at
+**pair 0** (`0x200` index, `0x204` data).
+
+The enumeration is generated, not hand-copied: `work/rea/smc-pair-sites.tsv` lists all 99 call
+sites of the two accessors (19 read-only, 19 write-only, 61 both), each with `pair 0`. It is
+re-derivable from the caller lists of `0xe8358`/`0xe83b0` on the ingested stage image.
+
+**Scope, stated so it does not overclaim:** this covers the driver's register-access API. A direct
+MMIO site outside that API is not excluded by the enumeration; for runtime what stands is the trace,
+which records the guest writing only `0x200`/`0x204` on a normal boot. Between the two, a guard
+sampling through `0x210`/`0x214` does not collide with the driver's observed access path.
+
+**For the guard:** pair 2 (`0x210` index, `0x214` data) is therefore the safe read pair. The
+thresholds are the plan's: stop the load at 90 C, abort at 95 C, abort when the fan duty does not
+rise past 80 C, abort above the VBIOS `MaximumPowerDeliveryLimit` (which must not exceed 300 W).
