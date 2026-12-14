@@ -88,3 +88,27 @@ dependency ladder, and the id-keyed EVV lookup may be a different consumer entir
 That is a bar question rather than a research question: the delta can be cut as "the table is filled
 from the driver's own dependency arrays" (validated against the ROM's dependency tables), or it can
 wait on a decode of the VBIOS command handler. No manifest is cut until one is chosen.
+
+## Resolved: the dependency tables name the ids, the CAC column is the ladder (2026-12-14)
+
+The VDDC dependency tables (PowerPlay `+54` sclk, `+58` vddc-on-mclk) decode as
+`{usClockLow, ucClockHigh, usVoltage}` and their voltage field is not millivolts:
+
+```
+sclk      968, 0xFF02, 0xFF03, 0xFF04, 0xFF05, 0xFF06, 0xFF07, 0xFF08
+vddc_mclk 968, 0xFF02 ... 0xFF08
+```
+
+The lowest state is a literal `968`; every other state is an **EVV id**. And 968 is exactly the CAC
+leakage table's first column, whose next entries are 1062, 1068, 1100, 1156, 1200, 1250, 1287 - the
+ladder those ids name. `tests/test_evv_dependency_ids.py` binds all three: the ids the dependency
+tables use, the CAC column, and the fill stub's keys `0xFF01..0xFF08`.
+
+So the EVV voltages for this ROM **are** the CAC ladder, and our driver already receives them: the
+table `PhwCIslands_PatchWithVddcLeakage` reads is that same id-keyed table. Win7's runtime
+command-0x50 conversion is a path our driver does not have (it patches from the table instead), so it
+is not the source of truth for this port.
+
+**Overlap disclosed:** `#the-evv-delta` and `#the-leakage-id-delta` are one table in this driver.
+The manifest that fills it is the leakage delta's (`leakage-id.sys`); the EVV task's distinct content
+is the *values*, which this binding test proves against the ROM's own dependency tables.
