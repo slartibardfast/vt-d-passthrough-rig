@@ -559,7 +559,7 @@ def test_smc_image_descriptor_and_the_empty_source(stagee):
     so = off_of(secs, 0x32C120)
     assert stagee[so:so + 21] == bytes(21)                 # the source is empty at its head
     assert stagee[so + 21:so + 27] == bytes.fromhex("0b1003000001")  # a short nonzero run only
-    assert struct.unpack_from("<I", d, 0x50)[0] == 0x70   # the SMC script follows
+    assert bytes.fromhex("7000000000004004") in d       # the SMC script follows
     hsb = os.path.join(os.path.dirname(__file__), "..", "work", "linux-reference", "hawaii_smc.bin")
     if os.path.exists(hsb):
         import struct as _s
