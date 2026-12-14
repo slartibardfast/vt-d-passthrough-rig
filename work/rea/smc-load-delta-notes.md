@@ -169,3 +169,25 @@ firmware: full-hash equality, or a running state plus an 8 KiB code run equal to
 **What this does not yet say:** one boot is one boot. The hang is intermittent, and the task's own
 bar asks for **three consecutive LOADED boots** and a debug-arm boot showing the driver-global
 event signaled. Boots four and five follow; the debug-arm boot after them.
+
+## Three consecutive LOADED boots, and a discipline note (2026-12-14)
+
+The bar's boots, all on channel `smc-load-3.img` (candidate `dc8d2651…`):
+
+| run | outcome | session | desktop | judge |
+|---|---|---|---|---|
+| `q1-smc-load-3-20261214T160209Z` | measured-shutdown | yes | yes | LOADED |
+| `q1-smc-load-4-20261214T161346Z` | measured-shutdown | yes | yes | LOADED |
+| `q1-smc-load-5-20261214T162650Z` | measured-shutdown | yes | not recorded | LOADED |
+
+Every one: `fw=True`, PC samples moving in SRAM, `FIRMWARE_FLAGS = 0x1`, no `[2660]`, the familiar
+baseline census. **No hang in three boots** where the wrong-fill candidates hung twice.
+
+**Discipline note, third occurrence:** L ran suite/gate/re-derivations **while a guest was up**
+(twice during boots, once beside the first suite run). The rig shares the KD socket, the mount
+point and the running-guest precondition, so a boot and a check are mutually exclusive; the
+failures this produced were contamination, and each was re-run clean with the guest down
+(`test_iteration_loop` re-derivations: 0 failed; suite: 903 passed; gate: 240 ok, 0 HAZARD/DRIFT).
+From here a boot and a check never overlap.
+
+**Still open for Q1's task bar:** one debug-arm boot showing the driver-global event signaled.
