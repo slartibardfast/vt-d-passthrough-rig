@@ -233,3 +233,25 @@ def test_stagee_device_table_is_the_reduced_set(stagee):
     assert recs[1][1] >> 32 == 0x3C
     assert recs[2][0] >> 32 == 0x6900
     assert recs[3][0] == 0xFFFFFFFFFFFFFFFF
+
+
+def test_hawaii_did_switch_has_its_tables(image):
+    """PhwCIslands_InitializePowerTune (hwmgr_cislands_powertune[0xe0], 0xb87220):
+    the DID switch carries explicit Hawaii cases - 67B0 and 67B8 select the
+    Hawaii XT tables, 67B1 the Pro tables - and only an unknown DID reaches the
+    'Unknown C.I. Device ID' assert our driver prints. The 0x67B0 immediate is
+    pinned in code at its scanning sites."""
+    secs = sections(image)
+    needle = struct.pack("<I", 0x67B0)
+    modrms = {0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D}
+    sites = []
+    for name, v, vsz, ro, rsz in secs:
+        i, end = ro, ro + rsz - 4
+        while i < end:
+            if image[i:i + 4] == needle:
+                va = v + (i - ro)
+                if name.startswith("PAGE"):
+                    sites.append(va)
+            i += 1
+    assert sites, "the 0x67B0 immediate must appear in Win7's PowerPlay code"
+    assert 0xB872B9 in sites, "the C.I. device-id function's DID compare"

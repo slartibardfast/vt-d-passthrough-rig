@@ -159,5 +159,28 @@ family field by register, so the constructor hunt follows the table walk from th
 switch (ati2mtag `0x119d2c`-region function; its not-found tail `neg; sbb; add eax,2` sits
 beside it). That hunt, with the record read, is the divergence map's opening move.
 
+## The `[209]` site's source: the Hawaii DID switch and its tables (2026-12-14, fourth pass)
+
+Win7's `PhwCIslands_InitializePowerTune…` (`hwmgr_cislands_powertune[0xe0]`, `0xb87220`) is the
+function our driver's `cislands_powertune.c[209]` assert belongs to — the SAME source file name.
+Its DID switch carries explicit Hawaii cases:
+
+| DID | powertune table |
+|---|---|
+| `0x67B0` (290X), `0x67B8` | `DAT_003374c0` (Hawaii XT) |
+| `0x67B1` (290), `0x67BA` | `DAT_00337510` (Hawaii Pro) |
+| `0x67B9`, `0x67BE` | `DAT_00337560` |
+| anything else | assert `Unknown C.I. Device ID`, then `DAT_00337560` |
+
+The `0x67B0` immediate appears in Win7's PowerPlay code at `0xb31b2a`, `0xb33d8f`, `0xb33e42`
+and `0xb872b9` (the C.I. compare itself). **Our driver's copy of this switch has no Hawaii
+cases** — its only `0x67B0` occurrence in the whole image is the device-table data, and its DID
+switch is the `0x6640` Kaveri/SI one in `FUN_0012b13c`. So the `[209]` delta's source is now
+named: port this switch and these three tables from `0xb87220`, and `[209]` cannot fire for
+`0x67B0`/`0x67B1`. A further correction: plan/0004's x64 offset table puts a "device-ID switch"
+at `0x119D4F`; in this binary that address is inside `LM64_GetFanSpeedInfo`, not a DID switch —
+the switch the notes describe does not exist in the x64 miniport in that form.
+
 **Still open in this task:** the method-set installer's Win7 counterpart, the EVV parse, the
-clock/power/powertune tables, and the completion marker.
+three powertune tables' contents (`DAT_003374c0`, `DAT_00337510`, `DAT_00337560`) and the
+clock/power state tables, and the completion marker.
