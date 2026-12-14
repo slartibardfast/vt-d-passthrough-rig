@@ -112,9 +112,27 @@ arguments `0x250`, `0x251`, then `0x254` with `0x5fe` — "Request SMU Load uCod
 the answer byte. The SMC is started by a message after the copy, not by an inline clock/jump
 sequence.
 
-**What this means for the Q1 port.** The dispatch byte widened a family guard in a module Win7
-never runs for Hawaii. The Win7 shape is: write the task program, copy the image into SRAM
-through the aperture, then request the load by message. Our delta should follow that shape with
-the repacked donor standing in for `DAT_00d7f280` — and the emulation harness can pin the whole
-sequence offline once `SMCBus` models the `0x80`-system registers (`MISC_CNTL`,
-`RESET_CNTL`/`CLOCK_CNTL` releases) and the message registers `0x250`/`0x251`/`0x254`.
+## The donor blob is unreferenced data in its own driver (2026-12-14, xref scan)
+
+The donor's x64 slot (`0xDAB0AB`, VA `0xe142ab`, PAGE) has **no references**: no rip-relative lea
+in any section, no pointer slot anywhere in the image, and nothing within a ±0x40 window. The
+whole binary carries **zero "Hawaii"/"hawaii" strings** — the 14.4 smumgr set is Iceland, Tonga
+and Bermuda, and Hawaii runs under the Iceland module. The donor blob shares no content with
+Linux `hawaii_smc.bin` (130,796 bytes, a different format) nor with the Iceland SRAM image.
+
+Reading: the donor blob is **register-table data** (its head `1c 78 03 00 01 38 63 d6…` is
+dword register-pair entries, and the descriptor redirect reads its `{count; entries}` tail at
+`0xEC7D`) — the thing the peer's graft consumed was the **descriptor/accessor path**, not an
+SMC upload. "The donor SMC never lands in SRAM" is therefore not a failure of the graft: the
+blob was never SMC ucode. The firmware Win7 actually loads for CIK is the Iceland SRAM image
+`DAT_00d7f280`, copied wholesale (0x20000 bytes) when its family bracket accepts.
+
+**The lead this opens (the Q1 design):** the two drivers' guards differ because their
+`hwmgr->chip_family` values differ. ati2mtag builds `chip_family = 0x78` (the device-table
+family) and its CI guards accept `[0x14, 0x28)`; atikmdag builds the iceland_smumgr expectation
+(`< 0x14`) from its own enum. The divergence to map next — in
+`#the-x64-miniport-powerplay-path-mapped-with-its-divergences` — is where each driver *writes*
+`hwmgr+8`. If ati2mtag copied the internal family the way atikmdag does, its own CI guards would
+still reject (`< 0x14` is outside `[0x14, 0x28)`), so the port is either atikmdag's family
+handling transplanted whole, or ati2mtag's guards and builder changed together. That decision
+belongs to the SMC-load delta task, informed by this map.

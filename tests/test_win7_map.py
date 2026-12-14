@@ -152,3 +152,41 @@ def test_iceland_image_head(image):
     secs = sections(image)
     o = off_of(secs, 0xD7F280)
     assert image[o:o + 16] == bytes.fromhex("010000000000000000000200a0390100")
+
+
+def test_donor_blob_is_unreferenced_in_its_own_driver(image):
+    """The donor's x64 slot has no lea reference in any section, no pointer
+    slot, and nothing within +-0x40: it is data the accessor reads (the
+    descriptor path), not an SMC image the driver uploads."""
+    donor_head = bytes.fromhex("1c780300013863d6")     # the committed donor's head
+    off = image.find(donor_head)
+    assert off != -1
+    secs = sections(image)
+    sva = None
+    for name, v, vsz, ro, rsz in secs:
+        if ro <= off < ro + rsz:
+            sva = v + (off - ro)
+            break
+    assert sva is not None
+    modrms = {0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D}
+    refs = 0
+    for name, v, vsz, ro, rsz in secs:
+        i, end = ro, ro + rsz - 7
+        while i < end:
+            if image[i] in (0x48, 0x4C) and image[i + 1] == 0x8D and image[i + 2] in modrms:
+                disp = struct.unpack_from("<i", image, i + 3)[0]
+                t = v + (i - ro) + 7 + disp
+                for _n, sv, svsz, sro, srsz in secs:
+                    if sv <= t < sv + srsz:
+                        fo = sro + (t - sv)
+                        if off - 0x40 <= fo <= off + 0x40:
+                            refs += 1
+                        break
+            i += 1
+    assert refs == 0
+    assert image.find(struct.pack("<Q", sva)) == -1    # no pointer slot
+
+
+def test_no_hawaii_module_in_the_win7_driver(image):
+    assert b"Hawaii" not in image
+    assert b"hawaii" not in image
