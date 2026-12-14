@@ -153,9 +153,9 @@ def test_combined_candidate_family_and_image():
               "work", "linux-reference", "hawaii_smc.bin")), "rb").read()
     assert img[0xfa70e] == 0x79 and img[0xfeec6] == 0x79
     uc = hsb[0x100:0x100 + 0x1FDEC]
-    assert img[0x32C120:0x32C120 + 0x1FDEC] == uc
+    assert img[0x319F20:0x319F20 + 0x1FDEC] == uc
     assert hashlib.sha256(img).hexdigest() == \
-        "b46f52837de1adc9df3f972fb499c4c52b9eff26ae9950ecc39446b11903693b"
+        "dc8d2651475a6b3c9c0c0b5845725df1facf9d51c727bfbd42091a70e0179d09"
     h = emulate.Harness(img)
     h.bind_imports()
     addr = emulate.SCRATCH_BASE

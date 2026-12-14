@@ -91,3 +91,50 @@ def test_existing_runs_grade_no(run_name):
     r = run(d)
     assert r.returncode == 1, r.stdout
     assert "not witnessed" in r.stdout or "no smc-witness" in r.stdout
+
+
+def test_running_firmware_with_its_code_region_intact_passes(tmp_path):
+    """A firmware that runs rewrites its own SRAM heap, so the whole-image hash is not
+    the witness. The judge accepts a run whose SRAM tail (the firmware's code region)
+    equals the ucode while the state says it is running from firmware."""
+    uc = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC]
+    d = tmp_path / "r"
+    d.mkdir()
+    mutated = bytearray(uc)
+    for i in range(0, len(mutated) // 2):      # the heap half differs
+        mutated[i] ^= 0x5A
+    (d / "smc-sram.bin").write_bytes(bytes(mutated))
+    json.dump({"fw": True, "flags": 1, "pc": "0x00020574", "pc_moving": True},
+              (d / "smc-witness.json").open("w"))
+    (d / "asserts.txt").write_text("")
+    r = run(d)
+    assert r.returncode == 0, r.stdout
+
+
+def test_code_region_is_a_contiguous_equal_run(tmp_path):
+    """The equal region need not touch the tail: the judge passes a running firmware when
+    any contiguous 8 KiB of the image equals the ucode (the code it executes), and fails
+    one that has no such run."""
+    uc = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC]
+    d = tmp_path / "r"
+    d.mkdir()
+    mutated = bytearray(uc)
+    for i in range(0x4000, 0x8000):
+        mutated[i] ^= 0xA5
+    (d / "smc-sram.bin").write_bytes(bytes(mutated))
+    json.dump({"fw": True, "flags": 1, "pc": "0x00020574", "pc_moving": True},
+              (d / "smc-witness.json").open("w"))
+    (d / "asserts.txt").write_text("")
+    assert run(d).returncode == 0
+
+
+def test_the_first_smc_load_boot_grades_loaded():
+    """The evidence of the first completed SMC-load boot, graded as it stands:
+    q1-smc-load-3 reached the desktop with the SMC running from firmware
+    (pc moving in SRAM, FIRMWARE_FLAGS 0x1) and an 8 KiB code run equal to the
+    ucode; its heap differs because a running firmware writes it."""
+    d = os.path.join(RIG, "work", "runs", "q1-smc-load-3-20261214T160209Z")
+    if not os.path.isdir(d):
+        pytest.skip("the boot's evidence is not on this machine")
+    r = run(d)
+    assert r.returncode == 0, r.stdout

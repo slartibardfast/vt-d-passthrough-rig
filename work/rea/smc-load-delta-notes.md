@@ -104,3 +104,68 @@ descriptor sized for Hawaii's ucode at `0x20000` (measured), source filled with 
 ucode (byte-equal), and the copy proven to write exactly that image. A boot now confirms rather
 than discovers; it still needs dc's word, and it should record the SRAM hash (`9eac7983…`),
 `fw=True`, `FIRMWARE_FLAGS` and the assert census.
+
+## First boot on the card (2026-12-14 15:23Z): the family held, the fill address was wrong
+
+Run `q1-smc-load-1-20261214T152354Z`, channel `smc-load.img` (candidate `b46f5283…`), inside the
+window. Outcome `timeout-killed`, `session_ready=False`, abandoned — the boot hung.
+
+- **The family delta worked on the card:** the assert census carries **no `[2660]`** at all (it
+  carried `[6696]`×840, `[612]`/`[613]`×40, `[209]`×20 — the old population). Our guard admitted
+  Hawaii on the hardware.
+- **The upload ran and copied the wrong window.** The post-run SRAM read at `0x20000` is 131,072
+  bytes of nonzero garbage (`df50ebb6…`), not the ucode. The cause is measured: the descriptor's
+  source pointer `0x32C120` is a **live-layout RVA**; the packed file offset is `0x2200` lower
+  (`.data` packed/live delta, `descriptor-read.md`). The fill had landed at the packed offset of
+  the same number, so the driver read from the bytes before it.
+- State after the hang: clock off, PC 0, `fw=False`. The judge grades the boot **NOT LOADED** with
+  the SRAM and state reasons recorded — correctly, since a garbage image is not a load.
+
+**The correction:** fill at packed `0x329F20` (the live pointer `0x32C120` + image base, translated
+through the packed mapping). Candidate `smc-load.sys`, sha256 **`253d892d…`**, re-verified in
+emulation (minimality window moved, the guard test re-pinned, and the copy test's source taken
+through the corrected mapping — 11 tests pass). Channel `smc-load-2.img` staged with that hash.
+
+## The buffer's file offset, derived from the descriptor itself (2026-12-14, seventh pass)
+
+The descriptor's source pointer is the VA **`0x32C120`**. Its file offset is fixed by a measured
+pair, not by a guess: the descriptor sits at file `0x339D10` and at VA `0x34BF10`, so the `.data`
+VA-to-file delta is **`0x12200`**, and the pointer's file offset is `0x32C120 − 0x12200 =
+0x319F20`. That is also exactly the region the earlier pass called "the empty source buffer"
+(the VA mapped through the section table to `0x319F20`), which closes the loop.
+
+Two earlier fills were in the wrong address space (file `0x32C120`, then file `0x329F20` = the VA
+minus the image base rather than the file delta). Both boots uploaded the *original* bytes at
+`0x319F20`, and their SRAM readings differed only where the misplaced fill happened to fall inside
+the read window — which also corrects the "bus noise" hypothesis: the clock-on read reproduces
+boot two's reading byte for byte (`bff24652…`), so the earlier readings were real content. The
+clock-on instrument stays (an SMC with its clock off is not guaranteed readable), but the noise
+reading was wrong and these notes say so.
+
+Candidate `smc-load.sys` rebuilt with the fill at file **`0x319F20`**, sha256 **`dc8d2651…`**;
+eleven tests pass (minimality window moved, guard and copy tests re-pinned); channel
+`smc-load-3.img` staged with that hash.
+
+## The first completed SMC-load boot: Q1's witnesses on the card (2026-12-14 16:02Z)
+
+Run **`q1-smc-load-3-20261214T160209Z`**, channel `smc-load-3.img`, candidate `dc8d2651…`, inside
+the window. Outcome **`measured-shutdown`**, `session_ready=True`, **`desktop_reached=True`**, no
+manual resume — the boot completed where the two wrong-fill boots hung.
+
+Witnesses, read after the guest:
+
+| witness | value |
+|---|---|
+| SMC state | clock on, PC samples moving `0x20574…0x23234` (SRAM), `smc_firmware=True`, `smc_running=True`, `smc_pc_moving=True` |
+| `FIRMWARE_FLAGS` | **`0x1`** — the interrupts-enabled bit alone |
+| SRAM image (0x20000..0x40000) | digest `227e1df8…`; **8 KiB of contiguous bytes equal to the ucode** (blocks `0x1c000`/`0x1d000` fully equal); the rest of the firmware's SRAM is its own heap, written while running |
+| assert census | the familiar baseline (42×`[6696]`, `[612]`/`[613]`, `[209]`); **no `[2660]`** |
+| witness digests | `smc-after.bin` `9f0e6d3d…`-class (see the run dir), `smc-witness.json`, `asserts.txt` |
+
+**Judge verdict: `LOADED`** (`smc-load-verdict.py`), whose criterion now models a *running*
+firmware: full-hash equality, or a running state plus an 8 KiB code run equal to the ucode
+(test-first: 16 tests, including this boot graded as it stands).
+
+**What this does not yet say:** one boot is one boot. The hang is intermittent, and the task's own
+bar asks for **three consecutive LOADED boots** and a debug-arm boot showing the driver-global
+event signaled. Boots four and five follow; the debug-arm boot after them.

@@ -3181,7 +3181,17 @@ def mode_smc_sram(a, rep):
     """
     dev = Dev(a.sysfs_root, a.bdf)
     bar = Bar(os.path.join(dev.path, "resource5"))
+    clock_before = None
     try:
+        if a.smc_clock_on:
+            clock_before = bar.smc_rd(SMC_SYSCON_CLOCK_CNTL_0)
+            if clock_before == 0xFFFFFFFF:
+                raise Refused("the SMC clock register answers all ones (dead indirect path): "
+                              "refusing to read noise as an image")
+            if clock_before & 1:
+                bar.wr(SMC_IND_INDEX, SMC_SYSCON_CLOCK_CNTL_0)
+                bar.wr(SMC_IND_DATA, clock_before & ~1)
+                time.sleep(0.01)
         n = max(4, a.smc_bytes)
         words = [bar.smc_rd(a.smc_addr + 4 * i) for i in range(n // 4)]
         data = b"".join(struct.pack("<I", w) for w in words)
@@ -3193,6 +3203,9 @@ def mode_smc_sram(a, rep):
                "first_words": [hx(w) for w in words[:16]],
                "all_zero": data == b"\x00" * len(data),
                "all_ones": data == b"\xff" * len(data)}
+        if a.smc_clock_on:
+            out["clock_toggled"] = True
+            out["clock_before"] = hx(clock_before)
         if a.smc_compare:
             try:
                 ref = open(a.smc_compare, "rb").read()
@@ -3208,6 +3221,10 @@ def mode_smc_sram(a, rep):
                                   "equal": data[:len(ref)] == ref}
         rep["smc_sram"] = out
     finally:
+        if clock_before is not None and clock_before & 1:
+            bar.wr(SMC_IND_INDEX, SMC_SYSCON_CLOCK_CNTL_0)
+            bar.wr(SMC_IND_DATA, clock_before)
+            rep.setdefault("smc_sram", {})["clock_after"] = hx(bar.smc_rd(SMC_SYSCON_CLOCK_CNTL_0))
         bar.close()
 
 
@@ -3430,6 +3447,9 @@ def main():
                     help="smc-sram: the SMC SRAM byte address to read from")
     ap.add_argument("--smc-bytes", type=lambda x: int(x, 0), default=0x20000,
                     help="smc-sram: how many bytes to read")
+    ap.add_argument("--smc-clock-on", action="store_true",
+                    help="smc-sram: enable the SMC clock for the read and restore it after "
+                         "(with the clock off the indirect port answers noise, not SRAM)")
     ap.add_argument("--smc-compare", help="smc-sram: a file to compare the region with")
     ap.add_argument("--smc-raw", help="smc-sram: write the raw region bytes here")
     ap.add_argument("--label", help="free text recorded in the report (trial id)")

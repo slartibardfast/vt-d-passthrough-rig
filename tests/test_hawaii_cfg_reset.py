@@ -1418,3 +1418,54 @@ def test_smc_sram_writes_the_raw_region_when_asked(tmp_path, monkeypatch, capsys
                                           "--smc-raw", str(raw), "--out", str(out)])
     assert code == 0
     assert raw.read_bytes() == bytes.fromhex("02010200") * 16
+
+
+def test_smc_sram_clock_on_toggles_and_restores_the_clock(tmp_path, monkeypatch, capsys):
+    """A valid SRAM read needs the SMC clock on: with the clock off the indirect port
+    answers noise (boot one and two of the SMC-load read it that way). The opt-in
+    enables the clock, reads, and restores the word it found - logged in order, so the
+    pulse is visible even though the file ends as it started."""
+    hcr = load_tool()          # one instance: the patch and the run must share it
+    root = build(tmp_path)
+    # the fake answers every data read with one word; make the clock read halted
+    # (bit 0 set) so the toggle is what the test observes
+    orig_smc_rd = hcr.Bar.smc_rd
+
+    def smc_rd(bar_self, idx):
+        value = orig_smc_rd(bar_self, idx)
+        if idx == hcr.SMC_SYSCON_CLOCK_CNTL_0:
+            return value | 1
+        return value
+
+    monkeypatch.setattr(hcr.Bar, "smc_rd", smc_rd)
+    code, report, log, clock = inprocess(hcr, monkeypatch, capsys, root,
+                                         ["smc-sram", "--smc-bytes", "64", "--smc-clock-on"])
+    assert code == 0, report
+    got = report["smc_sram"]
+    assert got.get("clock_toggled") is True, got
+    writes = [e for e in log if e[0] == "mmio" and e[1] == hcr.SMC_IND_INDEX
+              and e[2] == hcr.SMC_SYSCON_CLOCK_CNTL_0]
+    # the clock probe's index, the enable's, the restore's, and the read-back's
+    assert len(writes) == 4, log[:8]
+    before = got.get("clock_before")
+    assert before and int(before, 16) & 1, before     # the modelled clock starts halted
+    assert got.get("clock_after") and int(got["clock_after"], 16) & 1, got  # restored
+
+
+def test_smc_sram_clock_on_refuses_a_dead_clock_read(tmp_path, monkeypatch, capsys):
+    """If the clock register reads all ones the indirect path is dead; enabling it is
+    meaningless and the mode refuses rather than reading noise as an image."""
+    hcr = load_tool()
+    root = build(tmp_path)
+    orig_rd = hcr.Bar.rd
+
+    def rd(bar_self, off):
+        if off == hcr.SMC_IND_DATA:
+            return 0xFFFFFFFF
+        return orig_rd(bar_self, off)
+
+    monkeypatch.setattr(hcr.Bar, "rd", rd)
+    code, report, log, clock = inprocess(hcr, monkeypatch, capsys, root,
+                                         ["smc-sram", "--smc-bytes", "64", "--smc-clock-on"])
+    assert code != 0
+    assert "dead" in json.dumps(report).lower() or "dead" in json.dumps(report)

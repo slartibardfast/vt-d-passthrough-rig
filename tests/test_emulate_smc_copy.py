@@ -58,7 +58,7 @@ def test_upload_smc_firmware_copies_the_ucode_onto_the_bus():
     addr = emulate.SCRATCH_BASE
     h.write_bytes(addr, bytes(0x1000))
     desc = emulate.SCRATCH_BASE + 0x4000
-    src_va = h.va_of_file(0x32C120)
+    src_va = h.va_of_file(0x319F20)   # the descriptive pointer VA 0x32C120 through the file mapping
     h.write_bytes(desc, struct.pack("<IIIII", 1, 0, 0, size, src_va))
     import unicorn.x86_const as xc
     r = None
