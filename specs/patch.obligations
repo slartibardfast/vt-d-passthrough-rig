@@ -52,6 +52,15 @@ invariant.ByteExactDonorFill            => test:test_donor_fill_byte_exact exerc
 invariant.OrderRespected                => test:test_order_respected exercises=apply_manifest
 invariant.DigestBinds                   => test:test_digest_binds exercises=digest_of
 
+# --- ApplyAddSection / the section-append resize contract ---
+rule-success.RejectSectionDonorRangeOutside => test:test_add_section_rejects_donor_range_outside exercises=apply_manifest
+rule-failure.RejectSectionDonorRangeOutside.1 => test:test_add_section_appends_and_resizes exercises=apply_manifest
+rule-entity-creation.RejectSectionDonorRangeOutside.1 => test:test_add_section_rejects_donor_range_outside exercises=apply_manifest
+rule-failure.BeginApply.4               => test:test_add_section_rejects_donor_range_outside exercises=apply_manifest
+rule-success.ApplyAddSection            => test:test_add_section_appends_and_resizes exercises=apply_manifest
+rule-failure.ApplyAddSection.1          => test:test_add_section_size_grows_by_aligned_extent exercises=apply_manifest
+invariant.SectionAppendGrowsByExtent    => test:test_add_section_size_grows_by_aligned_extent exercises=apply_manifest
+
 # --- Surfaces ---
 surface-actor.GraftBuilder              => structural
 surface-provides.GraftBuilder           => test:test_cli_roundtrip exercises=main

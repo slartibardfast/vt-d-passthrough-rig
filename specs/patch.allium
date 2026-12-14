@@ -5,8 +5,9 @@
 -- and emitting the patched image with a digest that binds it. The builder is
 -- the only path by which campaign grafts (the SMC slot fill, the descriptor
 -- redirect, the dispatch fix) reach a deployable binary.
--- Includes: manifest ordering, donor range validation, size preservation,
--- byte-exact donor fills, and the digest binding.
+-- Includes: manifest ordering, donor range validation, size preservation
+-- absent a section-append op, byte-exact donor fills, code insertion
+-- through one appended section (the resize contract), and the digest binding.
 -- Excludes:
 --   - which grafts the campaign applies (plan/0006's decisions, not this
 --     contract)
@@ -85,12 +86,28 @@ rule RejectDonorRangeOutside {
         -- anything else must be a loud rejection.
 }
 
+rule RejectSectionDonorRangeOutside {
+    when: ApplyAttempted(base, manifest)
+
+    requires: some_section_donor_range_outside(manifest)
+
+    ensures: BaseImage.created(base: base, status: rejected)
+    ensures: ByteArray.untouched(base: base)
+    @guidance
+        -- An add-section reading past its donor would emit a section whose
+        -- tail is padding while claiming code bytes. The appended section is
+        -- the insertion path for transplanted functions; a silent partial
+        -- copy would leave unwind data pointing at padding. Loud rejection
+        -- precedes any output byte, as with fills.
+}
+
 rule BeginApply {
     when: ApplyAttempted(base, manifest)
 
     requires: manifest.ops.length > 0
     requires: not some_op_outside(manifest, base)
     requires: not some_fill_donor_range_outside(manifest)
+    requires: not some_section_donor_range_outside(manifest)
 
     ensures: BaseImage.created(base: base, status: applying)
     ensures: Manifest.started(manifest: manifest, position: 0)
@@ -114,6 +131,23 @@ rule ApplyPatch {
         base: the_base,
         at: op_at(manifest),
         bytes: patch_bytes(manifest))
+}
+
+rule ApplyAddSection {
+    when: manifest: Manifest.status = started
+    requires: next_op_is_add_section(manifest)
+
+    ensures: Output.appended(
+        base: the_base,
+        count: section_extent(manifest),
+        source: section_bytes(manifest))
+    @guidance
+        -- Code insertion appends exactly one section after the image's last
+        -- section: the donor's bytes become the section's raw data, the
+        -- section table gains one entry (a loud rejection if the table has
+        -- no free slot), and the PE extent fields are updated so the loader
+        -- accepts the grown image. A following pe-checksum op keeps the
+        -- stored checksum valid for the new length.
 }
 
 rule ApplyComplete {
@@ -142,10 +176,20 @@ rule ApplyPeChecksum {
 ------------------------------------------------------------
 
 invariant SizePreserved {
-    -- A graft never resizes a driver image: the PE headers, section table
-    -- and checksums all assume the recorded size.
+    -- Absent a section-append op, a graft never resizes a driver image: the
+    -- PE headers, section table and checksums all assume the recorded size.
     for base in BaseImages:
-        base.status = applied implies output_length(base) = base.bytes.length
+        base.status = applied and not manifest_appends_section(manifest_of(base))
+            implies output_length(base) = base.bytes.length
+}
+
+invariant SectionAppendGrowsByExtent {
+    -- An add-section op grows the image by exactly the section's aligned
+    -- extent, the donor bytes land in it, and the PE extent fields record
+    -- the growth: the loader must accept the image without trusting padding.
+    for base in BaseImages:
+        base.status = applied and manifest_appends_section(manifest_of(base))
+            implies output_length(base) = base.bytes.length + appended_extent(base)
 }
 
 invariant ByteExactDonorFill {

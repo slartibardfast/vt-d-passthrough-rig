@@ -58,6 +58,21 @@ test_size_preserved_fuzzed() {
     "$VENV_PYTHON" -m pytest tests/test_graft.py::test_size_preserved_fuzzed -q
 }
 
+test_add_section_appends_and_resizes() {
+    # exercises apply_manifest - the add-section contract: one entry, byte-exact, extents right
+    "$VENV_PYTHON" -m pytest tests/test_graft_add_section.py::test_add_section_appends_and_resizes -q
+}
+
+test_add_section_size_grows_by_aligned_extent() {
+    # exercises apply_manifest - the image grows by exactly the section's aligned extent
+    "$VENV_PYTHON" -m pytest tests/test_graft_add_section.py::test_add_section_size_grows_by_aligned_extent -q
+}
+
+test_add_section_rejects_donor_range_outside() {
+    # exercises apply_manifest - a section donor range past its donor is a loud rejection
+    "$VENV_PYTHON" -m pytest tests/test_graft_add_section.py::test_add_section_rejects_donor_range_outside -q
+}
+
 test_rejects_range_outside_base() {
     # exercises apply_manifest - an op past the base is a loud rejection
     "$VENV_PYTHON" -m pytest tests/test_graft.py::test_rejects_range_outside_base -q
