@@ -247,7 +247,28 @@ class Harness:
         self.stubs.append((addr, stub_name))
         return addr
 
+    def stub_function(self, va, fn):
+        """Stub an in-image function by address: when the PC reaches `va`, call
+        `fn(uc)` and return to the caller with fn's returned rax (or 0).
+
+        This replaces the OS-level boundary a function crosses (a register
+        accessor whose real body talks to the bus), which is what the harness
+        is for; the driver's own logic above it still executes.
+        """
+        self.func_stubs = getattr(self, "func_stubs", {})
+        self.func_stubs[va] = fn
+        return va
+
     def _on_stub_ret(self, uc, address, size, _user):
+        fns = getattr(self, "func_stubs", None)
+        if fns and address in fns:
+            rsp = uc.reg_read(unicorn.x86_const.UC_X86_REG_RSP)
+            ret = int.from_bytes(uc.mem_read(rsp, 8), "little")
+            rax = fns[address](uc)
+            uc.reg_write(unicorn.x86_const.UC_X86_REG_RSP, rsp + 8)
+            uc.reg_write(unicorn.x86_const.UC_X86_REG_RAX, rax or 0)
+            uc.reg_write(unicorn.x86_const.UC_X86_REG_RIP, ret)
+            return
         # give every stub slot its rax = 0 answer on entry, before the ret
         if IMPORT_BASE <= address < IMPORT_BASE + 0x1000:
             uc.reg_write(unicorn.x86_const.UC_X86_REG_RAX, 0)

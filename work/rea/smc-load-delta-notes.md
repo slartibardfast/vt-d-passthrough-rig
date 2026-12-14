@@ -88,3 +88,19 @@ worth taking:** the copy itself in emulation — `CIslands_UploadSMCFirmware` dr
 through the accessor helpers (`FUN_000e8358`/`FUN_000e83b0`), so the harness needs those
 accessors' BAR base plumbed to its SMC bus before the recorded SRAM writes can be compared with
 the ucode. That is the next offline step, and it completes the Q1 witness chain with no card.
+
+## The copy emulated end to end: the ucode lands on the bus (2026-12-14, fourth pass)
+
+With `PHM_ReadRegister`/`PHM_WriteRegister` (`0xe8358`/`0xe83b0`) stubbed to the harness's SMC bus,
+`CIslands_UploadSMCFirmware` (`0x12BB30`) runs its own loop unmodified on the `smc-load` candidate:
+it latches the `0x90` upload-enable bit, writes **32,635 dwords** through the `0x81` port, clears
+the bit and returns 1. The recorded stream is **byte-equal to `hawaii_smc.bin`'s payload**
+(`9eac7983…`, `0x1FDEC` bytes). The harness's semantic stub (`emulate.Harness.stub_function`)
+replaces only the OS-level accessor boundary, which is what the harness exists for; the driver's
+own descriptor checks, latch, loop and bounds all execute.
+
+**The Q1 witness chain is now complete offline:** family admitted by our own guard (emulation),
+descriptor sized for Hawaii's ucode at `0x20000` (measured), source filled with the card's own
+ucode (byte-equal), and the copy proven to write exactly that image. A boot now confirms rather
+than discovers; it still needs dc's word, and it should record the SRAM hash (`9eac7983…`),
+`fw=True`, `FIRMWARE_FLAGS` and the assert census.
