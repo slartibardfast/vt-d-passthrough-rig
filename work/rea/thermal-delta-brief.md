@@ -35,3 +35,25 @@ Four asserts, two files, and a fan table the ROM appears not to carry. A manifes
 needs a decision on what the fan data should be - the VBIOS fan table (absent), a Win7 default, or an
 amdgpu reference - before any byte is written. That is the same class of question as EVV's runtime
 command and the power-efficiency task's missing DID case, so it is put to dc rather than guessed.
+
+## All four sites, decoded (2026-12-14)
+
+| site | condition | what the ROM gives |
+|---|---|---|
+| `cislands_thermal.c[0x1d5]` (469, `FUN_0011acc0`) | `*(int*)(priv+0x40c) == 0` → "Fan table is missing from the firmware" | the field is a dword, not a pointer; the only writer found is `FUN_00128994` (`TF_PhwSIslands_InitializeSmcCacTable`), which stores a byte-swapped dword there under a capability gate. The ROM has **no `ATOM_FAN_TABLE`** in its master list (v2.1 has no fan entry), and PowerPlay `+42` `usFanTableOffset` = `0xAF` points at bytes whose size field reads `0x0603` - not a fan table |
+| `[612]` | `pVddciDependencyTableOnMclk->entries[0].v == VbiosBootState.vddciBootupValue` | ROM vddci entry = 1300 MHz / 1000 mV; boot state from FirmwareInfo = 150 MHz. The two **differ by data**, not by a missing table |
+| `[613]` | `...entries[0].clk == VbiosBootState.mclkBootupValue` | same mismatch, clock side |
+| `powerplay.c[191]` | in `support/powerplay.c` | the boot census carries **no such line** (it shows `[209]` - closed by the CI-device-id delta - and `[6696]`, closed by the leakage delta). Either it does not fire on this card or the plan's line number is stale |
+
+## The two ways to close them, and why it is a decision
+
+1. **Repair**: give the driver a fan table (the ROM lacks one) and make the dependency comparisons
+   use the values the ROM actually carries. This needs an oracle for the fan data - Win7's default or
+   amdgpu's - which is not in this repository.
+2. **Do not carry the diagnostics**: the `[612]`/`[613]` checks are Win7-era consistency asserts that
+   compare two VBIOS values this card's table legitimately disagrees about, and the fan assert fires
+   on a table the ROM does not carry. A small branch patch would stop the census lines, and the
+   emulation gate can prove the patched paths no longer call the assert printer.
+
+Option 2 is a behaviour change (it suppresses a diagnostic rather than satisfying it), so it is dc's
+call, not a delta to cut unasked.
