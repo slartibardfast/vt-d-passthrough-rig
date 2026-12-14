@@ -30,12 +30,21 @@ BAR_RESOURCE = "/sys/bus/pci/devices/0000:02:00.0/resource5"
 SMC_IND_INDEX = 0x210
 SMC_IND_DATA = 0x214
 
-# Pinned indices. None means "not established yet", and sampling refuses rather than guessing.
+# Pinned indices, in the SMC indirect address space (the space the rig's own FIRMWARE_FLAGS read
+# at 0x3F800 already uses). From smu_7_0_0_d.h / smu_7_1_1_d.h and smu7_thermal.c:
+#   ixCG_MULT_THERMAL_STATUS 0xC0300014, CTF_TEMP = bits 0..8, bit 9 = below the readable range;
+#   ixCG_FDO_CTRL1           0xC0300068, FMAX_DUTY100 = bits 0..7 (the 100% calibration).
+# None means "not established yet", and sampling refuses rather than guessing.
 SMC_INDICES = {
-    "temperature": None,                 # ixTHM_TMON0_... (Hawaii SMU index table)
-    "fan_duty": None,
-    "power": None,
+    "temperature": 0xC0300014,
+    "fan_duty": None,                    # CG_THERMAL_STATUS.FDO_PWM_DUTY index not yet pinned
+    "power": None,                       # ixGPU_POWER units not yet pinned
 }
+CTF_TEMP_MASK = 0x1FF
+CTF_BELOW_RANGE = 0x200
+MAX_TEMP_READING = 255                   # SMU7_THERMAL_MAXIMUM_TEMP_READING, in C
+DUTY100_MASK = 0xFF
+MILLIDEGREES_PER_C = 1000                # PP_TEMPERATURE_UNITS_PER_CENTIGRADES
 
 STOP_LOAD_MC = 90_000
 ABORT_MC = 95_000
@@ -88,6 +97,20 @@ def decide(s, previous_duty=None, power_limit_w=POWER_MAX_W):
     return "ok", None
 
 
+def decode_temperature(raw):
+    """CTF_TEMP is whole degrees C; the plan's thresholds are millidegrees."""
+    if raw & CTF_BELOW_RANGE:
+        return MAX_TEMP_READING * MILLIDEGREES_PER_C
+    return (raw & CTF_TEMP_MASK) * MILLIDEGREES_PER_C
+
+
+def decode_fan_percent(duty, duty100):
+    """FDO_PWM_DUTY against FMAX_DUTY100, in percent (smu7_thermal.c does duty*255/duty100)."""
+    if not duty100:
+        raise Refused("the fan's 100% duty reads zero; the duty cannot be normalised")
+    return int(duty * 100 // duty100)
+
+
 def read_sample(bar, indices=None):
     """One reading through pair 2. Refuses by name on an unpinned index."""
     indices = SMC_INDICES if indices is None else indices
@@ -102,8 +125,9 @@ def read_sample(bar, indices=None):
         bar.wr(SMC_IND_INDEX, idx)
         values[name] = bar.rd(SMC_IND_DATA)
     return {
-        "temperature_mc": values["temperature"],
-        "fan_duty_pct": values["fan_duty"] & 0xFF,
+        "temperature_mc": decode_temperature(values["temperature"]),
+        "fan_duty_pct": decode_fan_percent(values["fan_duty"] & DUTY100_MASK,
+                                           values.get("fan_duty100", 0xFF)),
         "power_w": values["power"],
     }
 

@@ -86,3 +86,15 @@ def test_print_only_never_addresses_qemu(tmp_path):
     acts = []
     g.act(g.Action("stop", "test"), print_only=True, act=lambda a: acts.append(a))
     assert acts == []
+
+
+def test_temperature_is_decoded_from_ctf_temp():
+    """smu7_thermal.c: CTF_TEMP is bits 0..8 in whole degrees, and bit 9 means below range."""
+    g = load()
+    assert g.decode_temperature(0x41) == 65_000
+    assert g.decode_temperature(0x200) == g.MAX_TEMP_READING * 1000
+
+
+def test_fan_duty_is_normalised_by_its_hundred_percent_value():
+    g = load()
+    assert g.decode_fan_percent(duty=128, duty100=255) == 50
