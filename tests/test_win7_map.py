@@ -396,3 +396,16 @@ def test_smuiceland_initialize_installs_the_method_set(image):
     for k, tgt in enumerate(targets):
         lea_off = 0x226 + k * 11
         assert va0 + lea_off + 7 + _s.unpack_from("<i", image, base + lea_off + 3)[0] == tgt
+
+
+def test_phm_initialize_consumes_the_match_record(image):
+    """PHM_Initialize (hwmgr_hardwaremanager.c[0x239], 0xb1ecb4) takes the
+    record our matcher (0x89218) left at adapter+0x1c0: it derefs
+    [rcx+0x1c0], memsets the hwmgr at adapter+8, stores the hwmgr back into
+    record+0x40, and copies the InitInfo into record[0..2]. Pinned by bytes."""
+    secs = sections(image)
+    o = off_of(secs, 0xB1ECB4)
+    assert image[o:o + 16] == bytes.fromhex("48895c24085556574154415541564157")
+    body = image[o:o + 0x120]
+    assert body[0x8B:0x92] == bytes.fromhex("488bb9c0010000")   # mov rdi,[rcx+0x1c0]
+    assert body[0xC2:0xC6] == bytes.fromhex("48895f40")         # mov [rdi+0x40],rbx

@@ -311,3 +311,21 @@ The record pointer at `adapter+0xe0` is what a later init reads to carry the fam
 `hwmgr+8`; the hunt continues from `adapter+0xe0`. The `0x6640`-switch function our driver carries
 (`FUN_0012b13c`) is the same match/select layer on the 14.4 XP side — the divergence to compare is
 in what each lineage's record carries and where the family lands, inside 14.4 only.
+
+## From the record to the hwmgr: PHM_Initialize consumes the matcher's record (2026-12-14)
+
+`PHM_Initialize` (`hwmgr_hardwaremanager.c[0x239]`, `0xb1ecb4`) is the bridge the hunt needed:
+`param_1+0x1c0` — the match record `FUN_00089218` wrote — is dereferenced into `rdi`, the hwmgr at
+`param_1+8` is zeroed (`memset 0x8b0`), the hwmgr is stored back into `record+0x40`, and the
+caller's InitInfo (`param_2`) is copied into `record[0..2]`. The bytes are pinned:
+`48 8b b9 c0 01 00 00` (the deref at body +0x8b) and `48 89 5f 40` (the back-pointer store at
+body +0xc2).
+
+Offsets corrected from the first read of the matcher: its writes are at `adapter+0xC` (the DID),
+`+0x14`/`+0x18` (the record's `+0xc` field twice), and `+0x1c0` (the record base) — the
+decompiler's `ushort *` arithmetic halves the apparent offsets.
+
+Where the hunt stands: the record reaches the hwmgr constructor; what remains is the write of
+`hwmgr+8` itself (the PP chip_family), which is `adapter+0x10` and is set before `PHM_Initialize`
+runs. The next step is the caller chain of `PHM_Initialize` and the InitInfo's fields, then the
+same question on the 14.4 XP side (`FUN_0012b13c`'s family select).
