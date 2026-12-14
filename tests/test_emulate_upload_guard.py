@@ -132,3 +132,40 @@ def test_the_family_delta_admits_hawaii_at_our_own_guard(candidate_image):
     assert r["reason"] == "stopped_at", r
     assert r["regs"]["RDX"] == IMAGE_TABLE
     assert r["regs"]["R8"] == 0xA5A5
+
+
+SMC_LOAD = os.path.abspath(os.path.join(
+    os.path.dirname(__file__), "..", "work", "candidates", "smc-load.sys"))
+
+
+def test_combined_candidate_family_and_image():
+    """The combined SMC-load candidate (manifest-smc-load.json): the guard
+    admits our family tag, the descriptor's source buffer carries
+    hawaii_smc.bin's 0x1FDEC-byte payload, and the emulated guard reaches the
+    upload call. The copy itself (CIslands_UploadSMCFirmware 0x12BB30 through
+    the 0x81 port behind the 0x90 latch) needs the accessor plumbing in the
+    harness, recorded as the next step."""
+    if not os.path.exists(SMC_LOAD):
+        pytest.skip("the smc-load candidate is not built; nothing is faked")
+    import hashlib
+    img = open(SMC_LOAD, "rb").read()
+    hsb = open(os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
+              "work", "linux-reference", "hawaii_smc.bin")), "rb").read()
+    assert img[0xfa70e] == 0x79 and img[0xfeec6] == 0x79
+    uc = hsb[0x100:0x100 + 0x1FDEC]
+    assert img[0x32C120:0x32C120 + 0x1FDEC] == uc
+    assert hashlib.sha256(img).hexdigest() == \
+        "b46f52837de1adc9df3f972fb499c4c52b9eff26ae9950ecc39446b11903693b"
+    h = emulate.Harness(img)
+    h.bind_imports()
+    addr = emulate.SCRATCH_BASE
+    h.write_bytes(addr, bytes(0x420))
+    h.write_bytes(addr + 8, (0x78).to_bytes(4, "little"))
+    h.write_bytes(addr + 0x3FC, (0xA5A5).to_bytes(4, "little"))
+    import unicorn.x86_const as xc
+    h.uc.reg_write(xc.UC_X86_REG_RBX, addr)
+    h.uc.reg_write(xc.UC_X86_REG_RDI, addr)
+    r = h.call_function(GUARD2, stop_at=(GUARD2_CALL,))
+    assert r["reason"] == "stopped_at"
+    assert r["regs"]["RDX"] == IMAGE_TABLE
+    assert r["regs"]["R8"] == 0xA5A5

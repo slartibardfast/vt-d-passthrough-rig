@@ -1,0 +1,10 @@
+{
+  "description": "SMC load delta: the family guard patch (our table's range) plus the image fill. The fill places Linux hawaii_smc.bin's payload (the card's own ucode, 0x1FDEC bytes at the file's 0x100 header boundary) into the descriptor's runtime source buffer at 0x32C120, at the size and load address the driver's own descriptor already names (0x1FDEC at SRAM 0x20000). XP-idiomatic rationale: this is our driver's descriptor, our image table, and the card's own ucode; nothing is copied from another driver's routine.",
+  "ops": [
+    {"op": "patch", "at": "0xFA70E", "bytes": "79", "note": "TF_PhwCIslands_UploadFirmware guard: family range becomes [0x14,0x79)"},
+    {"op": "patch", "at": "0xFEEC6", "bytes": "79", "note": "the second upload guard's upper bound"},
+    {"op": "fill", "at": "0x32C120", "size": 130540, "donor": "hawaii_smc.bin", "donor_at": 256,
+     "note": "the descriptor's source buffer receives hawaii_smc's 0x1FDEC-byte payload"},
+    {"op": "pe-checksum"}
+  ]
+}

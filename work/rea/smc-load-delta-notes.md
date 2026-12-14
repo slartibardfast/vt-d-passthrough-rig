@@ -65,3 +65,26 @@ concrete, understood target — fill the runtime source (equivalently, point the
 packaged copy) with the `hawaii_smc.bin` payload this card's own Linux driver loads, at the size
 and address the driver's descriptor already states. That is an XP-idiomatic data decision, not a
 copied Win7 routine, and it is testable offline before any boot.
+
+## The image half built, and the uploader named (2026-12-14, third pass)
+
+**The combined delta** (`fixtures/graft/manifest-smc-load.json`): the two family-bound patches plus
+a `fill` of Linux `hawaii_smc.bin`'s payload (130,540 bytes = `0x1FDEC`, from the file's `0x100`
+header boundary) into the descriptor's source buffer at `0x32C120`, checksum last. Candidate
+`work/candidates/smc-load.sys`, **sha256 `b46f5283…`**; the filled region is byte-equal to the
+ucode (`9eac7983…`), and both guards read `0x79`.
+
+**The uploader our accept path calls is `CIslands_UploadSMCFirmware`** (`cislands_smc.c`,
+`0x12BB30`): it requires one section, a 4-byte-aligned load address and a byte count fitting
+`SMC_RAM_END`; latches the **`0x90`** upload-enable bit; copies the payload dwords through the
+**`0x81`** auto-increment port; clears the latch. The descriptor it reads is our own (`+4` source
+pointer, `+0xC` size). That is the same CIK upload mechanism atikmdag's Iceland module has — the
+same library, understood in both, and in ours it is driven by our own descriptor.
+
+**What is verified offline:** the family guard admits our tag and reaches the upload call with the
+image table (both the family-only and combined candidates); the combined candidate's source
+buffer carries the ucode at the descriptor's own size and address. **What remains before a boot is
+worth taking:** the copy itself in emulation — `CIslands_UploadSMCFirmware` drives the SMC pair
+through the accessor helpers (`FUN_000e8358`/`FUN_000e83b0`), so the harness needs those
+accessors' BAR base plumbed to its SMC bus before the recorded SRAM writes can be compared with
+the ucode. That is the next offline step, and it completes the Q1 witness chain with no card.
