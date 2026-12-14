@@ -309,3 +309,36 @@ def test_evv_parse_and_its_strings(image):
     assert image[o:o + 24] == bytes.fromhex("48895c241048896c241856574154415641574883ec30488b")
     stagee = os.path.join(os.path.dirname(__file__), "..", "work", "rea", "stageE-ati2mtag.sys")
     assert b"EVV voltage" not in open(stagee, "rb").read()
+
+
+def _pt_defaults(svi_load_line_en, tdc_release, dte_base, gradient, arr1, arr2):
+    """The driver's ci_pt_defaults layout: six u8s, two pad, u32, u32 gradient,
+    then two u16[15] arrays (76 bytes per entry)."""
+    return (bytes([svi_load_line_en, 0x0F, 0xFD, 0x19, 5, tdc_release, 0, 0])
+            + struct.pack("<II", 0, gradient)
+            + struct.pack("<15H", *arr1) + struct.pack("<15H", *arr2))
+
+
+def test_powertune_tables_match_the_radeon_oracle(image):
+    """The three powertune tables are the radeon ci_pt_defaults structs:
+    DAT_003374c0 = defaults_hawaii_xt, DAT_00337510 = defaults_hawaii_pro
+    (gradient 0x65062 vs 0xB0000, all else shared), DAT_00337560 =
+    defaults_bonaire_xt (dte_ambient_temp_base 45). Values from the Linux
+    radeon source are the independent oracle."""
+    secs = sections(image)
+    hawaii1 = [0x2E, 0, 0, 0x88, 0, 0, 0x72, 0x60, 0x51, 0xA7, 0x79, 0x6B, 0x90, 0xBD, 0x79]
+    hawaii2 = [0x217, 0x217, 0x217, 0x242, 0x242, 0x242, 0x269, 0x269, 0x269,
+               0x2A1, 0x2A1, 0x2A1, 0x2C9, 0x2C9, 0x2C9]
+    bonaire1 = [0x79, 0x253, 0x25D, 0xAE, 0x72, 0x80, 0x83, 0x86, 0x6F, 0xC8, 0xC9, 0xC9, 0x2F, 0x4D, 0x61]
+    bonaire2 = [0x17C, 0x172, 0x180, 0x1BC, 0x1B3, 0x1BD, 0x206, 0x200, 0x203,
+                0x25D, 0x25A, 0x255, 0x2C3, 0x2C5, 0x2B4]
+    xt = _pt_defaults(1, 0x14, 0x14, 0xB0000, hawaii1, hawaii2)
+    pro = _pt_defaults(1, 0x14, 0x14, 0x65062, hawaii1, hawaii2)
+    bon = _pt_defaults(1, 0x2D, 0x2D, 0xB0000, bonaire1, bonaire2)
+    o = off_of(secs, 0x3374C0)
+    assert image[o:o + len(xt)] == xt
+    assert image[o + len(xt):o + len(xt) + 4] == b"\0\0\0\0"      # entry alignment
+    o = off_of(secs, 0x337510)
+    assert image[o:o + len(pro)] == pro
+    o = off_of(secs, 0x337560)
+    assert image[o:o + len(bon)] == bon

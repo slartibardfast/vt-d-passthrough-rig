@@ -213,3 +213,24 @@ with the count at `+0x5d8`. Its gate string `Iceland should always support EVV`
 `Error retrieving EVV voltage value!` has six, all in `PAGE_PPL`. **Our driver carries no EVV
 string at all** — the whole EVV path is absent from ati2mtag, which is the peer's "rewritten EVV
 parser" work item, now with its source site named.
+
+## The three powertune tables, identified against the radeon oracle (2026-12-14, sixth pass)
+
+The tables the DID switch selects are the radeon `ci_pt_defaults` structs, byte for byte. The
+driver's layout is a 16-byte header — six u8s (`01 0f fd 19 05 <var>`), two pad bytes, u32
+(`dte_tj_offset`), u32 (the `bapm_temp_gradient`) — then two `u16[15]` arrays; each entry is 76
+bytes, followed by a 4-byte zero alignment before the next.
+
+| table | identity | the one distinguishing field |
+|---|---|---|
+| `DAT_003374c0` | `defaults_hawaii_xt` | gradient `0xB0000` |
+| `DAT_00337510` | `defaults_hawaii_pro` | gradient `0x65062` (the Pro part's lower board power) |
+| `DAT_00337560` | `defaults_bonaire_xt` | sixth u8 `0x2D` (45, the ambient base) |
+
+Both Hawaii entries share the same 0x2E/0x217-class arrays; the Linux radeon values are the
+independent oracle and `tests/test_win7_map.py` asserts byte equality with them. This is the
+`[209]` delta's payload: the switch plus these three constants, transplanted from a source whose
+contents are now cross-checked against a second, independent implementation.
+
+**Still open in this task:** the method-set installer's Win7 counterpart, the leakage-ID path
+(the `[6696]` counterpart), and the DPM clock/power state tables.
