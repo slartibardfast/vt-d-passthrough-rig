@@ -97,3 +97,25 @@ So the earlier statement "the ROM carries no fan data" is **wrong** and is corre
 no separate fan *table*, but it carries the thermal controller, and the driver reads it. The open
 question narrows to what `priv+0x40c` is and why it is zero when `TF_CIslands_Thermal_SetupFanTable`
 runs - a different field from the parsed controller at `+0x1c0`.
+
+## The census: only two of the four named sites fire (2026-12-14)
+
+Boot `q1-smc-load-3-202614T160209Z`'s own assert census:
+
+```
+84  cislands_hwmgr.c[6696]   (closed by the leakage delta)
+ 4  cislands_hwmgr.c[613]    (the VDDCI dependency compares - cut here)
+ 4  cislands_hwmgr.c[612]
+ 2  cislands_powertune.c[209] (closed by the CI-device-id delta)
+```
+
+**`cislands_thermal.c[433]` and `powerplay.c[191]` do not appear at all.** The task's claim that the
+delta "closes" four sites is therefore an over-claim: two of them never fire on this card, and two
+were closed by earlier deltas. The only live content is the dependency compares, which the two-byte
+suppression closes.
+
+Nor is the fan clause missing anything: the ROM's `sThermalController` is present and the driver
+already parses it (`FUN_000e6358`), and `TF_CIslands_Thermal_SetupFanTable` is not in the firing set.
+
+So the delta's honest content is what is cut and gated: `thermal-deps.sys` (`466d0ee4`), manifest PASS,
+gate PASS, printer absent at function level.
