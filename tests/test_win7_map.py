@@ -511,7 +511,7 @@ def test_clock_value_table_carries_the_cards_figures():
     o = 0xECF6
     assert struct.unpack_from("<H", rom, o)[0] == 484
     assert rom[o + 2] == 1
-    assert struct.unpack_from("<I", rom, o + 0x2C)[0] == 125000        # 1250 MHz in 10 kHz
+    assert struct.unpack_from("<I", rom, o + 0x28)[0] == 125000        # 1250 MHz in 10 kHz
     ladder = [struct.unpack_from("<H", rom, o + 0x38 + i * 2)[0]
               for i in range(16)]
     assert ladder[:8] == [300, 400, 500, 600, 700, 800, 900, 1000]
