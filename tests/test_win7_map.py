@@ -441,3 +441,20 @@ def test_peci_setup_initinfo_builds_the_family_from_the_asic_queries(image):
     assert body[0x160:0x165] == bytes.fromhex("ba01000000")         # mov edx, 1
     # the +4 / +8 output offsets follow the first two queries
     assert bytes.fromhex("4c8d4704") in body                        # lea r8,[rdi+4]
+
+
+def test_pp_tables_initialize_chain(stagee):
+    """The XP driver's PowerPlay table walk: PP_Tables_Initialize
+    (hwmgr_processpptables.c[0x70a], 0xe823c) obtains the table and runs the
+    parser chain at fixed body offsets - the parser that reads the state and
+    clock arrays is in this chain. Pinned so the VBIOs decode follows the
+    driver's own offsets, not a guessed header layout."""
+    secs = sections(stagee)
+    o = off_of(secs, 0xE823C)
+    body = stagee[o:o + 0x120]
+    assert body[:7] == bytes.fromhex("48535556574883")
+    chain = {0x59: 0xE5D78, 0xA8: 0xE5EF0, 0xB8: 0xE5B28, 0xC8: 0xE6358,
+             0xD8: 0xE6678, 0xE8: 0xE7DD8, 0xF8: 0xE6DFC, 0x108: 0xE71A0}
+    for k, tgt in chain.items():
+        rel = struct.unpack_from("<i", stagee, o + k + 1)[0]
+        assert 0xE823C + k + 5 + rel == tgt, hex(k)

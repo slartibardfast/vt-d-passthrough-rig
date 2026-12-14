@@ -48,3 +48,14 @@ XP driver and read each field at the offset the parser actually uses. That is th
 understanding-first route and it needs no third-party header; the A.6 sizes/revs remain the
 independent anchor, and the radeon constants already cross-checked (the powertune structs) stay
 the value oracle.
+
+## The driver's own table walk, named (2026-12-14, third pass)
+
+`PP_Tables_Initialize` (`hwmgr_processpptables.c[0x70a]`, stageE `0xe823c`) is the PowerPlay table
+walk our 14.4 driver runs: it copies the table from the BIOS (`FUN_000d5314`), stores it at
+`hwmgr+0x50`, then runs the parser chain at fixed body offsets — `0xe5d78` (table fetch),
+`0xe5ef0`, `0xe5b28` (caps/settings bit-mapping into table ids), `0xe6358`, `0xe6678`, `0xe7dd8`,
+`0xe6dfc`, `0xe71a0` — and reads a packed field at `table+0x15` into the caps mapper. The chain is
+pinned byte-exact (call offsets in the test). The state and clock arrays are read by one of these
+parsers; naming which one and reading its field offsets is the next decompile, and it will give
+the decode the same authority the parser has in the driver.
