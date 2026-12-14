@@ -148,10 +148,16 @@ function (`0x11c484` in stageE, containing the known installer site `0x11c532`) 
 that set — the family handling is exactly where the two libraries diverge, which is the
 divergence map's subject.
 
-**Map items this pass closed:** the registration layer's context and data source (task program +
-TOC from `PP_IcelandCacInfo`), the byte-exact transplant set. Still open: the method-set
-installer's Win7 counterpart, the EVV parse, the clock/power/powertune tables, and the completion
-marker. The chip-family constructor hunt belongs to the divergence-map task
-(`#the-x64-miniport-powerplay-path-mapped-with-its-divergences`); the immediate-store scan found
-no `0x78` immediate written to `+8` in either driver — the value arrives by register from the
-device-table record, so the hunt follows the record read, not an immediate.
+**The record layouts, pinned (2026-12-14, constructor hunt opened).** The device-table record is
+`{u32 family; u32 did; u32 flags; u32 val; u64 cfg_ptr; u64 tile_ptr}`. stageE's table
+(`.data` VA `0x2035d0`, file `0x1f13d0`): `67B0` (val `0x28`), `67B1` (val `0x3c`), `6900`
+(val `0x82`), then the terminator — the reduced set the XP driver ships. Win7's table
+(`.data` VA `0x3048f0`): **four Hawaii records** — `67B0`, `67B1`, `67B9`, `67BE`, all family
+`0x78`, val `0x28`, sharing both config pointers (`0xbd33b0`, `0x30d5c8`) — the full family set.
+No `0x78` immediate is stored to `hwmgr+8` in either driver: the constructor copies the record's
+family field by register, so the constructor hunt follows the table walk from the device-ID
+switch (ati2mtag `0x119d2c`-region function; its not-found tail `neg; sbb; add eax,2` sits
+beside it). That hunt, with the record read, is the divergence map's opening move.
+
+**Still open in this task:** the method-set installer's Win7 counterpart, the EVV parse, the
+clock/power/powertune tables, and the completion marker.

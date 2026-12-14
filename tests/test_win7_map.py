@@ -190,3 +190,46 @@ def test_donor_blob_is_unreferenced_in_its_own_driver(image):
 def test_no_hawaii_module_in_the_win7_driver(image):
     assert b"Hawaii" not in image
     assert b"hawaii" not in image
+
+
+def test_device_table_record_layout(image):
+    """The record is {u32 family; u32 did; u32 val; u32 flags; u64 cfg_ptr;
+    u64 tile_ptr}. Win7 carries the full Hawaii family set: 67B0, 67B1, 67B9
+    and 67BE, all family 0x78, val 0x28, sharing both config pointers."""
+    secs = sections(image)
+    o = off_of(secs, 0x3048F0)
+    recs = [struct.unpack_from("<QQIIII", image, o + i * 32) for i in range(4)]
+    for k, r in enumerate(recs):
+        assert r[0] & 0xFFFFFFFF == 0x78 and (r[0] >> 32) in (0x67B0, 0x67B1, 0x67B9, 0x67BE)
+        assert r[1] & 0xFFFFFFFF == 0 and r[1] >> 32 == 0x28
+    assert recs[0][2] == recs[1][2] == recs[2][2] == recs[3][2]
+    assert recs[0][3] == recs[1][3] == recs[2][3] == recs[3][3]
+
+
+STAGE_E = os.path.abspath(os.path.join(
+    os.path.dirname(__file__), "..", "work", "rea", "stageE-ati2mtag.sys"))
+STAGE_E_SHA256 = "8a77818ca9aeea19e6d5ece6bcde789211fcc6d54ee4966e265092bce7bd69a5"
+
+
+@pytest.fixture(scope="module")
+def stagee():
+    if not os.path.exists(STAGE_E):
+        pytest.skip("stageE image not ingested (work/rea); the pins never fake it")
+    data = open(STAGE_E, "rb").read()
+    assert hashlib.sha256(data).hexdigest() == STAGE_E_SHA256
+    return data
+
+
+def test_stagee_device_table_is_the_reduced_set(stagee):
+    """stageE's table: 67B0 (val 0x28), 67B1 (val 0x3c), then 6900 (0x82), then
+    the terminator 0xffff... - the reduced set the XP driver ships. Layout:
+    +0 family, +4 did, +8 flags, +12 val, +16 cfg ptr, +24 tile ptr."""
+    secs = sections(stagee)
+    o = off_of(secs, 0x2035D0)
+    recs = [struct.unpack_from("<QQIIII", stagee, o + i * 32) for i in range(4)]
+    assert (recs[0][0] & 0xFFFFFFFF, recs[0][0] >> 32) == (0x78, 0x67B0)
+    assert recs[0][1] & 0xFFFFFFFF == 0 and recs[0][1] >> 32 == 0x28
+    assert (recs[1][0] & 0xFFFFFFFF, recs[1][0] >> 32) == (0x78, 0x67B1)
+    assert recs[1][1] >> 32 == 0x3C
+    assert recs[2][0] >> 32 == 0x6900
+    assert recs[3][0] == 0xFFFFFFFFFFFFFFFF
