@@ -353,3 +353,10 @@ written and the latch is still set, so the firmware is still held. The clear fol
 `ccd2c84f…` with exactly two bytes changed (`0x150` checksum, `0x11b21e`). The site's test derives
 the loop exit, the read call's target (`0xE8358`) and the write call after the clear
 (`0xE83B0`) from the candidate itself, so a carried address cannot slip back in.
+
+**And the first witness boot also exposed a second defect, in the instrument:** after the release at
+18:09:50 a *second* `STATE CHANGE 0x3030` froze the machine (`HOLDING` with no one to release it),
+so the boot ended `timeout-killed`. The int3 site is hit more than once in a boot (the uploader runs
+on more than one path or processor), so the instrument must release **every** hold, not the first.
+`q1-witness-2` runs with a release loop: read at the first hold (the only one that can still see the
+latch held), then release each subsequent hold as it appears.
