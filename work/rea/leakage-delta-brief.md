@@ -26,6 +26,7 @@ table, and it decodes cleanly:
 ```
 ucNumEntries = 8
 record i = { usVddc1, usVddc2, usVddc3 }   (6 bytes, a union with usVddc + ulLeakageValue)
+
 | EVV id | usVddc1 | usVddc2 | usVddc3 |
 |---|---|---|---|
 | `0x0FF` | 968 | 968 | 968 |
@@ -36,7 +37,6 @@ record i = { usVddc1, usVddc2, usVddc3 }   (6 bytes, a union with usVddc + ulLea
 | `0x104` | 1200 | 1137 | 1125 |
 | `0x105` | 1250 | 1175 | 1168 |
 | `0x106` | 1287 | 1193 | 1187 |
-```
 
 Eight entries for eight EVV ids, a monotonic ladder in millivolts. This is the data the table wants.
 
