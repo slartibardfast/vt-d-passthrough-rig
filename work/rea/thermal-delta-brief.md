@@ -57,3 +57,18 @@ command and the power-efficiency task's missing DID case, so it is put to dc rat
 
 Option 2 is a behaviour change (it suppresses a diagnostic rather than satisfying it), so it is dc's
 call, not a delta to cut unasked.
+
+## Can the driver read a fan table from the ROM? No (2026-12-14)
+
+dc asked whether the driver could read the fan table from ROM and use it. Three checks say it cannot:
+
+1. the master data table (v2.1, 35 offsets) has **no fan-table entry** - the struct has no such field;
+2. PowerPlay `+42` `usFanTableOffset` = `0x00AF` → `0xA631`, whose bytes `03 06 7c 15 40 1f ...` have a
+   size field of `0x0603` and do not form a fan table;
+3. a whole-ROM scan for the PPLIB fan shape (`{size 0x18..0x90, rev, content}` then
+   `ucFanTableFormat ∈ {1,2}`, `ucTHyst ≤ 50`, ascending `TMin ≤ TMed ≤ THigh ≤ 150`, ascending
+   `PWMMin ≤ PWMMed ≤ PWMHigh ≤ 255`) finds **zero candidates**.
+
+So the fan data is absent from this VBIOS. The driver cannot read it; it must either carry its own
+policy or not run the check. The plan's own thresholds (stop the load at 90 C, abort at 95 C) are the
+natural basis for an own policy, but fan ramp values are a safety choice, not a decode.
