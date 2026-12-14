@@ -1,0 +1,18 @@
+{
+ "delta_id": "thermal-deps",
+ "base_size": 8525824,
+ "base_sha256": "dc8d2651475a6b3c9c0c0b5845725df1facf9d51c727bfbd42091a70e0179d09",
+ "output_sha256": "466d0ee48517045097291d039bf703d52c5c142bb68b676a3b880d1477c7947c",
+ "deployable": true,
+ "changed_ranges": [
+  [
+   "0xf8497",
+   "0xf8498"
+  ],
+  [
+   "0xf84d9",
+   "0xf84da"
+  ]
+ ],
+ "donors": {}
+}

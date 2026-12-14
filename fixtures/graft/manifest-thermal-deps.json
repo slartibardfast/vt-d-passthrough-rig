@@ -1,0 +1,19 @@
+{
+ "delta_id": "thermal-deps",
+ "route": "do not carry the vddci dependency asserts: the two JZ skips in FUN_00108e0c become JMP, because the ROM's single-entry table legitimately differs from the boot state",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0xF8497",
+   "bytes": "eb"
+  },
+  {
+   "op": "patch",
+   "at": "0xF84D9",
+   "bytes": "eb"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}
