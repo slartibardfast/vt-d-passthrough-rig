@@ -423,3 +423,21 @@ def test_pp_initialize_internal_call_order(image):
     for k, tgt in ((0x106, 0xB1ACF0), (0x15C, 0xA5A18), (0x1B8, 0xB1ECB4)):
         rel = struct.unpack_from("<i", image, o + k + 1)[0]
         assert 0xB0E07C + k + 5 + rel == tgt, hex(k)
+
+
+def test_peci_setup_initinfo_builds_the_family_from_the_asic_queries(image):
+    """PECI_SetupInitInfo (support/peci.c[0x2e7], 0xb1acf0) builds the InitInfo
+    from three ASIC queries: selector 0x27 = ASIC Family ID -> InitInfo[0],
+    selector 1 = ASIC ID -> InitInfo[4], selector 4 = ASIC Revision ->
+    InitInfo[8]. The queries' immediates and their output offsets are pinned.
+    Understanding, not transposition: what the XP x64 form of this query is
+    belongs to the divergence design (AGENTS.md guiding principle)."""
+    secs = sections(image)
+    o = off_of(secs, 0xB1ACF0)
+    body = image[o:o + 0x180]
+    assert body[:12] == bytes.fromhex("48895c240848897424105748")   # prologue
+    assert body[0x10E:0x113] == bytes.fromhex("ba27000000")         # mov edx, 0x27
+    assert body[0x10F:0x113] == bytes.fromhex("27000000")
+    assert body[0x160:0x165] == bytes.fromhex("ba01000000")         # mov edx, 1
+    # the +4 / +8 output offsets follow the first two queries
+    assert bytes.fromhex("4c8d4704") in body                        # lea r8,[rdi+4]

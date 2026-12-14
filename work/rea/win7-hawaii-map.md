@@ -347,3 +347,21 @@ test must arrive through the InitInfo** (or through `adapter+0x10` set before th
 next step is decompiling `0xb1acf0` and the smumgr init `0xa5a18` — those two read the adapter and
 write the family. The generic store-shape scan for `+0x10` writers was tried and drowned in false
 positives; the InitInfo route is the narrow one.
+
+## The family's source: PECI_SetupInitInfo and the ASIC queries (2026-12-14)
+
+`PECI_SetupInitInfo` (`support/peci.c[0x2e7]`, `0xb1acf0`) is where the InitInfo's family comes
+from: three ASIC queries fill it —
+`selector 0x27` → **ASIC Family ID** into `InitInfo[0]`, `selector 1` → ASIC ID into
+`InitInfo[4]`, `selector 4` → ASIC Revision into `InitInfo[8]` — with asserts for each failure
+("Could not get ASIC Family ID", "Could not get ASIC ID", "Could not get ASIC Revision"). The
+immediates and the `+4` output lead are pinned. `PHM_Initialize` then copies the InitInfo into the
+match record's first three dwords.
+
+**What this means under the guiding principle (AGENTS.md):** the Win7 family arrives through a
+PECI query the WDDM driver asks of its own device layer; the XP miniport's family arrives through
+its device-table record. Neither is the other's form. The port must be stated in XP x64 terms:
+what the miniport reads, from where, in which init callback, and why that is the XPDM-correct
+source — not "atikmdag asks PECI, so patch our code to ask PECI". The three blind scans for the
+final `hwmgr+8` store are recorded as failures; the next step is understanding the two models'
+init contracts, not another scan.
