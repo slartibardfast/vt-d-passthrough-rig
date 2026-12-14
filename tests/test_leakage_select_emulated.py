@@ -47,7 +47,7 @@ def test_an_evv_id_comes_back_as_its_cac_value_with_no_assert():
     h, assert_calls = harness()
     fill(h)
     slot = emulate.SCRATCH_BASE + 0x2000
-    h.write_bytes(slot, struct.pack("<I", 0xFF))
+    h.write_bytes(slot, struct.pack("<I", 0xFF01))
     r = h.call_function(h.va_of_file(CONSUMER_FILE), rcx=HWMGR, rdx=slot)
     assert r["reason"] == "returned", r
     assert struct.unpack("<I", h.uc.mem_read(slot, 4))[0] == leakage_stub.HAWAII_LEAKAGE[0]

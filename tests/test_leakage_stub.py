@@ -43,7 +43,7 @@ def test_the_table_is_filled_with_eight_keyed_values():
     keys = struct.unpack("<8H", u.mem_read(PRIV + 0x37A, 16))
     vals = struct.unpack("<8H", u.mem_read(PRIV + 0x38A, 16))
     assert count == 8
-    assert keys == tuple(range(0xFF, 0x107))
+    assert keys == tuple(range(0xFF01, 0xFF09))
     assert vals == leakage_stub.HAWAII_LEAKAGE
 
 

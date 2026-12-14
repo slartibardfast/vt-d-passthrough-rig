@@ -38,7 +38,10 @@ def _words(base, off, values):
 
 
 def build(base_va, resume=FILL_CALL_TARGET, values=HAWAII_LEAKAGE):
-    keys = tuple(0xFF + i for i in range(len(values)))
+    # Win7's EVV loop (PhwIceland_GetEVVVoltages) keys the same count/ids/values table by
+    # 0xFF01..0xFF08, and our caller (FUN_001103a4) passes the second field of each dependency
+    # pair, which carries that id. 0xFF..0x106 was the wrong id space.
+    keys = tuple(0xFF01 + i for i in range(len(values)))
     assert all(v <= BOUND for v in values), "a value above 0xff00 would assert"
     code = bytearray()
     code += b"\x52"                                      # push rdx (the allocation size)
