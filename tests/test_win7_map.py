@@ -486,7 +486,7 @@ def test_state_array_walker_and_the_rom_tables(stagee):
     the ROM: 2 states (indices {0} and {1,2}), 3 clock entries."""
     secs = sections(stagee)
     body = stagee[off_of(secs, 0xE5EF0):off_of(secs, 0xE5EF0) + 0x20]
-    assert body[:4] == bytes.fromhex("4883ec28")             # sub rsp, 0x28
+    assert body[:8] == bytes.fromhex("4853555657415441")     # push rbx,rbp,rsi,rdi,r12
     rom_path = os.path.join(os.path.dirname(__file__), "..", "290x-vbios.rom")
     if not os.path.exists(rom_path):
         pytest.skip("VBIOS not present")
