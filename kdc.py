@@ -204,6 +204,10 @@ def handle(kd, ptype, bcount, pid, cksum, data):
                     kd.step_over()
                     return
             kd.send_control(T_ACK, pid)
+            if len(data) > 0x34 and struct.unpack_from("<I", data, 0x20)[0] == 0x80000003:
+                kd.send_data(T_MANIPULATE, manip_body(API_GET_CONTEXT,
+                             struct.pack("<I", 0x10003F)), kd.my_pid)
+                kd.pending = "ctx-dump"
             # THE BACKLOG FLUSH: hours of unread replies queue ahead of
             # every fresh packet; raw-discard until the socket is quiet,
             # then the parsed drain handles only fresh traffic.
@@ -248,13 +252,29 @@ def handle(kd, ptype, bcount, pid, cksum, data):
         ret = struct.unpack_from("<i", data, 8)[0] if len(data) >= 12 else 0
         log("RX manipulate api=%#x ret=%#x len=%d" % (api, ret & 0xFFFFFFFF, len(data)))
         pending = getattr(kd, "pending", None)
-        if pending in ("step-patch", "step-go", "ctx-dump", "read-dump", "write-dump"):
+        if pending in ("step-patch", "step-go", "ctx-dump", "read-dump", "write-dump",
+                       "hwbreak-set", "hwbreak-go"):
             pass
         elif len(data) > 56:
             for j in range(0, len(data), 16):
                 chunk = data[j:j+16]
                 asc = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
                 log("    %04x  %s  %s" % (j, chunk.hex(" "), asc))
+        if pending == "hwbreak-set" and len(data) > 56 + 0xF8:
+            ctx = bytearray(data[56:])
+            struct.pack_into("<Q", ctx, DR0_OFFSET, kd.hw_addr)
+            struct.pack_into("<Q", ctx, DR7_OFFSET, dr7_enable_exec())
+            body = manip_body(API_SET_CONTEXT, struct.pack("<II", 0, len(ctx)))
+            kd.send_data(T_MANIPULATE, body + bytes(ctx), kd.my_pid)
+            log("hwbreak: DR0=%#x DR7=%#x (execute, one byte)" % (kd.hw_addr, dr7_enable_exec()))
+            kd.pending = "hwbreak-go"
+            kd.send_control(T_ACK, pid)
+            return
+        if pending == "hwbreak-go":
+            kd.pending = None
+            kd.send_control(T_ACK, pid)
+            kd.continue_go()
+            return
         if pending == "step-patch" and len(data) > 56 + 0xF8:
             ctx = bytearray(data[56:])
             rip = struct.unpack_from("<Q", ctx, 0xF8)[0]
@@ -400,6 +420,24 @@ def captor_catch(kd, newstate, pid, data):
         pass
 
 
+DR0_OFFSET = 0x48          # AMD64 CONTEXT: Dr0 at 0x48, Dr7 at 0x70, Rax at 0x78
+DR7_OFFSET = 0x70
+
+
+def dr7_enable_exec():
+    """L0=1, RW0=00 (execute), LEN0=00 (one byte), every other bit clear."""
+    return 1
+
+
+def descriptor_fields(blob):
+    """The uploader's descriptor: count at +0, load address at +8, size at +0xC, source at +0x10."""
+    if len(blob) < 24:
+        raise ValueError("a descriptor needs 24 bytes")
+    count, _pad, load, size = struct.unpack_from("<IIII", blob, 0)
+    return {"count": count, "load": load, "size": size,
+            "source": struct.unpack_from("<Q", blob, 0x10)[0]}
+
+
 def note_target_pid(kd, pid):
     """Remember the id the target's last packet carried: the KD wire expects the debugger's
     next packet to use it, and a static id leaves ReadMemory unanswered (measured on the
@@ -445,6 +483,16 @@ def _dispatch_cmd(kd, line):
         pid = int(parts[1], 16) if len(parts) > 1 else None
         kd.send_data(T_MANIPULATE, manip_body(API_GET_VERSION),
                      pid if pid is not None else kd.my_pid)
+    elif line.startswith("hwbreak "):
+        try:
+            addr = int(line.split()[1], 16)
+        except (ValueError, IndexError):
+            log("  bad hwbreak command")
+            return
+        kd.hw_addr = addr
+        kd.send_data(T_MANIPULATE, manip_body(API_GET_CONTEXT,
+                     struct.pack("<I", 0x10003F)), kd.my_pid)
+        kd.pending = "hwbreak-set"
     elif line.startswith("read"):
         try:
             _, a, n = line.split()

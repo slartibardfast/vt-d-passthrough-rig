@@ -37,6 +37,12 @@ class QuietKd:
         self.my_pid = 0x80800001
         self.pending = None
 
+    def send_data(self, ptype, data, pid=None):
+        self.s.sent.append((ptype, bytes(data), pid))
+
+    def send_control(self, ptype, pid):
+        self.s.sent.append((ptype, b"", pid))
+
 
 def test_a_command_dispatches_while_no_packet_arrives(tmp_path, monkeypatch):
     kdc = load()
@@ -75,3 +81,28 @@ def test_a_manipulate_uses_the_target_last_seen_id(tmp_path, monkeypatch):
     kdc.note_target_pid(kd, 0x80800000)          # the target's last packet id
     kdc._dispatch_cmd(kd, "read fffffadfab470580 20")
     assert kd.sent_pids == [0x80800000]
+
+
+def test_the_execution_breakpoint_enables_only_dr0():
+    """DR7 L0=1 with RW0=00 (execute) and LEN0=00 (one byte) is exactly 1."""
+    kdc = load()
+    assert kdc.dr7_enable_exec() == 1
+
+
+def test_a_hwbreak_command_records_the_address_and_asks_for_the_context(tmp_path, monkeypatch):
+    kdc = load()
+    monkeypatch.setattr(kdc, "RIG", str(tmp_path))
+    kd = QuietKd()
+    kdc._dispatch_cmd(kd, "hwbreak 0x12bc1e")
+    assert kd.hw_addr == 0x12BC1E
+    assert kd.pending == "hwbreak-set"
+    assert kd.s.sent, "the GetContext request must be sent"
+
+
+def test_the_descriptor_parses_as_count_load_size_source():
+    """The uploader reads [RDX]=count, [RDX+8]=load address, [RDX+0xC]=size, [RDX+0x10]=source."""
+    import struct
+    kdc = load()
+    blob = struct.pack("<IIIIQ", 1, 0, 0x20000, 0x1FDEC, 0x32C120)
+    assert kdc.descriptor_fields(blob) == {"count": 1, "load": 0x20000,
+                                           "size": 0x1FDEC, "source": 0x32C120}
