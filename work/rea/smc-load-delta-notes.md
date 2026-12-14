@@ -246,3 +246,34 @@ the guest is held, require the whole `0x1FDEC` payload to equal the ucode (the f
 have written yet - the guest is frozen at the return), then restore the byte, step and resume.
 If a boot's read differs, the instrument broke too late or read too slowly; the criterion does
 not grow a tolerance.
+
+## The emulation gate, and what the pair question actually needs (2026-12-14)
+
+`emulation-gate.py` now runs before a candidate can become a channel (`channel-image.sh` calls it
+before copying the base image). Three checks hold for the unpatched base and for any candidate:
+the family guard rejects a below-bound tag, its accept path reaches the pre-check with the image
+table, and `CIslands_UploadSMCFirmware` writes exactly the source its own descriptor names. A
+candidate seeded with one invalid opcode at the guard's entry is refused (2 of 3 checks fail).
+5 tests; the gate is receipted for `plan/0012#the-emulation-gate-before-every-boot`.
+
+**The SMC pair: what is established, and what is not.** The registered access trace
+(`plan/0012#the-smc-access-trace-on-one-normal-xp-boot`) records the guest writing only BAR5
+`0x200`/`0x204` - pair 0 - on a normal XP boot of this driver. That is the runtime half, and it is
+the half a guard needs to avoid collision.
+
+The static half was attempted three ways and is **not** settled:
+
+1. displacement search for `[reg+0x200]` stores and `[reg+0x204]` loads: 17 and 4 procedures
+   respectively, and **no procedure contains both**. The SMC pair is therefore not addressed by two
+   literal offsets in one function;
+2. the same search for the other three pairs returns dozens of ordinary struct-field accesses
+   (`0x208`, `0x210`, ... are common field offsets), so it cannot distinguish an SMC pair from a
+   device-extension field;
+3. `FUN_000eab6c`, which looked like a pair selector, turned out to write byte-swapped fields of a
+   *packet* at `+0x200/+0x204/+0x208` - not MMIO registers at all.
+
+The pair is composed inside the platform callback that `PHM_ReadRegister`/`PHM_WriteRegister`
+reach: `PECI_ReadRegister`/`PECI_WriteRegister` build a 0x40-byte request and call
+`(*(*ctx + 0xf8))(ctx[1], &req)`. **That callback is the same unknown the pair task needs**, and it
+is not named yet. Until it is, the static enumeration stays open; the trace answer (pair 0 only)
+stands on its own and is the evidence the sensor guard's pair choice rests on.
