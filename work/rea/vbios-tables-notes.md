@@ -30,3 +30,21 @@ AGENTS.md's guiding principle: understanding before action. A VBIOS decode is da
 into the XP miniport; a field read at the wrong offset would be a transposed constant pretending to
 be measured. The identified rows above are cross-checked against an independent measurement of this
 exact card (A.6, hwprobe); the rest waits for the struct definitions to be read.
+
+## The struct-definition search, and the method it forces (2026-12-14, second pass)
+
+The PPLIB structure definitions (`_ATOM_PPLIB_POWERPLAYTABLE2/3`, `_ATOM_PPLIB_R600_CLOCK_INFO`,
+`_ATOM_PPLIB_STATE_V2`, `_ATOM_PPLIB_CI_CLOCK_INFO`) are **not present in any fetchable mainline
+header**: checked `drivers/gpu/drm/radeon/atombios.h` at v3.12, v3.14, v3.18, v4.9, v4.19, v5.4
+and master; `drivers/gpu/drm/amd/include/atombios.h` at v4.19; `atomfirmware.h` at v4.19, v5.15,
+v6.1; and `atom_pplib.h` does not exist at v4.4 through v4.16 or v6.1 (kernel.org mirrors probed
+because GitHub raw rate-limited). `ci_dpm.c` consumes the types, so they existed at its build time
+in a header the tree no longer ships.
+
+**The method that follows:** the table is decoded from a parser that demonstrably reads it — our
+own 14.4 driver. Both 14.4 binaries walk the same PowerPlay table (the XP driver's PowerPlay and
+the Win7 driver's `PP_Tables_*`), and their parsers are in hand: decompile the table-walk in the
+XP driver and read each field at the offset the parser actually uses. That is the
+understanding-first route and it needs no third-party header; the A.6 sizes/revs remain the
+independent anchor, and the radeon constants already cross-checked (the powertune structs) stay
+the value oracle.
