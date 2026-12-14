@@ -277,3 +277,36 @@ reach: `PECI_ReadRegister`/`PECI_WriteRegister` build a 0x40-byte request and ca
 `(*(*ctx + 0xf8))(ctx[1], &req)`. **That callback is the same unknown the pair task needs**, and it
 is not named yet. Until it is, the static enumeration stays open; the trace answer (pair 0 only)
 stands on its own and is the evidence the sensor guard's pair choice rests on.
+
+## Naming the register callback: the indirection, and the searches that failed (2026-12-14)
+
+The instruction is now read exactly, from `FUN_000d4d38` (`PECI_ReadRegister`):
+
+```
+MOV RAX, [RDI]            ; RDI = the object at hwmgr+0x40
+MOV RCX, [RAX + 0x8]      ; the handle passed as the callback's first argument
+CALL qword ptr [RAX+0xf8] ; the callback
+```
+
+So `*ctx` is **not a vtable**: it is an interface block whose `+8` holds a handle and whose `+0xf8`
+holds one function pointer. The earlier wording ("vtable slot 31") was an assumption about the
+shape and is corrected here; the call itself is confirmed from the bytes.
+
+What was tried, and what each attempt established:
+
+| attempt | result |
+|---|---|
+| static pointer tables with a slot 31 | two tables; slot 31 is `FUN_001177ac` (a one-bit getter) and `FUN_0014dccc` (`return 0`) - neither is it |
+| `[reg+0xf8]` stores whose source is a function pointer | 19 sites; the hwmgr-cluster ones copy ACPI/ATPX callback pairs (`FUN_000f5460` stores `{+0xf0,+0xf8}` then calls `FUN_000d688c` with `0xff00002c`), not the register path |
+| literal SMC pair offsets in one function | none: 17 procedures store `[reg+0x200]`, 4 load `[reg+0x204]`, empty intersection |
+| interface-block shape (`+8` and `+0xf8` both executable pointers) | **4,359** candidates across `.rdata`/`.data`; the shape is a common dispatch table, so it does not discriminate |
+
+**Conclusion:** the callback is a runtime-assigned field of an interface block, and no static
+pattern tried here names it uniquely. The honest next instrument is a runtime read at the
+indirection: break at `VA 0xd4d83`, read `RAX+0xf8`, and record the target - the KD client now
+dispatches while the target is quiet and uses the target's packet id, which is what the earlier
+attempts lacked. That is a card session and it waits behind the sensor guard, per the plan's edge
+(`#the-smc-index-pair-the-miniport-uses` -> `#the-card-sensor-guard`).
+
+The runtime half of the pair question is unaffected and stands: the guest writes only BAR5
+`0x200`/`0x204`, so a guard sampling through `0x210`/`0x214` cannot collide with it.
