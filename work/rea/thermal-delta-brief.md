@@ -72,3 +72,28 @@ dc asked whether the driver could read the fan table from ROM and use it. Three 
 So the fan data is absent from this VBIOS. The driver cannot read it; it must either carry its own
 policy or not run the check. The plan's own thresholds (stop the load at 90 C, abort at 95 C) are the
 natural basis for an own policy, but fan ramp values are a safety choice, not a decode.
+
+## Correction (dc's cross-reference): the fan data is in the ROM, in `sThermalController` (2026-12-14)
+
+dc asked whether Linux carries this data. It does, and it shows where to look: amdgpu's
+`processpptables.c` reads the fan information from **`powerplay_table->sThermalController`** -
+`ucFanParameters` (with the NOFAN bit), `ucFanMinRPM`, `ucFanMaxRPM`, tachometer pulses - and only
+consults `usFanTableOffset` for an optional table (`use_hw_fan_control` when it is zero). It is a
+**struct field in the PowerPlay table**, not a separate table, which is why a whole-ROM search for a
+table shape found nothing.
+
+The ROM has it: `ATOM_PPLIB_THERMALCONTROLLER` at PowerPlay `+0x19` (offset computed from
+`pptable.h`; the earlier note mislabelled these bytes "platform caps"):
+
+```
+type 0x12, i2cLine 0x00, i2cAddr 0x00, fanParameters 0x02, minRPM 0x00, maxRPM 0x3C (60 -> 6000 RPM)
+```
+
+And our own driver **already parses it**: `FUN_000e6358` reads `+0x19..+0x1e` and stores type,
+i2c line/address, the NOFAN bit (`+0x1c >> 7`), tachometer pulses (`+0x1c & 0xf`), and min/max RPM
+(`+0x1d * 100`, `+0x1e * 100`) into the controller struct at `+0x1c0..+0x1cf`.
+
+So the earlier statement "the ROM carries no fan data" is **wrong** and is corrected here: it carries
+no separate fan *table*, but it carries the thermal controller, and the driver reads it. The open
+question narrows to what `priv+0x40c` is and why it is zero when `TF_CIslands_Thermal_SetupFanTable`
+runs - a different field from the parsed controller at `+0x1c0`.
