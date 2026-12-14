@@ -83,3 +83,30 @@ Still open: the **state and clock arrays** — the parser that walks them is amo
 `0xe71a0` and the `0xe6758`/`0xe6fc0` pair, and the `+0x2c` sub-table (`0x16` entries) is the
 current best candidate for the state array. The next pass reads those two parsers and follows
 the stride the driver uses.
+
+## The state walker, found; the clock-entry width is the last open field (2026-12-14, fifth pass)
+
+**`0xe5ef0`** is the PPLIB state-array walker — its own asserts name it
+(`0 < pPowerPlayTable->ucStateEntrySize`, `Invalid PowerPlay Table`, `statesEnd < tablesEnd`,
+`clocksEnd < tablesEnd`, `nonClocksEnd < tablesEnd`). For tables at revision six or later (ours is
+six) it reads, at **unaligned offsets**: `u16+9` = **state-array offset** (its first byte is the
+state count), `u16+0xb` = **clock-array offset**, `u16+0xd` = **nonclock-array offset**; each state
+occupies `count+2` bytes; the end-of-array arithmetic multiplies a count byte by (highest index + 1)
+and bounds the result by `usStructureSize`.
+
+**Applied to the ROM's table at `0xA582`:** state array at `+0x58`, clock array at `+0x60`,
+nonclock array at `+0x7D`; **two states** (`02`), whose clock-index sets are `{0}` and `{1,2}`
+(two levels and a three-way top state), and **three clock entries** (`03`) — a consistent,
+structurally sound read.
+
+**The last open field: the clock-entry width.** The entry bytes begin
+`40 96 01 d0 fb 01 02 10 00 fc 1b 01 48 e8 01 20 10 00 30 75 00`. Read as 24-bit pairs they
+contain the card's known figures — `0x019640` = 104,000 (10 kHz = 1040 MHz), `0x01FBD0` = 130,000
+(1300 MHz), `0x01E848` = 125,000 (**1250 MHz**, the memory clock). Which pairing and stride is the
+driver's is decided by the field it multiplies the count by (the `ucClockInfoSize` byte the same
+walker reads) — that read is the next line of the decompile, and the decode closes with it. The
+numbers themselves agree with the card's clocks, so the table is the right table and the offsets
+are the right offsets.
+
+`RIG` in the newest test is a module-level constant from the sibling test file; the test uses the
+VBIOS beside it (skipped when absent).

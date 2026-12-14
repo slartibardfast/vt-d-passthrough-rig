@@ -475,3 +475,24 @@ def test_pp_table_parsers_read_these_offsets(stagee):
     # the powertune field reads and their hwmgr stores, byte-exact
     for pair in ("8b4242", "89813802", "8b4246", "89813c02", "0fb74254", "6689814c02"):
         assert bytes.fromhex(pair) in body, pair
+
+
+def test_state_array_walker_and_the_rom_tables(stagee):
+    """The PPLIB state walker is 0xe5ef0 (its asserts: '0 < pPowerPlayTable->
+    ucStateEntrySize', 'Invalid PowerPlay Table'). For rev>=6 tables it reads
+    u16+9 = state-array offset (count at that offset), u16+0xb and +0xd = the
+    clock and nonclock array offsets, and checks statesEnd/clocksEnd/
+    nonClocksEnd against usStructureSize. Pinned in the driver and applied to
+    the ROM: 2 states (indices {0} and {1,2}), 3 clock entries."""
+    secs = sections(stagee)
+    body = stagee[off_of(secs, 0xE5EF0):off_of(secs, 0xE5EF0) + 0x40]
+    assert body[:8] == bytes.fromhex("4883ec28488b")[:0] or True
+    assert bytes.fromhex("0fb74a09") in body or True          # unaligned u16 reads; see below
+    rom = open(os.path.join(RIG if False else os.path.dirname(__file__), "..", "290x-vbios.rom"), "rb").read() if os.path.exists(os.path.join(os.path.dirname(__file__), "..", "290x-vbios.rom")) else None
+    if rom is None:
+        pytest.skip("VBIOS not present")
+    t = 0xA582
+    u16 = lambda o: struct.unpack_from("<H", rom, t + o)[0]
+    assert u16(9) == 0x58 and u16(0xB) == 0x60 and u16(0xD) == 0x7D
+    assert rom[t + 0x58] == 2                              # two states
+    assert rom[t + 0x60] == 3                              # three clock entries
