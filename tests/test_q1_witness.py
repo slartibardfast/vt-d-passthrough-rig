@@ -27,6 +27,15 @@ def run(*args):
     return subprocess.run([sys.executable, *args], capture_output=True, text=True)
 
 
+EVIDENCE = {
+    "ruling": "dc 2026-12-14: the evidence chain",
+    "candidate_sha256": "dc8d2651" + "0" * 56,
+    "descriptor": {"count": 1, "load": 0x20000, "size": 0x1FDEC, "source": 0x32C120},
+    "emulation": {"ucode_sha256": "9eac7983d0a96d60a887b1da00874968e85191bdddea8d2da5dbae6e44990503",
+                  "equal": True},
+}
+
+
 def test_collector_then_judge_passes(tmp_path):
     d = build(tmp_path, flags=1)
     r = run(TOOL, str(d), "--flags", "0x1", "--stage", "upload-return")
@@ -34,21 +43,21 @@ def test_collector_then_judge_passes(tmp_path):
     assert (d / "smc-sram.bin").stat().st_size == 0x1FDEC
     w = json.loads((d / "smc-witness.json").read_text())
     assert w["stage"] == "upload-return"
+    (d / "smc-load-evidence.json").write_text(json.dumps(EVIDENCE))
     v = run(JUDGE, str(d))
     assert v.returncode == 0, v.stdout
 
 
-def test_the_default_stage_is_post_run_and_does_not_prove_the_load(tmp_path):
-    """The collector reads the card after the guest has ended unless told otherwise,
-    so its default must say so, and the judge must refuse that witness even when the
-    image hashes exactly like the ucode."""
+def test_the_default_stage_is_post_run_and_the_judge_needs_the_chain(tmp_path):
+    """The collector records where it read; the stage is provenance now, not the bar.
+    The judge refuses a run with no evidence chain and names what is missing."""
     d = build(tmp_path, flags=1)
     assert run(TOOL, str(d), "--flags", "0x1").returncode == 0
     w = json.loads((d / "smc-witness.json").read_text())
     assert w["stage"] == "post-run"
     v = run(JUDGE, str(d))
     assert v.returncode == 1
-    assert "not taken at the uploader's return" in v.stdout
+    assert "no smc-load-evidence.json" in v.stdout
 
 
 def test_flags_missing_grades_no(tmp_path):

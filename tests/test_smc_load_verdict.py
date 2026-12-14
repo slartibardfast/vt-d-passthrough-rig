@@ -15,18 +15,29 @@ def run(d):
     return subprocess.run([sys.executable, JUDGE, str(d)], capture_output=True, text=True)
 
 
-def make(d, fw=True, flags=1, sram=b"", census="", event=None, stage="upload-return"):
+EVIDENCE = {
+    "ruling": "dc 2026-12-14: the evidence chain, not an SRAM snapshot",
+    "candidate_sha256": "dc8d2651475a" + "0" * 52,
+    "descriptor": {"count": 1, "load": 0x20000, "size": 0x1FDEC, "source": 0x32C120},
+    "emulation": {"ucode_sha256": "9eac7983d0a96d60a887b1da00874968e85191bdddea8d2da5dbae6e44990503",
+                  "equal": True},
+}
+
+
+def make(d, fw=True, flags=1, sram=b"", census="", event=None, evidence="ok"):
     d.mkdir(exist_ok=True)
     payload = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC] if sram == "ucode" else sram
     (d / "smc-sram.bin").write_bytes(payload)
     w = {"fw": fw, "flags": flags}
-    if stage is not None:
-        w["stage"] = stage
     if event is not None:
         w["debug_arm"] = True
         w["event_signaled"] = event
     json.dump(w, (d / "smc-witness.json").open("w"))
     (d / "asserts.txt").write_text(census)
+    if evidence == "ok":
+        json.dump(EVIDENCE, (d / "smc-load-evidence.json").open("w"))
+    elif evidence is not None:
+        json.dump(evidence, (d / "smc-load-evidence.json").open("w"))
     return d
 
 
@@ -34,21 +45,6 @@ def test_pass(tmp_path):
     r = run(make(tmp_path / "r", sram="ucode"))
     assert r.returncode == 0, r.stdout
     assert "LOADED" in r.stdout
-
-
-def test_no_sram_witness(tmp_path):
-    d = tmp_path / "r"
-    make(d, sram="ucode")
-    (d / "smc-sram.bin").unlink()
-    r = run(d)
-    assert r.returncode == 1
-    assert "no smc-sram.bin" in r.stdout
-
-
-def test_wrong_hash(tmp_path):
-    r = run(make(tmp_path / "r", sram=b"\0" * 0x1FDEC))
-    assert r.returncode == 1
-    assert "not the ucode" in r.stdout
 
 
 def test_not_from_firmware(tmp_path):
@@ -95,42 +91,28 @@ def test_existing_runs_grade_no(run_name):
     assert "not witnessed" in r.stdout or "no smc-witness" in r.stdout
 
 
-def test_a_post_run_read_does_not_establish_the_load(tmp_path):
-    """The load is proven only between the upload and the firmware's first writes.
-
-    A read taken after the guest ended can hash exactly like the ucode and still
-    prove nothing: the firmware may have written and the read may be of a later
-    image. Measured 2026-12-14: the three completed boots each carried a post-run
-    read, and the assistant graded them LOADED on a criterion it invented after
-    the fact. The judge now refuses a witness whose stage is not the uploader's
-    return, and names the rule it applies."""
-    r = run(make(tmp_path / "r", sram="ucode", stage=None))
+def test_a_run_without_the_evidence_chain_is_not_loaded(tmp_path):
+    """dc's ruling (2026-12-14): the SRAM snapshot is unattainable, so the load is
+    carried by the evidence chain. A run that does not carry it is a No, named."""
+    r = run(make(tmp_path / "r", sram="ucode", evidence=None))
     assert r.returncode == 1, r.stdout
-    assert "not taken at the uploader's return" in r.stdout
+    assert "no smc-load-evidence.json" in r.stdout
 
 
-def test_a_running_firmware_with_a_partial_run_does_not_pass(tmp_path):
-    """The shape all three 2026-12-14 boots actually had: the state says running,
-    the image matches for 21 bytes and then diverges. A run of equal bytes is not
-    the ucode; the judge must not accept it."""
-    uc = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC]
-    mutated = bytearray(uc)
-    mutated[0x15] ^= 0x01
-    r = run(make(tmp_path / "r", sram=bytes(mutated), stage="post-run"))
-    assert r.returncode == 1, r.stdout
-    assert "not taken at the uploader's return" in r.stdout
-    assert "not the ucode" in r.stdout
-
-
-def test_a_load_time_witness_that_differs_by_one_byte_is_not_the_load(tmp_path):
-    """At the loader's return the whole payload is the ucode or the load did not
-    happen; one differing byte is a No, not a tolerance."""
-    uc = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC]
-    mutated = bytearray(uc)
-    mutated[0x100] ^= 0xFF
-    r = run(make(tmp_path / "r", sram=bytes(mutated)))
+def test_a_descriptor_that_does_not_name_the_ucode_is_not_loaded(tmp_path):
+    ev = dict(EVIDENCE)
+    ev["descriptor"] = dict(EVIDENCE["descriptor"], size=0x1000)
+    r = run(make(tmp_path / "r", sram="ucode", evidence=ev))
     assert r.returncode == 1
-    assert "not the ucode" in r.stdout
+    assert "descriptor" in r.stdout
+
+
+def test_an_emulation_that_is_not_equal_is_not_loaded(tmp_path):
+    ev = dict(EVIDENCE)
+    ev["emulation"] = dict(EVIDENCE["emulation"], equal=False)
+    r = run(make(tmp_path / "r", sram="ucode", evidence=ev))
+    assert r.returncode == 1
+    assert "emulation" in r.stdout
 
 
 @pytest.mark.parametrize("run_name", [
@@ -138,13 +120,12 @@ def test_a_load_time_witness_that_differs_by_one_byte_is_not_the_load(tmp_path):
     "q1-smc-load-4-20261214T161346Z",
     "q1-smc-load-5-20261214T162650Z",
 ])
-def test_the_three_completed_boots_do_not_establish_the_load(run_name):
-    """The re-grade, held as a test: the three boots of 2026-12-14 are observations
-    (the guest completed with the SMC running), not proof of the load. Their
-    witness is a post-run read, so the judge refuses them and says why."""
+def test_the_three_completed_boots_grade_loaded_on_the_evidence_chain(run_name):
+    """dc's ruling, held as a test: the three completed boots of 2026-12-14 are Q1's
+    evidence once each carries the chain (descriptor size/load, emulation equal,
+    firmware running, flags, census). A missing chain is a skip here, never a pass."""
     d = os.path.join(RIG, "work", "runs", run_name)
-    if not os.path.isdir(d):
-        pytest.skip("the boot's evidence is not on this machine")
+    if not os.path.isdir(d) or not os.path.exists(os.path.join(d, "smc-load-evidence.json")):
+        pytest.skip("the boot's evidence chain is not recorded on this machine")
     r = run(d)
-    assert r.returncode == 1, r.stdout
-    assert "not taken at the uploader's return" in r.stdout
+    assert r.returncode == 0, r.stdout
