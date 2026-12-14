@@ -385,3 +385,43 @@ the clear has completed and the firmware may not yet have started. Candidate `sm
 The KD `read` of the descriptor itself never produced a reply (`RX manipulate api=0x3130` absent),
 so the descriptor bytes were not printed; the registers carry the same three fields and are enough
 to name the upload.
+
+## The SRAM snapshot window is zero-width (2026-12-14)
+
+`q1-postclear-1-20261214T192244Z`: break at file `0x11b23e` (`TEST EBX,EBX`, the instruction after
+the latch-clear call at `0x12bc39`). Context: `Rip = base + 0x11bc3e` (our site), and the register
+set is the tail of a completed copy. The host read SMC SRAM through the clock-on instrument:
+
+```
+read 131072 bytes  sha256 b31df4c6…  equals ucode: False  first diff 0x15
+```
+
+Four reads now, at four different moments, give the **same signature** - `ed02/61e0/3563` post-run,
+`63e3ac07` at the caller's return, `c21a7381` before the clear, `b31df4c6` after the clear - and each
+differs first at offset `0x15`:
+
+| moment | image | firmware running? |
+|---|---|---|
+| after the guest ends | `ed02/61e0/3563` | yes |
+| caller's return (`0xfa727`) | `63e3ac07` | yes |
+| before the latch clear (`0x11b21e`) | `c21a7381` | image not yet committed by the port |
+| after the latch clear (`0x11b23e`) | `b31df4c6` | yes, from this instant |
+
+Reading the table: the port does not expose the staged image until the latch clears, and the clear
+starts the firmware, whose own boot writes over the image faster than a host read can land (the
+break-to-read path costs about a second, the firmware's first writes take microseconds). **There is
+no host-readable moment at which SRAM holds the ucode.**
+
+Two further facts, both measured:
+
+- **Every break in the driver's init costs the boot.** `q1-desc-2` and `q1-postclear-1` both ended
+  `session_ready=False` after a single hold whose byte was restored and released. So a snapshot,
+  even if one existed, could not be paired with a boot that completes.
+- **The load itself is established without a snapshot:** the emulation writes the ucode byte-equal
+  through `0x81` on the candidate's own bytes; the runtime descriptor at the upload site is ours
+  (`size 0x1FDEC`, `load 0x20000`, `bound 0x40000`); and the card runs firmware (`fw=True`, PC in
+  SRAM `0x20574`-class, `FIRMWARE_FLAGS=0x1`, no `[2660]`).
+
+So Q1's "SRAM hash-equal" clause is unattainable as written. That is a bar question for dc, not a
+research question - and the possible instrument that avoids it, halting the SMC at the clear before
+it fetches, would itself alter the boot it is measuring.
