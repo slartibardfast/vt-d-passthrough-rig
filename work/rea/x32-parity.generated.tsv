@@ -1,0 +1,13 @@
+item	x64_offset	expected	state	note
+device record 67B0	0x1F13D0	did 0x67B0	stock=MISSING stageE=ok combined=ok table-full=ok	stage A edit
+device record 67B1	0x1F13F0	did 0x67B1	stock=MISSING stageE=ok combined=ok table-full=ok	stage A edit
+device-ID switch retarget	0x119D4F	2d b0 67 00 00	stock=MISSING stageE=MISSING combined=MISSING table-full=ok	the switch delta (peer 2.4); stock and stageE carry sub eax,0x6640
+67B1 branch fix	0x119D5C	peer Test AA byte	stock=MISSING stageE=MISSING combined=MISSING table-full=ok	the branch fix (peer 2.4); compared against stock
+tile table PIPE_CONFIG 17	0x226600	32 entries	stock=MISSING stageE=ok combined=ok table-full=ok	the tile-table delta (peer 2.1)
+cap struct 16/4/4/11	0x226D24	16/4/4/11	stock=MISSING stageE=MISSING combined=MISSING table-full=ok	the caps delta (peer 2.2); max_tile_pipes 16 is table-full only; stageE and combined read 7
+raster SE half	0x226D64	0x3A000012 / 0x2E	stock=MISSING stageE=ok combined=ok table-full=ok	the raster delta (peer 2.3); packer half left stock
+SMC slot donor fill	0x2E28AB	donor 100355ef	stock=MISSING stageE=MISSING combined=ok table-full=ok	the slot fill (peer Test H); a DELTA, not part of any base
+descriptor redirect P1	0x8EDF5	lea 0x303728	stock=MISSING stageE=MISSING combined=ok table-full=ok	a delta on top of stageE (combined = stageE + this, proven by diff)
+reader P2	0xA9BCC	mov rax,r13; nop; nop	stock=MISSING stageE=MISSING combined=ok table-full=ok	a delta on top of stageE
+reader P3 value site	0xA9BD1	combined 488d4008 | table-full 488d4012	stock=488b40088b04 stageE=488b40088b04 combined=488d40088b04 table-full=488d40128b04	TWO variants in the record's own builds: the plan/0007 spec wrote +0x08, the plan/0009 parity table +0x12
+PE checksum	-	-	stock=4ace20660e4e stageE=8a77818ca9ae combined=f6f2e6866892 table-full=ebf4406b1cad	every binary carries its own
