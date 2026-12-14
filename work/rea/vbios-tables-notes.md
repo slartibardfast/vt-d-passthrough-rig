@@ -1,0 +1,32 @@
+# The 290X VBIOS tables: what is identified, what is open (2026-12-14)
+
+ROM: `290x-vbios.rom`, 131,072 bytes, 0x55AA header; ATOM structure at 0x214
+(`24 00 01 01` then the `ATOM` marker, then the version words, PCIR at 0x23A).
+
+## Identified against the plan/0004 A.6 oracle (hwprobe measurements on this card)
+
+| table | ROM offset | header | A.6 oracle | verdict |
+|---|---|---|---|---|
+| PowerPlayInfo | `0xA582` | size 648 (`0x288`), format rev 6, content 1 | 648 bytes | size matches; the internal PPLIB layout is OPEN, see below |
+| ASIC_ProfilingInfo | `0xB2C4` | size 148 (`0x94`), **format rev 3**, content 1 | rev 3.1, 148 bytes | **matches exactly** |
+
+Both are the only candidates of their exact size with sane header revisions; the profiling table's
+rev-3.1 identity is confirmed twice over (size and revision).
+
+## Observed but not yet decoded
+
+- the PowerPlay table's bytes contain `e8 03` (1000) near the head and clock-like sequences
+  (`c4 00` = 196, `d3 03` = 979, `58 02`, `7d 00`, `84 03`), consistent with clock values in MHz;
+  the field offsets do not sanity-check against a guessed PPLIB layout, so **the decode waits on
+  radeon's `atom_pplib.h` struct definitions being read and laid out exactly** — guessing offsets
+  is how a decode becomes fiction.
+- `GetVoltageInfo` (A.6: 682 bytes) is not found by a common-header size of 682 in either the
+  682 or 686 form; hwprobe's count may exclude or include the header differently, so the table's
+  identity needs its own pass (search by the voltage-object content shape, not by one size).
+
+## Why this stops here rather than guessing
+
+AGENTS.md's guiding principle: understanding before action. A VBIOS decode is data we will carry
+into the XP miniport; a field read at the wrong offset would be a transposed constant pretending to
+be measured. The identified rows above are cross-checked against an independent measurement of this
+exact card (A.6, hwprobe); the rest waits for the struct definitions to be read.
