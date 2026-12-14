@@ -329,3 +329,21 @@ Where the hunt stands: the record reaches the hwmgr constructor; what remains is
 `hwmgr+8` itself (the PP chip_family), which is `adapter+0x10` and is set before `PHM_Initialize`
 runs. The next step is the caller chain of `PHM_Initialize` and the InitInfo's fields, then the
 same question on the 14.4 XP side (`FUN_0012b13c`'s family select).
+
+## PP_Initialize_internal: the call order that carries the family (2026-12-14)
+
+`PP_Initialize_internal` (`support/powerplay.c[0x7f]`, `0xb0e07c`) is the top-level PowerPlay
+entry, and its order is pinned by the three call sites:
+
+1. `0xb0e182` — `FUN_00b1acf0(hwmgr, local_28)`, the **InitInfo builder**;
+2. `0xb0e1d8` — `FUN_000a5a18(adapter, local_28, param_8)`, the **smumgr init** (the module whose
+   uploader's accept bracket is `< 0x14`);
+3. `0xb0e234` — `PHM_Initialize(adapter, local_28)`, which copies the InitInfo into the match
+   record.
+
+Earlier calls in the same function (PECI init, the hwmgr option readers at `0xb1b1e4`/`0xb1a930`,
+the 12-byte copy to `adapter+0x1e0`) precede the InitInfo build. **The family value the PP guards
+test must arrive through the InitInfo** (or through `adapter+0x10` set before this entry); the
+next step is decompiling `0xb1acf0` and the smumgr init `0xa5a18` — those two read the adapter and
+write the family. The generic store-shape scan for `+0x10` writers was tried and drowned in false
+positives; the InitInfo route is the narrow one.

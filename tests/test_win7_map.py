@@ -409,3 +409,17 @@ def test_phm_initialize_consumes_the_match_record(image):
     body = image[o:o + 0x120]
     assert body[0x8B:0x92] == bytes.fromhex("488bb9c0010000")   # mov rdi,[rcx+0x1c0]
     assert body[0xC2:0xC6] == bytes.fromhex("48895f40")         # mov [rdi+0x40],rbx
+
+
+def test_pp_initialize_internal_call_order(image):
+    """PP_Initialize_internal (support/powerplay.c[0x7f], 0xb0e07c) is the
+    top-level PP init: it builds the InitInfo at body+0x106 (0xb1acf0), runs
+    the smumgr init at body+0x15c (0xa5a18), then PHM_Initialize at body+0x1b8
+    (0xb1ecb4) with the same InitInfo - the chain that carries the family."""
+    secs = sections(image)
+    o = off_of(secs, 0xB0E07C)
+    body = image[o:o + 0x320]
+    assert body[:9] == bytes.fromhex("488bc4488958084889")
+    for k, tgt in ((0x106, 0xB1ACF0), (0x15C, 0xA5A18), (0x1B8, 0xB1ECB4)):
+        rel = struct.unpack_from("<i", image, o + k + 1)[0]
+        assert 0xB0E07C + k + 5 + rel == tgt, hex(k)
