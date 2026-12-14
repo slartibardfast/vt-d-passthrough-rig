@@ -273,3 +273,18 @@ tears down by calling function-pointer blocks at `+0x2b0..+0x3b0`; the smumgr's 
 these four pointers, installed by `SmuIceland_Initialize`.
 
 **Still open in this task:** the DPM clock/power state tables.
+
+## The clock/power state tables: four statics, the rest is runtime (2026-12-14, ninth pass)
+
+The static clock/power tables are the **four** `ci_pt_defaults` structs, in one chain:
+`DAT_003374c0` hawaii_xt, `DAT_00337510` hawaii_pro, `DAT_00337560` bonaire_xt, and
+**`DAT_003375b0` saturn_xt** (`dte_ambient_temp_base` 55, gradient `0x70000`, arrays
+`0x8C,0x247,…` — the radeon `defaults_saturn_xt` byte for byte). The chain ends there: the next
+block is 16-byte register-script records, and no static sclk/mclk array exists anywhere in the
+image (the 1000 MHz-class constants are scattered instruction immediates). **The DPM clock and
+power states are built at runtime** — from the VBIOS PowerPlay table and written into the SMC's
+TOC through the aperture and message path this map has already pinned. The peer's x86 "clock
+tables" (Tests C to G) have no static x64 counterpart in this driver; the work equivalent is the
+runtime TOC write.
+
+That closes the map's last item.

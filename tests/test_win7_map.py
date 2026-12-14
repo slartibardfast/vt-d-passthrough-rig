@@ -342,6 +342,16 @@ def test_powertune_tables_match_the_radeon_oracle(image):
     assert image[o:o + len(pro)] == pro
     o = off_of(secs, 0x337560)
     assert image[o:o + len(bon)] == bon
+    sat1 = [0x8C, 0x247, 0x249, 0xA6, 0x80, 0x81, 0x8B, 0x89, 0x86, 0xC9, 0xCA, 0xC9, 0x4D, 0x4D, 0x4D]
+    sat2 = [0x187, 0x187, 0x187, 0x1C7, 0x1C7, 0x1C7, 0x210, 0x210, 0x210,
+            0x266, 0x266, 0x266, 0x2C9, 0x2C9, 0x2C9]
+    sat = _pt_defaults(1, 0x37, 0x37, 0x70000, sat1, sat2)
+    o = off_of(secs, 0x3375b0)
+    assert image[o:o + len(sat)] == sat          # defaults_saturn_xt
+    # the chain ends here: the next block is 16-byte register-script records,
+    # not another ci_pt_defaults header - and no static sclk array exists
+    # (DPM states are built at runtime from the VBIOS table into the SMC TOC).
+    assert image[o + 76 + 4:o + 76 + 8] == bytes.fromhex("10000000")
 
 
 def test_leakage_patch_sites(image, stagee):
