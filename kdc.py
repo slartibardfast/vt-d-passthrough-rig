@@ -135,7 +135,7 @@ class Kd:
         if action is None:
             action = DBG_CONTINUE
         self.send_data(T_MANIPULATE, manip_body(API_CONTINUE2,
-                       struct.pack("<I", action)), self.my_pid)
+                       struct.pack("<I", action)), outgoing_pid(self))
 
     def step_over(self):
         # GetContext, then bump Rip past the int3, SetContext, continue.
@@ -159,6 +159,7 @@ def parse_module_name(data):
 TRAILER       = b"\xaa"               # every packet on this wire ends with 0xAA
 
 def handle(kd, ptype, bcount, pid, cksum, data):
+    note_target_pid(kd, pid)
     if ptype == T_STATE_CHANGE64:
         newstate = struct.unpack_from("<I", data, 0)[0] if len(data) >= 4 else -1
         if newstate == STATE_LOAD_SYMBOLS:
@@ -399,6 +400,17 @@ def captor_catch(kd, newstate, pid, data):
         pass
 
 
+def note_target_pid(kd, pid):
+    """Remember the id the target's last packet carried: the KD wire expects the debugger's
+    next packet to use it, and a static id leaves ReadMemory unanswered (measured on the
+    2026-12-14 debug-arm boot; the working captures' TX ids track their RX ids)."""
+    kd.last_pid = pid
+
+
+def outgoing_pid(kd):
+    return getattr(kd, "last_pid", None) or kd.my_pid
+
+
 def poll_cmd(kd):
     # one-shot command file: "version" | "read <hexaddr> <hexlen>" | "go" ...
     path = os.path.join(RIG, "cmd")
@@ -441,7 +453,7 @@ def _dispatch_cmd(kd, line):
             log("  bad read command")
             return
         u = struct.pack("<QII", addr, cnt, 0)   # u.ReadMemory
-        kd.send_data(T_MANIPULATE, manip_body(API_READ_VM, u), kd.my_pid)
+        kd.send_data(T_MANIPULATE, manip_body(API_READ_VM, u), outgoing_pid(kd))
         kd.pending = "read-dump"
     elif line.startswith("pread"):
         try:
@@ -451,7 +463,7 @@ def _dispatch_cmd(kd, line):
             log("  bad pread command")
             return
         u = struct.pack("<QII", addr, cnt, 0)   # u.ReadPhysicalMemory
-        kd.send_data(T_MANIPULATE, manip_body(API_READ_PHYS, u), kd.my_pid)
+        kd.send_data(T_MANIPULATE, manip_body(API_READ_PHYS, u), outgoing_pid(kd))
         kd.pending = "read-dump"
     elif line.startswith("write"):
         try:
@@ -462,7 +474,7 @@ def _dispatch_cmd(kd, line):
             log("  bad write command")
             return
         u = struct.pack("<QII", addr, len(payload), 0) + payload
-        kd.send_data(T_MANIPULATE, manip_body(API_WRITE_VM, u), kd.my_pid)
+        kd.send_data(T_MANIPULATE, manip_body(API_WRITE_VM, u), outgoing_pid(kd))
         kd.pending = "write-dump"
     elif line == "go":
         kd.continue_go()
@@ -478,6 +490,26 @@ def _dispatch_cmd(kd, line):
         kd.send_data(T_MANIPULATE, manip_body(API_GET_CONTEXT,
                      struct.pack("<I", 0x10003F)), kd.my_pid)   # CONTEXT_ALL
         kd.pending = "ctx-dump"
+
+def start_cmd_poller(kd, interval=0.5):
+    """Run the command file's dispatcher on its own thread, whether or not packets arrive.
+
+    poll_cmd is also called between received packets (that is where the working captures issued
+    their reads), but a quiet target leaves the reader blocked on the socket, so a `break` or a
+    `read` placed then would never be seen. Measured on the 2026-12-14 debug-arm boot. The thread
+    stops when `stop` is set; it is a daemon so a dying main loop never waits on it.
+    """
+    stop = threading.Event()
+
+    def loop():
+        while not stop.is_set():
+            poll_cmd(kd)
+            time.sleep(interval)
+
+    t = threading.Thread(target=loop, daemon=True)
+    t.start()
+    return stop
+
 
 def main():
     while True:
@@ -518,6 +550,7 @@ def main():
                 answered.wait(3.0)
 
         threading.Thread(target=knocker, daemon=True).start()
+        stop_poller = start_cmd_poller(kd)
         try:
             s.settimeout(0.5)
             while True:
@@ -530,6 +563,7 @@ def main():
                     poll_cmd(kd)
         except (ConnectionError, OSError) as e:
             log("link lost: %s - reconnecting" % e)
+            stop_poller.set()
             answered.set()
             try:
                 s.close()

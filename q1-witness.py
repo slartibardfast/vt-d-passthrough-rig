@@ -7,14 +7,18 @@ Inputs a run directory that the launcher leaves behind:
   - a KD log (`kdc-live.log` or `kd-*.log`) carrying the assert lines.
 and writes into the same directory:
   - `smc-sram.bin`: the descriptor's 0x1FDEC bytes from the SRAM read;
-  - `smc-witness.json`: fw, clock, pc, flags (from `--flags`, the FIRMWARE_FLAGS
-    read taken while the guest is gone), and the debug-arm event if given;
+  - `smc-witness.json`: stage, fw, clock, pc, flags (from `--flags`, the FIRMWARE_FLAGS
+    read taken while the guest is gone), and the debug-arm event if given. The stage
+    defaults to `post-run` because that is where the collector reads; a witness taken
+    at the uploader's return passes `--stage upload-return`, and only that stage can
+    prove the load;
   - `asserts.txt`: the assert lines the log carries.
 
 The flags read is a live card read and is passed in by the caller (the card
 must be free of the guest): `--flags 0x...` records what was read.
 
 Usage: q1-witness.py <run-dir> [--flags 0xN] [--event-signaled 0|1]
+                     [--stage post-run|upload-return]
 """
 import argparse
 import json
@@ -31,6 +35,8 @@ def main():
     ap.add_argument("run")
     ap.add_argument("--flags", type=lambda x: int(x, 0), default=None)
     ap.add_argument("--event-signaled", type=int, default=None)
+    ap.add_argument("--stage", default="post-run",
+                    choices=("post-run", "upload-return"))
     a = ap.parse_args()
     run = a.run
     sram = os.path.join(run, "smc-after.bin")
@@ -44,7 +50,7 @@ def main():
               file=sys.stderr)
         return 2
     open(os.path.join(run, "smc-sram.bin"), "wb").write(blob[:LOAD_BYTES])
-    w = {}
+    w = {"stage": a.stage}
     live = os.path.join(run, "smc-state-live.json")
     if os.path.exists(live):
         state = live

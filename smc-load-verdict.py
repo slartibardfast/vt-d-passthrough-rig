@@ -3,17 +3,20 @@
 
 Q1's bar, applied to one run directory's witnesses:
 
-  1. the SMC image is the ucode: either the full SRAM hash equals the ucode's
-     (9eac7983…), or - because a firmware that RUNS rewrites its own SRAM heap -
-     the state says the firmware is running and a contiguous code run of at least
-     8 KiB still equals the ucode;
-  2. the SMC runs from firmware (`fw` true);
-  3. the FIRMWARE_FLAGS interrupts-enabled bit is set (`flags & 1`);
-  4. no SMC failure assert appears in the run's assert census (`[2660]`);
-  5. on a debug-arm run, the driver-global event is signaled (when witnessed).
+  1. the SRAM witness was taken at the uploader's return (`CIslands_UploadSMCFirmware`
+     back in the driver), before the firmware's first writes - the only moment the
+     load address holds the image the uploader put there. A read taken after the
+     guest ended proves nothing, however it hashes: a running firmware rewrites its
+     own SRAM, and a later image is not the load;
+  2. at that point the whole 0x1FDEC-byte payload equals the ucode (9eac7983…);
+  3. the SMC runs from firmware (`fw` true);
+  4. the FIRMWARE_FLAGS interrupts-enabled bit is set (`flags & 1`);
+  5. no SMC failure assert appears in the run's assert census (`[2660]`);
+  6. on a debug-arm run, the driver-global event is signaled (when witnessed).
 
-Witness files the run leaves behind: `smc-witness.json` (state and flags) and `smc-sram.bin`
-(the SRAM read, hashed here). A missing witness grades No with its name; nothing is inferred.
+Witness files the run leaves behind: `smc-witness.json` (stage, state and flags) and
+`smc-sram.bin` (the SRAM read taken at that stage, hashed here). A missing witness
+grades No with its name; nothing is inferred.
 
 Usage: smc-load-verdict.py <run-dir> [--ucode PATH]
        exit 0 loaded, 1 not, 2 input error
@@ -26,7 +29,7 @@ import sys
 
 UCODE_SHA256 = "9eac7983d0a96d60a887b1da00874968e85191bdddea8d2da5dbae6e44990503"
 LOAD_BYTES = 0x1FDEC
-CODE_RUN_BYTES = 0x2000
+LOAD_STAGE = "upload-return"
 DEFAULT_UCODE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              "work", "linux-reference", "hawaii_smc.bin")
 SMC_FAILURE_ASSERTS = ("cislands_hwmgr.c[2660]",)
@@ -41,18 +44,6 @@ def ucode_payload(path):
     if size != LOAD_BYTES or offset + size > len(blob):
         return None
     return blob[offset:offset + size]
-
-
-def longest_common_run(a, b):
-    best = run = 0
-    for x, y in zip(a, b):
-        if x == y:
-            run += 1
-            if run > best:
-                best = run
-        else:
-            run = 0
-    return best
 
 
 def verdict(run_dir, ucode_path=DEFAULT_UCODE):
@@ -70,14 +61,12 @@ def verdict(run_dir, ucode_path=DEFAULT_UCODE):
         got = hashlib.sha256(blob).hexdigest()
         if len(blob) != LOAD_BYTES:
             reasons.append("SRAM image is %d bytes, the descriptor names %d" % (len(blob), LOAD_BYTES))
+        if w is None or w.get("stage") != LOAD_STAGE:
+            reasons.append("the SRAM witness was not taken at the uploader's return "
+                           "(stage=%r): a later read cannot prove the load, because the "
+                           "running firmware rewrites its SRAM" % (w.get("stage") if w else None,))
         if got != UCODE_SHA256:
-            ref = ucode_payload(ucode_path) if ucode_path else None
-            common = longest_common_run(blob, ref) if ref and len(blob) == len(ref) else 0
-            running = bool(w and w.get("fw") is True and w.get("pc_moving") is True)
-            if not (running and common >= CODE_RUN_BYTES):
-                reasons.append("SRAM hash %s is not the ucode %s and its longest equal run is %d "
-                               "bytes (a running firmware's code run needs %d)"
-                               % (got[:12], UCODE_SHA256[:12], common, CODE_RUN_BYTES))
+            reasons.append("SRAM hash %s is not the ucode %s" % (got[:12], UCODE_SHA256[:12]))
     else:
         reasons.append("no smc-sram.bin: the loaded image was not witnessed")
     if w is None:

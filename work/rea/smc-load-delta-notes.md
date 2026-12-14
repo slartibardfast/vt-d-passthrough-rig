@@ -191,3 +191,58 @@ failures this produced were contamination, and each was re-run clean with the gu
 From here a boot and a check never overlap.
 
 **Still open for Q1's task bar:** one debug-arm boot showing the driver-global event signaled.
+
+## The LOADED verdicts withdrawn: a post-run read cannot prove the load (2026-12-14, correction)
+
+dc called the preceding stretch sloppy, and the sharpest instance is a judge taught the wrong
+rule. The verdicts of boots three, four and five were produced by a criterion added **after the
+boots failed the full-hash test**: "a running state plus a contiguous 8 KiB run equal to the
+ucode". That rule was never derived from the loader; it was fitted to the data.
+
+Re-graded against the loader's own rule - at the point the uploader returns, the whole payload is
+the ucode or nothing was loaded - the three post-run witnesses say:
+
+| run | post-run SRAM hash | first difference from the ucode | SRAM entry window (0x20100..) in the ucode |
+|---|---|---|---|
+| `q1-smc-load-3-20261214T160209Z` | `ed02eeab…` | offset `0x15` | not found |
+| `q1-smc-load-4-20261214T161346Z` | `61e01797…` | offset `0x15` | not found |
+| `q1-smc-load-5-20261214T162650Z` | `35630a80…` | offset `0x15` | not found |
+
+Three boots, three *different* images. That is a running firmware's SRAM workspace, and it is
+exactly why the post-run read cannot identify the load: the firmware has written over what the
+uploader put there. The three boots remain observations (the guest completed, the SMC runs from
+firmware, no `[2660]`); they are **not** Q1's proof.
+
+**Withdrawn, in code:** `CODE_RUN_BYTES` and `longest_common_run` are gone from
+`smc-load-verdict.py`. The judge now requires `stage == "upload-return"` in `smc-witness.json` and
+whole-payload equality with the ucode (`9eac7983…`), and `q1-witness.py` defaults its stage to
+`post-run` because that is where it reads. `tests/test_smc_load_verdict.py` pins the withdrawal:
+the three real boots grade NOT LOADED with the reason named, a perfect-looking post-run witness is
+refused, and a one-byte difference at load time is a No.
+
+## The load-time witness site, derived from the driver (2026-12-14)
+
+The moment that can carry the witness is the uploader's return, before the firmware's first
+writes. Its address is derived from the accept path, not carried:
+
+- the guard function (`VA 0x10b0a0`) compares the family tag at `VA 0x10b105`/`0x10b10b`, loads
+  the image table at `VA 0x10b118` and calls the uploader at `VA 0x10b122`;
+- the call's rel32 resolves to `VA 0x12bb30` = `CIslands_UploadSMCFirmware`;
+- the instruction after it, `VA 0x10b127`, is `B8 01 00 00 00` (`MOV EAX,1`) - the accept path
+  taken, the uploader returned.
+
+The packed image's `.text` map is fixed by two measured pairs: the guard's own patched immediate
+(`VA 0x10b10e` is file `0xfa70e`) and the call (`VA 0x10b122` is file `0xfa722`), i.e.
+`file = VA - 0x10a00` in `.text`. So the return is **file `0xfa727`**. `fixtures/graft/manifest-smc-load-witness.json` patches one byte there with
+`cc` and re-checksums; `tests/test_smc_load_witness_site.py` re-derives the call target, the
+return instruction and the manifest's single patch, so a carried or stale address cannot slip in.
+
+**Not this site:** the earlier orphan `fixtures/graft/manifest-upload-int3.json` patches file
+`0xfe9b4`, which lies in an unrelated function. It had no note and no test; it is left in place,
+unused, and this paragraph names why.
+
+**What the boot must show:** break at `0xfa727`, read SRAM through the clock-on instrument while
+the guest is held, require the whole `0x1FDEC` payload to equal the ucode (the firmware cannot
+have written yet - the guest is frozen at the return), then restore the byte, step and resume.
+If a boot's read differs, the instrument broke too late or read too slowly; the criterion does
+not grow a tolerance.

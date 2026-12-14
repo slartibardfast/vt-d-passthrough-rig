@@ -29,11 +29,26 @@ def run(*args):
 
 def test_collector_then_judge_passes(tmp_path):
     d = build(tmp_path, flags=1)
-    r = run(TOOL, str(d), "--flags", "0x1")
+    r = run(TOOL, str(d), "--flags", "0x1", "--stage", "upload-return")
     assert r.returncode == 0, r.stderr
     assert (d / "smc-sram.bin").stat().st_size == 0x1FDEC
+    w = json.loads((d / "smc-witness.json").read_text())
+    assert w["stage"] == "upload-return"
     v = run(JUDGE, str(d))
     assert v.returncode == 0, v.stdout
+
+
+def test_the_default_stage_is_post_run_and_does_not_prove_the_load(tmp_path):
+    """The collector reads the card after the guest has ended unless told otherwise,
+    so its default must say so, and the judge must refuse that witness even when the
+    image hashes exactly like the ucode."""
+    d = build(tmp_path, flags=1)
+    assert run(TOOL, str(d), "--flags", "0x1").returncode == 0
+    w = json.loads((d / "smc-witness.json").read_text())
+    assert w["stage"] == "post-run"
+    v = run(JUDGE, str(d))
+    assert v.returncode == 1
+    assert "not taken at the uploader's return" in v.stdout
 
 
 def test_flags_missing_grades_no(tmp_path):

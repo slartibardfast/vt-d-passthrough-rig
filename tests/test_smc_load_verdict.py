@@ -15,11 +15,13 @@ def run(d):
     return subprocess.run([sys.executable, JUDGE, str(d)], capture_output=True, text=True)
 
 
-def make(d, fw=True, flags=1, sram=b"", census="", event=None):
+def make(d, fw=True, flags=1, sram=b"", census="", event=None, stage="upload-return"):
     d.mkdir(exist_ok=True)
     payload = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC] if sram == "ucode" else sram
     (d / "smc-sram.bin").write_bytes(payload)
     w = {"fw": fw, "flags": flags}
+    if stage is not None:
+        w["stage"] = stage
     if event is not None:
         w["debug_arm"] = True
         w["event_signaled"] = event
@@ -93,48 +95,56 @@ def test_existing_runs_grade_no(run_name):
     assert "not witnessed" in r.stdout or "no smc-witness" in r.stdout
 
 
-def test_running_firmware_with_its_code_region_intact_passes(tmp_path):
-    """A firmware that runs rewrites its own SRAM heap, so the whole-image hash is not
-    the witness. The judge accepts a run whose SRAM tail (the firmware's code region)
-    equals the ucode while the state says it is running from firmware."""
+def test_a_post_run_read_does_not_establish_the_load(tmp_path):
+    """The load is proven only between the upload and the firmware's first writes.
+
+    A read taken after the guest ended can hash exactly like the ucode and still
+    prove nothing: the firmware may have written and the read may be of a later
+    image. Measured 2026-12-14: the three completed boots each carried a post-run
+    read, and the assistant graded them LOADED on a criterion it invented after
+    the fact. The judge now refuses a witness whose stage is not the uploader's
+    return, and names the rule it applies."""
+    r = run(make(tmp_path / "r", sram="ucode", stage=None))
+    assert r.returncode == 1, r.stdout
+    assert "not taken at the uploader's return" in r.stdout
+
+
+def test_a_running_firmware_with_a_partial_run_does_not_pass(tmp_path):
+    """The shape all three 2026-12-14 boots actually had: the state says running,
+    the image matches for 21 bytes and then diverges. A run of equal bytes is not
+    the ucode; the judge must not accept it."""
     uc = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC]
-    d = tmp_path / "r"
-    d.mkdir()
     mutated = bytearray(uc)
-    for i in range(0, len(mutated) // 2):      # the heap half differs
-        mutated[i] ^= 0x5A
-    (d / "smc-sram.bin").write_bytes(bytes(mutated))
-    json.dump({"fw": True, "flags": 1, "pc": "0x00020574", "pc_moving": True},
-              (d / "smc-witness.json").open("w"))
-    (d / "asserts.txt").write_text("")
-    r = run(d)
-    assert r.returncode == 0, r.stdout
+    mutated[0x15] ^= 0x01
+    r = run(make(tmp_path / "r", sram=bytes(mutated), stage="post-run"))
+    assert r.returncode == 1, r.stdout
+    assert "not taken at the uploader's return" in r.stdout
+    assert "not the ucode" in r.stdout
 
 
-def test_code_region_is_a_contiguous_equal_run(tmp_path):
-    """The equal region need not touch the tail: the judge passes a running firmware when
-    any contiguous 8 KiB of the image equals the ucode (the code it executes), and fails
-    one that has no such run."""
+def test_a_load_time_witness_that_differs_by_one_byte_is_not_the_load(tmp_path):
+    """At the loader's return the whole payload is the ucode or the load did not
+    happen; one differing byte is a No, not a tolerance."""
     uc = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC]
-    d = tmp_path / "r"
-    d.mkdir()
     mutated = bytearray(uc)
-    for i in range(0x4000, 0x8000):
-        mutated[i] ^= 0xA5
-    (d / "smc-sram.bin").write_bytes(bytes(mutated))
-    json.dump({"fw": True, "flags": 1, "pc": "0x00020574", "pc_moving": True},
-              (d / "smc-witness.json").open("w"))
-    (d / "asserts.txt").write_text("")
-    assert run(d).returncode == 0
+    mutated[0x100] ^= 0xFF
+    r = run(make(tmp_path / "r", sram=bytes(mutated)))
+    assert r.returncode == 1
+    assert "not the ucode" in r.stdout
 
 
-def test_the_first_smc_load_boot_grades_loaded():
-    """The evidence of the first completed SMC-load boot, graded as it stands:
-    q1-smc-load-3 reached the desktop with the SMC running from firmware
-    (pc moving in SRAM, FIRMWARE_FLAGS 0x1) and an 8 KiB code run equal to the
-    ucode; its heap differs because a running firmware writes it."""
-    d = os.path.join(RIG, "work", "runs", "q1-smc-load-3-20261214T160209Z")
+@pytest.mark.parametrize("run_name", [
+    "q1-smc-load-3-20261214T160209Z",
+    "q1-smc-load-4-20261214T161346Z",
+    "q1-smc-load-5-20261214T162650Z",
+])
+def test_the_three_completed_boots_do_not_establish_the_load(run_name):
+    """The re-grade, held as a test: the three boots of 2026-12-14 are observations
+    (the guest completed with the SMC running), not proof of the load. Their
+    witness is a post-run read, so the judge refuses them and says why."""
+    d = os.path.join(RIG, "work", "runs", run_name)
     if not os.path.isdir(d):
         pytest.skip("the boot's evidence is not on this machine")
     r = run(d)
-    assert r.returncode == 0, r.stdout
+    assert r.returncode == 1, r.stdout
+    assert "not taken at the uploader's return" in r.stdout
