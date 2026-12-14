@@ -255,3 +255,21 @@ function present in both, population absent in ours, fix named.
 
 **Still open in this task:** the method-set installer's Win7 counterpart and the DPM clock/power
 state tables.
+
+## The method-set installer, named (2026-12-14, eighth pass)
+
+`SmuIceland_Initialize` (`hwmgr_iceland_smumgr.c[0x332]`, win7 `0xa6f94`) is the smumgr's
+method-set install: after the CAC/TOC setup (`PP_IcelandCacInfo1..4`, the same settings
+`SmuIceland_ReloadFirmware`'s CAC variant reads) it installs four method pointers into the smu
+manager object — `smuMgr+0x28 = 0xa7820`, `+0x30 = 0xa77ec` (the upload wrapper), `+0x38 =
+0xa6f1c`, `+0x40 = 0xa72e0` (`SmuIceland_ReloadFirmware`) — the 44-byte block pinned byte-exact.
+A `param_2` argument selects the branch: zero reads the TOC addresses from the four settings and
+fails loudly without them; nonzero allocates a TOC and writes the settings back.
+
+The record's "method-set installer that branches on the bracket to install one of two
+function-pointer sets into `hwmgr+0x390..0x430`" is another mislabel, like `0x119D4F` before it:
+the `+0x390..0x430` slots are hwmgr *sub-manager blocks* that `PHM_UnInitialize` (`0xb20e9c`)
+tears down by calling function-pointer blocks at `+0x2b0..+0x3b0`; the smumgr's method set is
+these four pointers, installed by `SmuIceland_Initialize`.
+
+**Still open in this task:** the DPM clock/power state tables.

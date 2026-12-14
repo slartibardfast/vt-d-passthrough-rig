@@ -360,3 +360,29 @@ def test_leakage_patch_sites(image, stagee):
     body = image[o:o + 0x200]
     assert bytes.fromhex("41b93d1c0000") in body                   # r9d = 0x1c3d
     assert bytes.fromhex("41b9431c0000") in body                   # r9d = 0x1c43
+
+
+def test_smuiceland_initialize_installs_the_method_set(image):
+    """SmuIceland_Initialize (hwmgr_iceland_smumgr.c[0x332], 0xa6f94): after
+    the CAC/TOC setup it installs the smumgr's four method pointers at
+    smuMgr+0x28/0x30/0x38/0x40 - the last wrapper (0xa72e0) is
+    SmuIceland_ReloadFirmware. The record's 'hwmgr+0x390..0x430' phrasing
+    named the hwmgr sub-manager blocks instead (torn down by PHM_UnInitialize
+    0xb20e9c)."""
+    secs = sections(image)
+    o = off_of(secs, 0xA6F94) + 0x226
+    block = image[o:o + 44]
+    assert block == bytes.fromhex(
+        "488d055f06000048894328488d052006000048894330"
+        "488d0545fdffff48894338488d05fe00000048894340")
+    # the four lea targets resolve to the installed functions
+    def lea_target(at):
+        disp = struct.unpack_from("<i", image, at + 3)[0]
+        return at + 7 + disp
+    base = off_of(secs, 0xA6F94)
+    va0 = 0xA6F94
+    import struct as _s
+    targets = [0xA7820, 0xA77EC, 0xA6F1C, 0xA72E0]
+    for k, tgt in enumerate(targets):
+        lea_off = 0x226 + k * 11
+        assert va0 + lea_off + 7 + _s.unpack_from("<i", image, base + lea_off + 3)[0] == tgt
