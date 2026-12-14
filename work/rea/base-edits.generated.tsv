@@ -1,0 +1,7 @@
+file_range	size	stage	site	old_bytes	new_bytes
+0x150..0x152	2	A+C (records, tiles, caps)	PE optional header (checksum field at +64)	6275	5276
+0x8e89b..0x8e8a0	5	E (accessor read)	.text va 0x9f29b in func 0x9f278	8b80800000	8d056fc50b
+0x8edf3..0x8edf4	1	D (walk guard)	.text va 0x9f7f3 in func 0x9f680	74	eb
+0x1f13d4..0x1f13f6	34	A+C (records, tiles, caps)	device-table records (67B0/67B1: family 0x78, did, val, cfg ptrs)	a06600000000000028000000	b06700000000000028000000
+0x226605..0x2266fe	249	A+C (records, tiles, caps)	tile table (32 entries, PIPE_CONFIG 17)	018000000000005009800000	04800000000000500c800000
+0x226d1c..0x226d85	105	A+C (records, tiles, caps)	ASIC descriptor (caps 7/4/4/11 here; raster SE half 0x3A000012/0x2E)	040000000080000007000000	100000000080000007000000
