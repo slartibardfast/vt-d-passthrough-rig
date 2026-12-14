@@ -52,3 +52,39 @@ The EVV values themselves come from the driver's voltage lookup, which for this 
 voltage object - mode 3 (`VR I2C init sequence`, 102 bytes) - so porting the EVV path needs that
 object's table format decoded. That is the next step, and it is why the EVV manifest is still not
 cut.
+
+## The values are runtime ATOM command results, not ROM data (2026-12-14)
+
+Win7's lookup is `PP_AtomCtrl_GetVoltageEVV` (`0xB5B8D4`), and it is not a table read at all:
+
+```
+puVar1 = *(uint **)(hwmgr + 0x70)          // a dependency array {count, pairs}
+scan pairs for pair[id] == entryId         // the 0xff01..0xff08 id
+if found:
+    local_res8 = 0x901; local_resa = entryId; local_resc = pair[value]
+    FUN_000a5218(*(hwmgr+0x40), 0x50, &local_res8)   // an ATOM BIOS command, opcode 0x50
+    *voltage = result
+else: "Can't find requested voltage id"
+```
+
+So the eight EVV voltages are the **return values of ATOM command `0x50`**, driven by a pair from a
+dependency array - not bytes that can be read out of the VBIOS image. The card's own ROM confirms
+there is no static ladder to read: `VoltageObjectInfo` holds one VDDC object in mode 3 (an I2C init
+sequence: 12-byte header then 4-byte register/data entries), two SVID2 objects with no LUT, and one
+GPIO LUT with **four** entries. Nothing there carries eight id-keyed voltages.
+
+## What this does to the EVV delta's premise
+
+The plan asks for "voltages that match amdgpu's EVV values for this ROM". Those values are produced
+at runtime by a VBIOS command handler, so an offline manifest cannot be validated against them
+without either decoding the VBIOS's command-0x50 implementation or taking the dependency array's
+values as the intended ladder.
+
+Our own caller gives the second reading support: `FUN_001103a4` walks dependency arrays at
+`hwmgr+0x68/0x78/0x88` and passes their vddc fields into `PhwCIslands_PatchWithVddcLeakage`. Those
+fields *are* the dependency values, not command results - so the table this driver wants may be the
+dependency ladder, and the id-keyed EVV lookup may be a different consumer entirely.
+
+That is a bar question rather than a research question: the delta can be cut as "the table is filled
+from the driver's own dependency arrays" (validated against the ROM's dependency tables), or it can
+wait on a decode of the VBIOS command handler. No manifest is cut until one is chosen.
