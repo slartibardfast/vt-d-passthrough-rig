@@ -184,3 +184,32 @@ the switch the notes describe does not exist in the x64 miniport in that form.
 **Still open in this task:** the method-set installer's Win7 counterpart, the EVV parse, the
 three powertune tables' contents (`DAT_003374c0`, `DAT_00337510`, `DAT_00337560`) and the
 clock/power state tables, and the completion marker.
+
+## The completion marker: no positive line exists in either driver (2026-12-14, fifth pass)
+
+Every string containing "PowerPlay" was censused in both images: **55 in ati2mtag, 74 in
+atikmdag**, and every one is a function name, a format assertion, or a failure line
+(`PowerPlay Hardware Manager is not initialized properly.`, `PowerPlay uninitialization failed.`,
+`Missing PowerPlay Table!`, and so on). No string anywhere carries a success or completion form.
+call/0015's harder half rested on the premise that a completing PowerPlay path prints a line only
+it reaches; **that premise is refuted for this driver generation.** The positive witness has to
+be state, and the project already has it: the SMC running with firmware (`fw=True`), the
+`FIRMWARE_FLAGS` interrupts-enabled bit set, and the assert census at zero. The
+completion-marker task's `pp-markers.json` amendment therefore records a state witness, and its
+classifier change is a decision for dc; the map carries the census so the argument is re-runnable.
+
+The library versions ride the same strings: ati2mtag carries `[ATI LIB=PowerPlay, 2.254]`,
+atikmdag `[ATI LIB=PowerPlay, 2.316]` — the two PowerPlay generations the divergence map must
+bridge.
+
+## The EVV parse, named (2026-12-14, fifth pass)
+
+`PhwIceland_GetEVVVoltages` (`hwmgr_iceland_hwmgr.c[0x1aa]`, win7 `0xb38e44`): it requires the
+EVV platform cap (bit 8 of `[hwmgr+0x238]`), loops virtual voltage ids `0xff + i` for i in 0..7
+through the AtomCtrl EVV getter (`FUN_00b5b8d4`), rejects a value `>= 2000`
+(`Invalid VDDC value!`), and stores up to eight `(leakage_id, vddc)` pairs at `pInfo+0x5da/0x5ea`
+with the count at `+0x5d8`. Its gate string `Iceland should always support EVV`
+(`hwmgr_iceland_hwmgr.c[0x1aa]`) has two lea sites, and the failure string
+`Error retrieving EVV voltage value!` has six, all in `PAGE_PPL`. **Our driver carries no EVV
+string at all** — the whole EVV path is absent from ati2mtag, which is the peer's "rewritten EVV
+parser" work item, now with its source site named.

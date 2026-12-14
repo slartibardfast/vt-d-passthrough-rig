@@ -255,3 +255,57 @@ def test_hawaii_did_switch_has_its_tables(image):
             i += 1
     assert sites, "the 0x67B0 immediate must appear in Win7's PowerPlay code"
     assert 0xB872B9 in sites, "the C.I. device-id function's DID compare"
+
+
+def _strings(data):
+    out, i = [], 0
+    while i < len(data):
+        if 0x20 <= data[i] < 0x7F:
+            j = i
+            while j < len(data) and 0x20 <= data[j] < 0x7F:
+                j += 1
+            if j - i >= 6:
+                out.append(data[i:j].decode("ascii", "replace"))
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def test_no_positive_powerplay_completion_line_in_either_driver(image, stagee):
+    """The PowerPlay completion marker is not a printed line: every
+    PowerPlay-containing string in both drivers is a name, a format
+    assertion, or a failure line. call/0015's premise (a line printed only
+    by a completing path) is refuted for this driver generation; the
+    positive witness is state (SMC running with firmware, no asserts)."""
+    for data, count in ((stagee, 55), (image, 74)):
+        ss = [s for s in _strings(data) if "PowerPlay" in s]
+        assert len(ss) == count
+        for s in ss:
+            assert "success" not in s.lower()
+            assert "complet" not in s.lower()
+        positives = [s for s in ss if "initializ" in s.lower()
+                     and "not initialized" not in s.lower()
+                     and "uninitializ" not in s.lower()]
+        assert positives == [], positives
+
+
+def test_powerplay_library_versions(image, stagee):
+    assert b"[ATI LIB=PowerPlay, 2.254]" in stagee
+    assert b"[ATI LIB=PowerPlay, 2.316]" in image
+
+
+def test_evv_parse_and_its_strings(image):
+    """PhwIceland_GetEVVVoltages (hwmgr_iceland_hwmgr.c[0x1aa], 0xb38e44):
+    the EVV loop with the 'Iceland should always support EVV' gate and the
+    'Error retrieving EVV voltage value!' failure. String VAs and the lea
+    census pinned; our driver carries no EVV strings at all."""
+    secs = sections(image)
+    err = b"Error retrieving EVV voltage value!"
+    gate = b"Iceland should always support EVV"
+    assert image[off_of(secs, 0x203180):off_of(secs, 0x203180) + len(err)] == err
+    assert image[off_of(secs, 0x207698):off_of(secs, 0x207698) + len(gate)] == gate
+    o = off_of(secs, 0xB38E44)
+    assert image[o:o + 24] == bytes.fromhex("48895c241048896c241856574154415641574883ec30488b")
+    stagee = os.path.join(os.path.dirname(__file__), "..", "work", "rea", "stageE-ati2mtag.sys")
+    assert b"EVV voltage" not in open(stagee, "rb").read()
