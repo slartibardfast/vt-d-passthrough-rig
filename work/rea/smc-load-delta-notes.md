@@ -37,3 +37,31 @@ image-table entry — and whether that entry's content is a loadable ucode for H
 question, answered from the table and the slot (the donor blob is register data, per the map).
 Booting this candidate would exercise an image path not yet understood end to end; that is why the
 boot is dc's call and comes after the image entry is read.
+
+## The image descriptor: Hawaii-sized, empty source (2026-12-14, second pass)
+
+The accept path's `lea rdx, [rip+…]` names the descriptor at **`0x34BF10`** (`.data`):
+
+| field | value |
+|---|---|
+| count | 1 |
+| load address | **`0x20000`** (SMC SRAM) |
+| size | **`0x1FDEC`** |
+| source pointer | **`0x32C120`** |
+| script (at `+0x50`) | `{0x70, 0x04400000}`, `{0x71, 0x80C01803}`, `{0x72, 0x00004004}`, `{0x73, 0x00000100}` |
+
+**The source buffer is empty in the file**: at `0x32C120` the first 21 bytes are zero and only a
+short six-byte run (`0B 10 03 00 00 01`) is nonzero before the zeros resume. So the descriptor is
+a runtime-filled buffer, not a packaged image.
+
+**The size is the finding that matters:** `0x1FDEC` is **exactly** the payload size of Linux's
+`hawaii_smc.bin` (130,796 bytes = 256-byte header + 130,540 = `0x1FDEC` of ucode). The XP driver's
+descriptor is already sized for Hawaii's own ucode, loaded at `0x20000` — the same address the
+map's stalls cluster at. The peer's 60,574-byte donor is too small for this descriptor; the Linux
+ucode fits it exactly.
+
+**What this does to the delta:** the family half is proven offline; the image half is now a
+concrete, understood target — fill the runtime source (equivalently, point the descriptor at a
+packaged copy) with the `hawaii_smc.bin` payload this card's own Linux driver loads, at the size
+and address the driver's descriptor already states. That is an XP-idiomatic data decision, not a
+copied Win7 routine, and it is testable offline before any boot.

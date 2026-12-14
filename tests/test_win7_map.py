@@ -540,3 +540,29 @@ def test_master_list_confirms_the_pp_tables():
     assert pp == 0xA582 and struct.unpack_from("<HBB", rom, pp) == (648, 6, 1)
     assert prof == 0xB2C4 and struct.unpack_from("<HBB", rom, prof) == (148, 3, 1)
     assert volt == 0xB358 and struct.unpack_from("<HBB", rom, volt) == (166, 3, 1)
+
+
+def test_smc_image_descriptor_and_the_empty_source(stagee):
+    """Our accept path hands the uploader the descriptor at 0x34BF10: count 1,
+    load address 0x20000, size 0x1FDEC, source pointer 0x32C120 - and that
+    source is an EMPTY buffer in the file (zeros). 0x1FDEC is exactly the size
+    of Linux hawaii_smc.bin's payload, so the driver's descriptor is sized for
+    Hawaii's own ucode while the buffer is runtime-filled. The SMC script
+    (0x70..0x73 pairs) follows the descriptor."""
+    secs = sections(stagee)
+    o = off_of(secs, 0x34BF10)
+    d = stagee[o:o + 0x60]
+    assert struct.unpack_from("<I", d, 0)[0] == 1
+    assert struct.unpack_from("<I", d, 8)[0] == 0x20000
+    assert struct.unpack_from("<I", d, 0xC)[0] == 0x1FDEC
+    assert struct.unpack_from("<I", d, 0x10)[0] == 0x32C120
+    so = off_of(secs, 0x32C120)
+    assert stagee[so:so + 21] == bytes(21)                 # the source is empty at its head
+    assert stagee[so + 21:so + 27] == bytes.fromhex("0b1003000001")  # a short nonzero run only
+    assert struct.unpack_from("<I", d, 0x50)[0] == 0x70   # the SMC script follows
+    hsb = os.path.join(os.path.dirname(__file__), "..", "work", "linux-reference", "hawaii_smc.bin")
+    if os.path.exists(hsb):
+        import struct as _s
+        h = open(hsb, "rb").read()
+        size, offset, _start = _s.unpack_from("<III", h, 20)
+        assert size == 0x1FDEC and len(h) - offset == 0x1FDEC
