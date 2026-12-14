@@ -360,3 +360,28 @@ so the boot ended `timeout-killed`. The int3 site is hit more than once in a boo
 on more than one path or processor), so the instrument must release **every** hold, not the first.
 `q1-witness-2` runs with a release loop: read at the first hold (the only one that can still see the
 latch held), then release each subsequent hold as it appears.
+
+## The diagnostic names the upload: it is the ucode (2026-12-14)
+
+Break at file `0x11b1a9` (`MOV EDX,0x80`, the last instruction before the latch set, where RDX is
+still the descriptor). Run `q1-desc-2-20261214T191341Z`, context at the break:
+
+```
+Rbx=0x1fdec   R8=0x20000   R9=0x40000   Rdx=0xfffffadfab2a4f10   Rip=RVA 0x11bba9
+```
+
+`Rbx` is the size the uploader was handed, `R8` the load address, `R9` the SMC_RAM_END bound. The
+invocation is **our ucode upload**: size `0x1FDEC`, load address `0x20000`. The "degenerate size"
+reading of the earlier `Rbx=0` was wrong - `RBX` is decremented by 4 per dword and is zero at the
+latch read simply because the loop finished.
+
+So every failed SRAM read was about **when the SMC's SRAM becomes visible**, not about which image
+was uploaded. Two candidates remain: the indirect port commits the staged image only when the latch
+clears, or the firmware begins writing the moment it clears. The next site tests the first: a break
+at file `0x11b23e` (`TEST EBX,EBX`, the instruction after the latch-clear call at `0x12bc39`), where
+the clear has completed and the firmware may not yet have started. Candidate `smc-postclear.sys`
+(`f0976a21…`), channel `smc-postclear.img` (`a5254c42…`).
+
+The KD `read` of the descriptor itself never produced a reply (`RX manipulate api=0x3130` absent),
+so the descriptor bytes were not printed; the registers carry the same three fields and are enough
+to name the upload.

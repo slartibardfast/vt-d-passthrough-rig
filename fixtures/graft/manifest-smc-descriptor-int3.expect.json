@@ -1,0 +1,19 @@
+{
+ "delta_id": "smc-desc",
+ "base_size": 8525824,
+ "base_sha256": "dc8d2651475a6b3c9c0c0b5845725df1facf9d51c727bfbd42091a70e0179d09",
+ "output_sha256": "a459209030be56f11218f7a64cca27a0cfcd733a4df8d72678b0302228b0f053",
+ "deployable": true,
+ "diff_mode": "within",
+ "changed_ranges": [
+  [
+   "0x151",
+   "0x152"
+  ],
+  [
+   "0x11b1a9",
+   "0x11b1aa"
+  ]
+ ],
+ "donors": {}
+}

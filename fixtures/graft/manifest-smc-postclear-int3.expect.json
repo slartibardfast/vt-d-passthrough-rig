@@ -1,0 +1,19 @@
+{
+ "delta_id": "smc-postclear",
+ "base_size": 8525824,
+ "base_sha256": "dc8d2651475a6b3c9c0c0b5845725df1facf9d51c727bfbd42091a70e0179d09",
+ "output_sha256": "f0976a218ff4b71189df3a1bab243ba423d8eac24ccc2f8c650f5a800af4ed87",
+ "deployable": true,
+ "diff_mode": "within",
+ "changed_ranges": [
+  [
+   "0x150",
+   "0x151"
+  ],
+  [
+   "0x11b23e",
+   "0x11b23f"
+  ]
+ ],
+ "donors": {}
+}

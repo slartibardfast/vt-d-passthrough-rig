@@ -1,0 +1,12 @@
+{
+ "ops": [
+  {
+   "op": "patch",
+   "at": 1159742,
+   "bytes": "cc"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}
