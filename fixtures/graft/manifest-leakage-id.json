@@ -1,0 +1,21 @@
+{
+ "delta_id": "leakage-id",
+ "route": "fill our empty vddc-leakage table at init from the ROM's CAC leakage ladder; stub in a new section, call slot at 0xFF603",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0xeec03",
+   "bytes": "e8f8c97800"
+  },
+  {
+   "op": "add-section",
+   "name": ".lkstub",
+   "donor": "donor-leakstub.bin",
+   "donor_at": 0,
+   "size": 164
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}
