@@ -110,7 +110,7 @@ def test_family_0x78_accepted_once_the_bound_is_widened(harness):
 
 GUARD2 = 0x10B105          # TF_PhwCIslands_UploadFirmware's guard (function 0x10B0A0)
 GUARD2_CALL = 0x10B122     # the upload call on the accept path (file 0xfa722)
-IMAGE_TABLE = 0x34BF0E     # the table the accept path hands the uploader
+IMAGE_TABLE = 0x34BF10     # the table the accept path hands the uploader
 
 
 def test_the_family_delta_admits_hawaii_at_our_own_guard(candidate_image):
