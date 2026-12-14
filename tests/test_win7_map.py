@@ -496,3 +496,23 @@ def test_state_array_walker_and_the_rom_tables(stagee):
     assert u16(9) == 0x58 and u16(0xB) == 0x60 and u16(0xD) == 0x7D
     assert rom[t + 0x58] == 2                              # two states
     assert rom[t + 0x60] == 3                              # three clock entries
+
+
+def test_clock_value_table_carries_the_cards_figures():
+    """Rev>=6 PowerPlay tables index into a separate clock-value table; the
+    PPLIB walker 0xe5ef0 treats the clock array as count-prefixed index lists,
+    and the values table at 0xECF6 (484 bytes, rev 1) carries the card's own
+    figures: 125000 (10 kHz = the 1250 MHz memory clock) and the sclk ladder
+    300..2800 MHz. Which value keys each index is the next decompile line."""
+    rom_path = os.path.join(os.path.dirname(__file__), "..", "290x-vbios.rom")
+    if not os.path.exists(rom_path):
+        pytest.skip("VBIOS not present")
+    rom = open(rom_path, "rb").read()
+    o = 0xECF6
+    assert struct.unpack_from("<H", rom, o)[0] == 484
+    assert rom[o + 2] == 1
+    assert struct.unpack_from("<I", rom, o + 0x2C)[0] == 125000        # 1250 MHz in 10 kHz
+    ladder = [struct.unpack_from("<H", rom, o + 0x38 + i * 2)[0]
+              for i in range(16)]
+    assert ladder[:8] == [300, 400, 500, 600, 700, 800, 900, 1000]
+    assert ladder[8] == 1240
