@@ -1,0 +1,119 @@
+"""Byte pins for the Win7 Hawaii map (work/rea/win7-hawaii-map.md).
+
+The pins hold the map's claims against the ingested Win7 x64 driver: the
+selector's head and family gate, the guard fail shape at the PAGE_PPL sites,
+the string anchors, and the 15-site xref census. Skipped, never faked, when
+the image is not ingested; the hash binds the pins to the recorded file.
+"""
+import hashlib
+import os
+import struct
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+WIN7 = os.path.abspath(os.path.join(
+    os.path.dirname(__file__), "..", "work", "rea", "win7-x64-atikmdag.sys"))
+WIN7_SHA256 = "119c85492edca82731e23a261de39a72783713b01b89d8fa2f47400eb03c7c57"
+
+
+@pytest.fixture(scope="module")
+def image():
+    if not os.path.exists(WIN7):
+        pytest.skip("win7 x64 image not ingested (work/rea); the pins never fake it")
+    data = open(WIN7, "rb").read()
+    assert hashlib.sha256(data).hexdigest() == WIN7_SHA256
+    return data
+
+
+def sections(data):
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    opt = pe + 24
+    n = struct.unpack_from("<H", data, pe + 6)[0]
+    optsz = struct.unpack_from("<H", data, pe + 20)[0]
+    ib = struct.unpack_from("<Q", data, opt + 24)[0]
+    out = []
+    for i in range(n):
+        o = opt + optsz + i * 40
+        name = data[o:o + 8].rstrip(b"\0").decode()
+        vsz, va, rsz, ro = struct.unpack_from("<IIII", data, o + 8)
+        out.append((name, ib + va, vsz, ro, rsz))
+    return out
+
+
+def off_of(secs, va):
+    for name, v, vsz, ro, rsz in secs:
+        if v <= va < v + rsz:
+            return ro + (va - v)
+    pytest.fail("va %#x not in a section" % va)
+
+
+def test_selector_head_is_the_smc_start_sequence(image):
+    secs = sections(image)
+    o = off_of(secs, 0xA6E0C)
+    head = image[o:o + 22]
+    assert head[:4] == b"\x40\x53\x48\x83"                      # push rbx; sub rsp
+    assert head[6:9] == b"\x45\x33\xc9"                         # xor r9d, r9d
+    assert head[9:10] == b"\xba"                                # mov edx,
+    assert head[10:14] == b"\x80\x00\x00\x00"                   # edx = 0x80
+    assert head[14:20] == b"\x41\xb8\x04\x00\x00\xc0"           # r8d = 0xC0000004
+
+
+def test_selector_family_gate_and_the_0x20000_destination(image):
+    secs = sections(image)
+    o = off_of(secs, 0xA6E0C)
+    body = image[o:o + 0x90]
+    assert bytes.fromhex("837b081473") in body                  # cmp [rbx+8],0x14; jae
+    assert bytes.fromhex("41b800000200") in body                # mov r8d, 0x20000
+
+
+def test_string_anchors(image):
+    secs = sections(image)
+    for needle, va in ((b"No proper smc firmware", 0x202050),
+                       (b"Invalid ASIC family", 0x2061C8),
+                       (b"Unknown C.I. Device ID", 0x218E58)):
+        off = image.find(needle)
+        assert off != -1
+        for name, v, vsz, ro, rsz in secs:
+            if ro <= off < ro + rsz:
+                assert v + (off - ro) == va, needle
+                break
+
+
+def test_fifteen_invalid_asic_family_sites_in_page_ppl(image):
+    secs = sections(image)
+    off = image.find(b"Invalid ASIC family")
+    for name, v, vsz, ro, rsz in secs:
+        if ro <= off < ro + rsz:
+            sva = v + (off - ro)
+            break
+    modrms = {0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D}
+    sites = []
+    for name, v, vsz, ro, rsz in secs:
+        i, end = ro, ro + rsz - 7
+        while i < end:
+            if image[i] in (0x48, 0x4C) and image[i + 1] == 0x8D and image[i + 2] in modrms:
+                disp = struct.unpack_from("<i", image, i + 3)[0]
+                if v + (i - ro) + 7 + disp == sva:
+                    sites.append((name, v + (i - ro)))
+            i += 1
+    assert len(sites) == 15
+    assert all(name == "PAGE_PPL" for name, _va in sites)
+
+
+def test_guard_fail_shape_returns_two_after_the_debug_flag_gate(image):
+    secs = sections(image)
+    o = off_of(secs, 0xB2AC6C - 0x30)
+    window = image[o:o + 0x60]
+    assert bytes.fromhex("b802000000") in window                # return 2
+    assert bytes.fromhex("7401cc") in window                    # jne-skip int3
+    assert bytes.fromhex("41b9") in window                      # mov r9d, <line>
+
+
+def test_ci_device_id_single_site_function(image):
+    secs = sections(image)
+    o = off_of(secs, 0xB872E3 - 0x40)
+    window = image[o:o + 0x60]
+    assert bytes.fromhex("488d05") in window                    # the string lea
