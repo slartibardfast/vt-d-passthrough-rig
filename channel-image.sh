@@ -68,6 +68,13 @@ python3 "$RIG/graft-check.py" --base "$BASE_BINARY" --manifest "$MANIFEST" --exp
     exit 1; }
 printf 'candidate: %s\n' "$CANDIDATE"
 
+# The gate runs before the image is copied, so a candidate whose touched functions do not emulate
+# never becomes a channel and never spends a card session (plan/0012#the-emulation-gate-before-every-boot).
+printf '\n=== emulation gate ===\n'
+python3 "$RIG/emulation-gate.py" "$CANDIDATE" || {
+  printf 'the candidate failed the emulation gate; nothing was deployed\n' >&2
+  exit 1; }
+
 printf '\n=== copy the base channel, then move one file inside the copy ===\n'
 cp "$BASE_CHANNEL" "$OUT" || exit 1
 printf 'channel image: %s\n' "$OUT"
