@@ -110,3 +110,29 @@ are the right offsets.
 
 `RIG` in the newest test is a module-level constant from the sibling test file; the test uses the
 VBIOS beside it (skipped when absent).
+
+## The master list confirms every table (2026-12-14, sixth pass)
+
+With `_ATOM_ROM_HEADER` and `_ATOM_MASTER_LIST_OF_DATA_TABLES` read from the kernel header (the
+ROM header's `usPCI_InfoOffset` lands on `PCIR` at `0x238`, which validates the layout), the master
+data table at **`0x9F16`** (rev 1.1) names the decode's tables by enum index:
+
+| id | table | offset | header |
+|---|---|---|---|
+| 4 | FirmwareInfo | `0xA044` | size 108, rev 2.2 — **boot clocks `+8`=30000, `+0xC`=15000** (10 kHz: 300/150 MHz) |
+| 15 | PowerPlayInfo | `0xA582` | size 648, rev 6.1 |
+| 31 | ASIC_ProfilingInfo | `0xB2C4` | size 148, rev 3.1 |
+| 32 | VoltageObjectInfo | `0xB358` | size 166, rev 3.1 |
+
+So table id 4 is **FirmwareInfo**, which is what `0xe6678` version-dispatches on (revs 2.1/2.2 vs
+its `0x59`/`0x5c` size gates), and `0xe64d4`'s `+0x24/+0x28` reads are firmware-info fields — the
+"clock value table" candidate at `0xECF6` is a **clock-dependency** table (the sclk ladder
+300..2500 MHz and 125000/10 kHz), not table id 4. The PowerPlay table's own clock array holds
+three CI clock entries (9-byte `usEngineClockLow/ucEngineClockHigh` pairs) whose values include
+104000 (1040 MHz) and 130000/125000-class memory clocks; the exact pairing is disclosed as the
+one residual ambiguity, and it does not affect the table identities or the boot clocks.
+
+**The decode's cross-checks against independent sources:** the master-list identities and the
+profiling table's size/rev match the plan/0004 A.6 hwprobe measurements of this card; the boot
+clocks (300/150 MHz) match the card's boot DPM state; the voltage-object table is now found by
+identity rather than by a size guess (A.6's 682-byte figure counts a different span).

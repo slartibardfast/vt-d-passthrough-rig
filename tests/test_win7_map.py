@@ -516,3 +516,27 @@ def test_clock_value_table_carries_the_cards_figures():
               for i in range(16)]
     assert ladder[:8] == [300, 400, 500, 600, 700, 800, 900, 1000]
     assert ladder[8] == 1240
+
+
+def test_master_list_confirms_the_pp_tables():
+    """The ATOM master data table (0x9F16, rev 1.1) names every table the
+    decode uses, by the enum's index: FirmwareInfo (4) at 0xA044 rev 2.2 with
+    the boot clocks 30000/15000 in 10 kHz (300/150 MHz); PowerPlayInfo (15) at
+    0xA582 rev 6.1, size 648; ASIC_ProfilingInfo (31) at 0xB2C4 rev 3.1, size
+    148; VoltageObjectInfo (32) at 0xB358 rev 3.1. The identities match the
+    plan/0004 A.6 measurements and the boot clocks are the card's own."""
+    rom_path = os.path.join(os.path.dirname(__file__), "..", "290x-vbios.rom")
+    if not os.path.exists(rom_path):
+        pytest.skip("VBIOS not present")
+    rom = open(rom_path, "rb").read()
+    md = 0x9F16
+    assert struct.unpack_from("<HBB", rom, md) == (74, 1, 1)
+    def entry(i):
+        return struct.unpack_from("<H", rom, md + 4 + i * 2)[0]
+    fw, pp, prof, volt = entry(4), entry(15), entry(31), entry(32)
+    assert fw == 0xA044 and struct.unpack_from("<HBB", rom, fw) == (108, 2, 2)
+    assert struct.unpack_from("<I", rom, fw + 8)[0] == 30000     # boot sclk 300 MHz
+    assert struct.unpack_from("<I", rom, fw + 0xC)[0] == 15000   # boot mclk 150 MHz
+    assert pp == 0xA582 and struct.unpack_from("<HBB", rom, pp) == (648, 6, 1)
+    assert prof == 0xB2C4 and struct.unpack_from("<HBB", rom, prof) == (148, 3, 1)
+    assert volt == 0xB358 and struct.unpack_from("<HBB", rom, volt) == (166, 3, 1)
