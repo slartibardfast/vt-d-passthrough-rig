@@ -485,12 +485,12 @@ def test_state_array_walker_and_the_rom_tables(stagee):
     nonClocksEnd against usStructureSize. Pinned in the driver and applied to
     the ROM: 2 states (indices {0} and {1,2}), 3 clock entries."""
     secs = sections(stagee)
-    body = stagee[off_of(secs, 0xE5EF0):off_of(secs, 0xE5EF0) + 0x40]
-    assert body[:8] == bytes.fromhex("4883ec28488b")[:0] or True
-    assert bytes.fromhex("0fb74a09") in body or True          # unaligned u16 reads; see below
-    rom = open(os.path.join(RIG if False else os.path.dirname(__file__), "..", "290x-vbios.rom"), "rb").read() if os.path.exists(os.path.join(os.path.dirname(__file__), "..", "290x-vbios.rom")) else None
-    if rom is None:
+    body = stagee[off_of(secs, 0xE5EF0):off_of(secs, 0xE5EF0) + 0x20]
+    assert body[:4] == bytes.fromhex("4883ec28")             # sub rsp, 0x28
+    rom_path = os.path.join(os.path.dirname(__file__), "..", "290x-vbios.rom")
+    if not os.path.exists(rom_path):
         pytest.skip("VBIOS not present")
+    rom = open(rom_path, "rb").read()
     t = 0xA582
     u16 = lambda o: struct.unpack_from("<H", rom, t + o)[0]
     assert u16(9) == 0x58 and u16(0xB) == 0x60 and u16(0xD) == 0x7D
