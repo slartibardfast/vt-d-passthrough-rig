@@ -26,6 +26,7 @@ table, and it decodes cleanly:
 ```
 ucNumEntries = 8
 record i = { usVddc1, usVddc2, usVddc3 }   (6 bytes, a union with usVddc + ulLeakageValue)
+```
 
 | EVV id | usVddc1 | usVddc2 | usVddc3 |
 |---|---|---|---|
