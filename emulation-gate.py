@@ -18,7 +18,7 @@ A failure is evidence, not a verdict about the card: it means the candidate must
 booted until the patch is understood.
 
 Usage: emulation-gate.py <candidate-image>
-       exit 0 pass, 1 refused, 2 input error
+       Status 0 when every check holds, 1 when any check fails, 2 on an input error.
 """
 import os
 import struct
