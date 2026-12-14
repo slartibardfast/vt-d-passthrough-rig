@@ -12,7 +12,7 @@ jobs:
           # 3.6.1 pinned: `allium plan` takes spec FILES (a directory arg is
           # os error 21); check/analyse tolerate directories, plan does not.
           cargo install allium-cli --version 3.6.1 --locked
-          pip install hypothesis pytest
+          pip install hypothesis pytest unicorn==2.1.4
           # qemu-img is not on the runner image. golden-build.sh converts the
           # working disk and run-experiment.sh creates the overlay on top of it, so
           # the loop's own tests need it here or the lane would skip the very thing
@@ -36,7 +36,7 @@ jobs:
       - name: tests
         run: |
           python -m venv venv
-          ./venv/bin/pip install hypothesis pytest pillow
+          ./venv/bin/pip install hypothesis pytest pillow unicorn==2.1.4
           # -rs, so the lane states what it chose not to run. A skip the lane does not name
           # is indistinguishable from a check that passed, and a lane must be able to say
           # which of its artifacts it exercised.
