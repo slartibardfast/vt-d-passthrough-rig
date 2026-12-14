@@ -46,3 +46,24 @@ command path (not offline-validatable). A manifest cut here would be a patch to 
 that has no case to add - the kind of invented change this project forbids.
 
 Like EVV, this is a bar question: re-scope the task as covered, or name the command-path deliverable.
+
+## Extraction for the design (dc: "spare no effort ... after extraction")
+
+What the Win7 and radeon sides actually carry:
+
+- Win7 has **`PhwCIslands_ProgramPTConfigRegisters`** (`0x219418` names it) - the *same* programmer
+  our driver has as `FUN_0012b09c`. So this is not a function our side lacks.
+- radeon's `ci_dpm.c` carries exactly one table, **`didt_config_ci[]`** (line 73), and calls it from
+  one place (`ci_program_pt_config_registers`, line 596). There is **no `didt_config_hawaii`**.
+- Our power-efficiency init is `FUN_0012ae94`: ATOM command `0x2004c`, then `FUN_0012a9e8`,
+  `FUN_0012aaec`, then it reads `priv+0x15c8` (the table the CI-device-id delta installs) and copies
+  its first bytes into `priv+0x15e8..0x15ef`, then `FUN_0012ab9c`.
+- Win7's separate `PhwSIslands_CalculatePowerEfficiencyRatio` (`0xba20dc`) is a *formula* (vddc/clock
+  ratio with an overflow bound), not a table selector.
+
+So the remaining extraction is the Win7 **caller** that chooses which config-register table to program
+for a Hawaii DID - the piece the plan's `FUN_0012b13c` claim points at but mislocates. The design
+follows that read: either our caller needs the Hawaii table (a data+selector cut, like the powertune
+select), or radeon's single `didt_config_ci` is the whole content and the delta is covered.
+
+No manifest is cut on this half-extracted state.
