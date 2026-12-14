@@ -21,6 +21,8 @@ Usage: sensor-guard.py [--print-only] [--interval S] [--once] [--power-limit W] 
        Status 0 while every sample is within the thresholds, 1 when a threshold fires, 2 on refusal.
 """
 import argparse
+import os
+import socket
 import sys
 import time
 
@@ -29,22 +31,35 @@ BAR_RESOURCE = "/sys/bus/pci/devices/0000:02:00.0/resource5"
 # SMC pair 2: the pair the miniport's single transport does not use.
 SMC_IND_INDEX = 0x210
 SMC_IND_DATA = 0x214
+SMC_SYSCON_CLOCK_CNTL_0 = 0x80000004      # bit 0 set = the SMC clock is off
 
 # Pinned indices, in the SMC indirect address space (the space the rig's own FIRMWARE_FLAGS read
-# at 0x3F800 already uses). From smu_7_0_0_d.h / smu_7_1_1_d.h and smu7_thermal.c:
-#   ixCG_MULT_THERMAL_STATUS 0xC0300014, CTF_TEMP = bits 0..8, bit 9 = below the readable range;
-#   ixCG_FDO_CTRL1           0xC0300068, FMAX_DUTY100 = bits 0..7 (the 100% calibration).
-# None means "not established yet", and sampling refuses rather than guessing.
+# at 0x3F800 already uses). Sources: smu_7_1_1_d.h (the SMU 7 header that defines the CG block),
+# smu_7_1_1_sh_mask.h for the fields, and smu7_thermal.c for the arithmetic:
+#   ixCG_MULT_THERMAL_STATUS 0xC0300014  CTF_TEMP bits 0..8, bit 9 = below the readable range;
+#   ixCG_THERMAL_STATUS      0xC0300008  FDO_PWM_DUTY bits 9..16;
+#   ixCG_FDO_CTRL1           0xC0300068  FMAX_DUTY100 bits 0..7 (the 100% calibration);
+#   ixGPU_POWER              0x3F9B4     live power, in the SMC's own fixed-point;
+#   ixGPU_TDP_LIMIT          0x3F850     the limit the driver set from the VBIOS.
+# Power is compared in the SMC's own units against the SMC's own limit register: both come from
+# the same space, so no unit conversion can be wrong, and `arm` still holds the VBIOS ceiling.
 SMC_INDICES = {
     "temperature": 0xC0300014,
-    "fan_duty": None,                    # CG_THERMAL_STATUS.FDO_PWM_DUTY index not yet pinned
-    "power": None,                       # ixGPU_POWER units not yet pinned
+    "fan_duty": 0xC0300008,
+    "fan_duty100": 0xC0300068,
+    "power": 0x3F9B4,
+    "power_limit": 0x3F850,
 }
 CTF_TEMP_MASK = 0x1FF
 CTF_BELOW_RANGE = 0x200
 MAX_TEMP_READING = 255                   # SMU7_THERMAL_MAXIMUM_TEMP_READING, in C
-DUTY100_MASK = 0xFF
+DUTY_MASK = 0x1FE00                      # CG_THERMAL_STATUS__FDO_PWM_DUTY_MASK
+DUTY_SHIFT = 0x9                         # CG_THERMAL_STATUS__FDO_PWM_DUTY__SHIFT
+DUTY100_MASK = 0xFF                      # CG_FDO_CTRL1__FMAX_DUTY100_MASK
 MILLIDEGREES_PER_C = 1000                # PP_TEMPERATURE_UNITS_PER_CENTIGRADES
+# ATOM_PPLIB_POWERTUNE_Table_V1 at the extended header's usPowerTuneTableOffset, revid 1:
+# usMaximumPowerDeliveryLimit 216 W, usTjMax 95 C (the 95 validates the offsets).
+VBIOS_POWER_LIMIT_W = 216
 
 STOP_LOAD_MC = 90_000
 ABORT_MC = 95_000
@@ -87,8 +102,9 @@ def decide(s, previous_duty=None, power_limit_w=POWER_MAX_W):
     power = s["power_w"]
     if temp >= ABORT_MC:
         return "abort", "temperature %d mC is at or above the %d mC abort line" % (temp, ABORT_MC)
-    if power > power_limit_w:
-        return "abort", "power %d W is above the %d W limit" % (power, power_limit_w)
+    if s.get("power_limit_raw") is not None and power > s["power_limit_raw"]:
+        return "abort", ("live power %d is above the SMC's own TDP limit %d (the driver set it "
+                         "from the VBIOS %d W)" % (power, s["power_limit_raw"], power_limit_w))
     if temp >= FAN_RISE_MC and (previous_duty is None or duty <= previous_duty):
         return "abort", ("temperature %d mC is past %d mC and the fan duty (%d%%) did not rise "
                          "from %s%%" % (temp, FAN_RISE_MC, duty, previous_duty))
@@ -111,25 +127,53 @@ def decode_fan_percent(duty, duty100):
     return int(duty * 100 // duty100)
 
 
+def clock_is_on(bar):
+    bar.wr(SMC_IND_INDEX, SMC_SYSCON_CLOCK_CNTL_0)
+    return not (bar.rd(SMC_IND_DATA) & 1)
+
+
+def open_bar(path=BAR_RESOURCE):
+    """The card's BAR5. hawaii_cfg_reset.Bar is the rig's one reader; reuse it, do not re-invent it."""
+    import hawaii_cfg_reset
+    return hawaii_cfg_reset.Bar(path)
+
+
 def read_sample(bar, indices=None):
     """One reading through pair 2. Refuses by name on an unpinned index."""
     indices = SMC_INDICES if indices is None else indices
-    for name in ("temperature", "fan_duty", "power"):
+    for name in ("temperature", "fan_duty", "fan_duty100", "power", "power_limit"):
         if indices.get(name) is None:
             raise Unpinned("the %s SMC index is not pinned; the guard will not read a guessed "
                            "address" % name)
     if bar is None:
         raise Refused("no BAR to read; the guard will not sample a card it cannot address")
+    if not clock_is_on(bar):
+        raise Refused("the SMC clock is off, so a pair-2 read is not guaranteed to fetch anything; "
+                      "the guard arms only while the firmware's clock is on")
     values = {}
     for name, idx in indices.items():
         bar.wr(SMC_IND_INDEX, idx)
         values[name] = bar.rd(SMC_IND_DATA)
     return {
         "temperature_mc": decode_temperature(values["temperature"]),
-        "fan_duty_pct": decode_fan_percent(values["fan_duty"] & DUTY100_MASK,
-                                           values.get("fan_duty100", 0xFF)),
-        "power_w": values["power"],
+        "fan_duty_pct": decode_fan_percent((values["fan_duty"] & DUTY_MASK) >> DUTY_SHIFT,
+                                           values["fan_duty100"] & DUTY100_MASK),
+        "power_w": values["power"],                 # in the SMC's own units, not watts
+        "power_limit_raw": values["power_limit"],
     }
+
+
+def qemu_actuator(mon_sock):
+    """QEMU stop, then quit, over the rig's monitor socket (run-driver.sh --monitor unix:...)."""
+    def send(action):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(5)
+            s.connect(mon_sock)
+            s.sendall(b"stop\n")
+            time.sleep(0.5)
+            s.sendall(b"quit\n")
+            print("%s: stop and quit sent to %s (%s)" % (action.kind, mon_sock, action.reason))
+    return send
 
 
 def act(action, print_only, act=None):
@@ -151,7 +195,7 @@ def main(argv):
     ap.add_argument("--print-only", action="store_true")
     ap.add_argument("--interval", type=float, default=1.0)
     ap.add_argument("--once", action="store_true")
-    ap.add_argument("--power-limit", type=int, default=None)
+    ap.add_argument("--power-limit", type=int, default=VBIOS_POWER_LIMIT_W)
     a = ap.parse_args(argv[1:])
     try:
         limit = arm(a.power_limit)
@@ -160,15 +204,21 @@ def main(argv):
         return 2
     if a.print_only:
         print("armed: power limit %d W, pair 2 (0x210/0x214), thresholds 90/95 C" % limit)
+    actuator = None if a.print_only else qemu_actuator(os.environ.get("MON", "mon.sock"))
+    try:
+        bar = open_bar()
+    except OSError as e:
+        print("refused: cannot open %s (%s)" % (BAR_RESOURCE, e), file=sys.stderr)
+        return 2
     previous = None
     while True:
         try:
-            s = read_sample(None)
+            s = read_sample(bar)
         except (Unpinned, Refused) as e:
             print("refused: %s" % e, file=sys.stderr)
             return 2
         action, reason = decide(s, previous, limit)
-        act(Action(action, reason) if action != "ok" else None, a.print_only)
+        act(Action(action, reason) if action != "ok" else None, a.print_only, actuator)
         if action != "ok":
             return 1
         previous = s["fan_duty_pct"]

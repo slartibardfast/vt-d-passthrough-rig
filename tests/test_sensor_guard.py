@@ -24,8 +24,9 @@ def load():
     return module
 
 
-def sample(temp, duty, power):
-    return {"temperature_mc": temp, "fan_duty_pct": duty, "power_w": power}
+def sample(temp, duty, power, limit_raw=None):
+    return {"temperature_mc": temp, "fan_duty_pct": duty, "power_w": power,
+            "power_limit_raw": limit_raw}
 
 
 def test_a_cool_card_is_ok():
@@ -60,10 +61,25 @@ def test_a_rising_fan_past_eighty_is_not_an_abort():
 
 
 def test_power_above_the_limits_aborts():
+    """Power is compared in the SMC's own units against the limit register the driver set, so no
+    unit conversion can be wrong; the VBIOS value is named in the reason."""
     g = load()
-    action, reason = g.decide(sample(70_000, 40, 301))
+    action, reason = g.decide(sample(70_000, 40, 1000, limit_raw=900), power_limit_w=216)
     assert action == "abort"
-    assert "power" in reason.lower()
+    assert "power" in reason.lower() and "216" in reason
+
+
+def test_the_vbios_limit_is_the_default_and_216_w_arms():
+    g = load()
+    assert g.VBIOS_POWER_LIMIT_W == 216
+    assert g.arm(g.VBIOS_POWER_LIMIT_W) == 216
+
+
+def test_the_fan_duty_field_is_bits_nine_to_sixteen():
+    """CG_THERMAL_STATUS__FDO_PWM_DUTY_MASK is 0x1FE00 at shift 9."""
+    g = load()
+    raw = 100 << 9
+    assert (raw & g.DUTY_MASK) >> g.DUTY_SHIFT == 100
 
 
 def test_a_power_limit_above_three_hundred_refuses_to_arm():
@@ -98,3 +114,80 @@ def test_temperature_is_decoded_from_ctf_temp():
 def test_fan_duty_is_normalised_by_its_hundred_percent_value():
     g = load()
     assert g.decode_fan_percent(duty=128, duty100=255) == 50
+
+
+class FakeBar:
+    """A pair-2 register file, enough to exercise read_sample without a card."""
+
+    def __init__(self, regs):
+        self.regs = dict(regs)
+        self.index = 0
+
+    def wr(self, off, value):
+        if off == 0x210:
+            self.index = value
+        else:
+            self.regs[off] = value
+
+    def rd(self, off):
+        if off == 0x214:
+            return self.regs.get(self.index, 0)
+        return self.regs.get(off, 0)
+
+
+def test_a_sample_is_read_and_decoded_through_pair_two():
+    g = load()
+    bar = FakeBar({
+        0x80000004: 0,            # clock on
+        0xC0300014: 0x41,         # 65 C
+        0xC0300008: 128 << 9,     # duty field bits 9..16
+        0xC0300068: 255,          # 100% calibration
+        0x3F9B4: 1000,            # live power, SMC units
+        0x3F850: 900,             # the limit the driver set
+    })
+    s = g.read_sample(bar)
+    assert s["temperature_mc"] == 65_000
+    assert s["fan_duty_pct"] == 50
+    assert s["power_w"] == 1000 and s["power_limit_raw"] == 900
+
+
+def test_a_sample_refuses_while_the_smc_clock_is_off():
+    g = load()
+    bar = FakeBar({0x80000004: 1})
+    with pytest.raises(g.Refused) as e:
+        g.read_sample(bar)
+    assert "clock is off" in str(e.value)
+
+
+def test_the_actuator_sends_stop_then_quit(tmp_path):
+    """The actuator is the only thing that addresses QEMU; it sends stop, then quit, in order."""
+    import socket as _socket
+    import threading
+    g = load()
+    path = str(tmp_path / "mon.sock")
+    srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    srv.bind(path)
+    srv.listen(1)
+    got = []
+
+    def serve():
+        conn, _ = srv.accept()
+        with conn:
+            conn.settimeout(3)
+            try:
+                while True:
+                    data = conn.recv(64)
+                    if not data:
+                        break
+                    got.append(data)
+            except _socket.timeout:
+                pass
+
+    t = threading.Thread(target=serve)
+    t.start()
+    g.qemu_actuator(path)(g.Action("abort", "test"))
+    t.join(5)
+    srv.close()
+    blob = b"".join(got)
+    assert blob.startswith(b"stop\n")
+    assert b"quit\n" in blob
