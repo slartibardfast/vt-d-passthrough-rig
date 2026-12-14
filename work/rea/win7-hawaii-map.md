@@ -69,3 +69,52 @@ layer, the EVV parse and the completion marker are the map's remaining items; ea
 pins as the REA decompiles land. The harness (`emulate.py`) can drive this function against the
 SMC bus once the bus models the system-register writes (`RESET_CNTL`/`CLOCK_CNTL` release)
 behind the upload — that is the behavioural pin that replaces guessing at the accept path.
+
+## The upload and start, end to end (2026-12-14, second pass — REA decompiles)
+
+Ghidra's own names from the assert arguments: the uploader is
+`Iceland_UploadSMCFirmwareImage` (`hwmgr_iceland_smumgr.c[449]`), its caller
+`SmuIceland_ReloadFirmware` (`hwmgr_iceland_smumgr.c[772]`).
+
+**The uploader, `0xa6e0c` (pseudocode, REA evidence `ev_dab8ba7c…`):**
+
+```c
+ind_wait(hwmgr, 0x80, 0xC0000004, 0, 0x80);      // RCU_UC_EVENTS & BOOT_SEQ_DONE
+ind_write(hwmgr, 0x80, 0x80000010, ind_read(...) | 1);   // MISC_CNTL | 1
+halt_prep(hwmgr);                                 // 0xa6c4c, 0xa6994
+if (hwmgr->chip_family < 0x14) {
+    smuSramUpload(hwmgr, &DAT_00d7f280, 0x20000); // the whole SRAM image
+    return 1;                                      // success
+} else {
+    assert("No proper smc firmware is found based on for this ASIC variant!",
+           hwmgr_iceland_smumgr.c[449], Iceland_UploadSMCFirmwareImage);
+    return 2;
+}
+```
+
+The accept bracket is family **< 0x14** — the opposite edge from ati2mtag's `[0x14, 0x28)`.
+Win7's numbering runs in the iceland_smumgr module's own class, and on working Win7 Hawaii
+systems this uploader is never scheduled for Hawaii at all (the STAGE-F finding): the
+memory-controller setup happens under the SMC-firmware path. `DAT_00d7f280` is a raw SRAM image
+(first 16 bytes `01 00 00 00 00 00 00 00 00 00 02 00 a0 39 01 00`), not a headered ucode.
+
+**The SRAM upload aperture, `0xa6c90`:** validates one section, 4-byte alignment, `SMC_RAM_END`
+bounds; sets the `0x92` upload-enable latch; writes the image dwords through the `0x80`/`0x81`
+auto-increment aperture; clears the latch; returns 1. This is the copy mechanism our Q1 port
+reproduces with the repacked donor in place of `DAT_00d7f280`.
+
+**The start is message-based, `0xa72e0`:** the function writes the task program first —
+nine `FUN_000a7200(hwmgr, id, slot)` calls, ids 10, 3, 4, 5, 6, 7, 8, 1, 2, each into a
+7-word slot of a buffer at `[hwmgr+0x18]` — that task program is the registration layer the
+record's STAGE-F finding pointed at. Then, unless `FUN_000a79e8(hwmgr)` already says the
+firmware is loaded, it calls the uploader and requires 1; finally it writes SMC message
+arguments `0x250`, `0x251`, then `0x254` with `0x5fe` — "Request SMU Load uCode" — and checks
+the answer byte. The SMC is started by a message after the copy, not by an inline clock/jump
+sequence.
+
+**What this means for the Q1 port.** The dispatch byte widened a family guard in a module Win7
+never runs for Hawaii. The Win7 shape is: write the task program, copy the image into SRAM
+through the aperture, then request the load by message. Our delta should follow that shape with
+the repacked donor standing in for `DAT_00d7f280` — and the emulation harness can pin the whole
+sequence offline once `SMCBus` models the `0x80`-system registers (`MISC_CNTL`,
+`RESET_CNTL`/`CLOCK_CNTL` releases) and the message registers `0x250`/`0x251`/`0x254`.

@@ -117,3 +117,38 @@ def test_ci_device_id_single_site_function(image):
     o = off_of(secs, 0xB872E3 - 0x40)
     window = image[o:o + 0x60]
     assert bytes.fromhex("488d05") in window                    # the string lea
+
+
+def test_reload_firmware_message_block(image):
+    """SmuIceland_ReloadFirmware (0xa72e0): the task-program writer ends in the
+    SMC-message start - args 0x250, 0x251, then 0x254 with 0x5fe (Request SMU
+    Load uCode) - and calls the uploader 0xa6e0c at body offset 0x164."""
+    secs = sections(image)
+    o = off_of(secs, 0xA72E0)
+    body = image[o:o + 518]
+    assert body[:4] == b"\x48\x89\x5c\x24"                      # mov [rsp+8],rbx
+    assert body[0x17D:0x182] == bytes.fromhex("ba50020000")     # mov edx, 0x250
+    assert body[0x18D:0x192] == bytes.fromhex("ba51020000")     # mov edx, 0x251
+    assert body[0x19D:0x1A2] == bytes.fromhex("ba54020000")     # mov edx, 0x254
+    assert body[0x1A2:0x1A8] == bytes.fromhex("41b8fe050000")   # mov r8d, 0x5fe
+    rel = struct.unpack_from("<i", body, 0x164 + 1)[0]
+    assert 0xA72E0 + 0x164 + 5 + rel == 0xA6E0C                 # call the uploader
+
+
+def test_upload_aperture_latch(image):
+    """smuSramUpload (0xa6c90): the 0x80/0x81 auto-increment aperture with the
+    0x92 upload-enable latch, set then cleared around the dword loop."""
+    secs = sections(image)
+    o = off_of(secs, 0xA6C90)
+    body = image[o:o + 300]
+    assert bytes.fromhex("ba80000000") in body                  # mov edx, 0x80
+    assert bytes.fromhex("ba81000000") in body                  # mov edx, 0x81
+    assert bytes.fromhex("ba92000000") in body                  # mov edx, 0x92
+
+
+def test_iceland_image_head(image):
+    """The image DAT_00d7f280 the uploader copies to SRAM 0x20000: a raw SRAM
+    image, not a headered ucode - its first 16 bytes are pinned here."""
+    secs = sections(image)
+    o = off_of(secs, 0xD7F280)
+    assert image[o:o + 16] == bytes.fromhex("010000000000000000000200a0390100")
