@@ -1,0 +1,47 @@
+id	family	item	state	closer	note
+peer-device-records	peer-documented	67B0/67B1 device records and flags, x64 0x1F13D0/0x1F13F0	present	plan/0012#the-peer-sites-translated-through-the-three-match-hops	stageE carries them (diff range 0x1f13d4, 34 bytes)
+peer-device-id-switch	peer-documented	device-ID switch retargeted to 0x67B0 at x64 0x119D4F	present	plan/0012#the-peer-sites-translated-through-the-three-match-hops	peer plan/0004 2.4; assert site for parity check
+peer-67b1-branch	peer-documented	0x67B1 branch follows 0x67B0 (x64 0x119D5C)	present	plan/0012#the-peer-sites-translated-through-the-three-match-hops	Test AA's one-byte fix; Grenada tested under peer-grenada-waiver
+peer-tile-table	peer-documented	32 tile-table entries PIPE_CONFIG P4 to P16 at 0x226600	present	plan/0012#the-peer-sites-translated-through-the-three-match-hops	stageE carries it (diff range 0x226605, 249 bytes)
+peer-cap-struct	peer-documented	ASIC capability struct 16/4/4/11 at 0x226D1C..	present	plan/0012#the-peer-sites-translated-through-the-three-match-hops	amdgpu gfx.config values; diff range 0x226d1c, 105 bytes
+peer-raster-config	peer-documented	PA_SC_RASTER_CONFIG SE-half 0x3A000012 / 0x2E	present	plan/0012#the-peer-sites-translated-through-the-three-match-hops	peer Finding 7: packer half stays stock
+peer-smc-fill	peer-documented	Win7 14.4 Hawaii SMC donor into slot 0x2E28AB	absent	plan/0012#the-donor-repacked-in-the-slot-container-format	never selected: cislands_hwmgr.c[2660]; Q1's core
+peer-descriptor-redirect	peer-documented	descriptor-read redirect to the donor tail (P1 P2 P3)	partial	plan/0012#the-hawaii-smc-load-delta	present in stageE but reads the stock slot tail without the fill; coupling row descriptor-coupling
+peer-inf-entries	peer-documented	INF entries for 0x67B0/0x67B1 on ati2mtag_R505	present	plan/0012#the-escape-redirect-and-inf-parity	parity check rides that task
+peer-test-t-um	peer-documented	Test T: ati3duag escape 0x7306 redirect to UVD_UDEC_ADDR_CONFIG	absent	plan/0012#the-escape-redirect-and-inf-parity	peer notes call it inert on x86; ported for completeness, x64+WOW64
+peer-reg-landing	peer-verification	RLC_MAX_PG_CU 0x0E to 0x2C and the A.4 register table on hardware	absent	plan/0012#the-register-landing-checks-on-hardware	peer checked on real hardware; ours reads BAR5 with the guest held
+peer-golden-audit	peer-verification	A.7 golden-register audit on hardware	absent	plan/0012#the-register-landing-checks-on-hardware	peer applied 14 live with zero effect; ours measures, does not apply
+peer-3d-workloads	peer-verification	3DMark06 and FEAR at the peer's settings	absent	plan/0012#the-3d-workloads-and-the-peer-residuals	needs the desktop first
+peer-se-duty	peer-verification	SE duty sampling (peer Finding 8)	absent	plan/0012#the-3d-workloads-and-the-peer-residuals	peer never closed it either
+peer-clock-tables	peer-undocumented	Tests C to G: clock tables, pipeline unlock, power states	absent	plan/0012#the-clock-and-power-state-table-delta	peer builds lost; rebuilt from Win7 map + VBIOS
+peer-evv-rewrite	peer-undocumented	Test H's rewritten EVV parser (ASIC_ProfilingInfo rev 3.1)	absent	plan/0012#the-evv-delta	290X carries rev 3.1; Grenada's rev 3.3 waived
+base-code-edit-1	base-stage-edits	stageE descriptor-table read patch at VA 0x9f278 (mov eax,[rax+0x80])	present	plan/0012#our-base-edits-inventoried-against-stock-pack3	stage A to E lineage; 5 bytes
+base-code-edit-2	base-stage-edits	stageE walk guard jmp to je at VA 0x9f680	present	plan/0012#our-base-edits-inventoried-against-stock-pack3	1 byte
+base-data-regions	base-stage-edits	device records, tile table, descriptor, checksum on stageE	present	plan/0012#our-base-edits-inventoried-against-stock-pack3	396 bytes total over 6 ranges vs stock pack3 x64
+assert-6696	powerplay-assert	cislands_hwmgr.c[6696] leakage ID (42 lines per boot)	absent	plan/0012#the-leakage-id-delta	no patch site recorded before the Win7 map
+assert-209	powerplay-assert	cislands_powertune.c[209] Unknown C.I. Device ID	absent	plan/0012#the-ci-device-id-delta	on every boot of this card, control included
+assert-6179	powerplay-assert	cislands_hwmgr.c[6179] Invalid ASIC family (guard at 0xfeeba)	open	plan/0012#the-hawaii-smc-load-delta	superseded by routing at the registration layer, not widened again
+assert-2660	powerplay-assert	cislands_hwmgr.c[2660] No proper smc firmware is found (live 0x10bb05)	open	plan/0012#the-hawaii-smc-load-delta	the donor selector's reject; Q1's target
+assert-thermal-433	powerplay-assert	cislands_thermal.c[433]	absent	plan/0012#the-thermal-and-uninitialization-deltas	fan control risk; sensor guard rides the boots
+assert-pp-191	powerplay-assert	powerplay.c[191] PowerPlay uninitialization failed	absent	plan/0012#the-thermal-and-uninitialization-deltas	on every boot, control included
+assert-612-613	powerplay-assert	cislands_hwmgr.c[612] and [613] (2 lines each per boot)	absent	plan/0012#the-thermal-and-uninitialization-deltas	4 of the 44 baseline lines
+assert-vddc-efficiency	powerplay-assert	Invalid vddc for PowerEfficiency: FUN_0012b13c has no Hawaii case	absent	plan/0012#the-hawaii-case-for-the-power-efficiency-init	switch on PCI DID at [adapter+4]
+assert-residual-census	powerplay-assert	remaining assert census beyond the six named deltas (18 sites, incl. cislands_smc.c[51] 3 & smcStartAddress)	open	plan/0012#the-power-management-verdict	verdict bar is zero assert lines on the superset
+pp-completion-marker	powerplay	positive PowerPlay initialization completion marker, unmeasured at this pin	absent	plan/0012#the-powerplay-completion-marker	call/0015's harder half; classifier amendment needs a call
+descriptor-coupling	coupling	descriptor isolate reads stock slot bytes at 0xEC7D without the fill	open	plan/0012#the-hawaii-smc-load-delta	keep the redirect reading the donor tail; ladder declares the coupling
+hang-attribution	hang	the miniport start hang, unattributed per item	open	plan/0012#the-attribution-row-run	registered arms, n, seed, Fisher against bare
+smc-starter-residue	hang	who starts the SMC in stall boots: stale SRAM across BACO or option ROM	open	plan/0012#the-smc-sram-witness-over-the-whole-image	stall-time whole-image read decides; hang-arm trace rides the-smc-load-boots
+hang-arm-trace	hang	write-only BAR5 trace on a hang arm, names any SMC-space writer	open	plan/0012#the-smc-load-boots	diagnostic, dc's word, rides the load boots' window
+ce-amdgpu-confound	hang	amdgpu killed ending leaves SMC running with Linux firmware in SRAM	open	plan/0012#the-reset-protocol-for-a-running-firmware	pre-step must fully undo it for a clean judged boot; row stays halted meanwhile
+console-desktop	display	console on the in-box VGA slot; no ATI-rendered desktop	open	plan/0012#the-display-verdict-on-the-superset	answers the owed plan/0007 tasks; re-adoption recorded in a call
+fp16-residual	display	FP16 corruption vs packer-half (peer Finding 7)	open	plan/0012#the-3d-workloads-and-the-peer-residuals	peer accepted it; disposition is dc's
+se1-residual	display	SE1 duty anomaly (peer Finding 8)	open	plan/0012#the-3d-workloads-and-the-peer-residuals	unexplained by the peer too
+grenada-67b1	waiver	R9 390 path: ASIC_ProfilingInfo rev 3.3, 10 CU/array, untestable here	open	plan/0012#the-grenada-waiver	waiver recorded as a call; 67B1 branch byte stays in the superset
+smc-index-pair	instrument	which of the four SMC index/data pairs the miniport uses	absent	plan/0012#the-smc-index-pair-the-miniport-uses	gates the sensor guard and the SRAM witness
+win7-hawaii-map	instrument	Win7 atikmdag Hawaii PowerPlay path, assert-anchored function by function	absent	plan/0012#the-win7-hawaii-powerplay-path-mapped	zero byte-identical bodies vs pack3 x64 (rea-sessions finding)
+x64-divergence-map	instrument	stageE PowerPlay path with divergences vs Win7	absent	plan/0012#the-x64-miniport-powerplay-path-mapped-with-its-divergences	divergence.tsv is that task's output
+vbios-tables	instrument	ASIC_ProfilingInfo rev 3.1, PowerPlayInfo, GetVoltageInfo, fan table decoded	absent	plan/0012#the-vbios-power-tables-decoded	source for the thresholds and the clock/power deltas
+amdgpu-reference	instrument	SMC load sequence, SRAM image hash, DPM tables, boost sclk	absent	plan/0012#the-amdgpu-reference-for-smc-load-and-dpm	oracle for Q1 and the power verdict
+graft-code-ops	instrument	graft.py add-section, assemble, transplant, pdata, reloc	absent	plan/0012#the-graft-builder-learns-code-insertion	method of record call decision rides it
+emulation-gate	instrument	patched functions pass emulation before any boot	absent	plan/0012#the-emulation-gate-before-every-boot	gates every boot task below
+donor-repack	instrument	donor repacked in the slot's container format	absent	plan/0012#the-donor-repacked-in-the-slot-container-format	payload cross-checked against hawaii_smc.bin
