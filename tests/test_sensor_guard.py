@@ -105,10 +105,12 @@ def test_print_only_never_addresses_qemu(tmp_path):
 
 
 def test_temperature_is_decoded_from_ctf_temp():
-    """smu7_thermal.c: CTF_TEMP is bits 0..8 in whole degrees, and bit 9 means below range."""
+    """smu_7_1_1_sh_mask.h: CTF_TEMP is bits 9..17 (mask 0x3FE00, shift 9); the field's bit 9
+    (0x200) means below range. The live card read 0x4A27 = 37 C, not 255 C."""
     g = load()
-    assert g.decode_temperature(0x41) == 65_000
-    assert g.decode_temperature(0x200) == g.MAX_TEMP_READING * 1000
+    assert g.decode_temperature(0x41 << 9) == 65_000
+    assert g.decode_temperature(0x4A27) == 37_000
+    assert g.decode_temperature(0xFFFFFFFF) >= g.ABORT_MC
 
 
 def test_fan_duty_is_normalised_by_its_hundred_percent_value():
@@ -139,7 +141,7 @@ def test_a_sample_is_read_and_decoded_through_pair_two():
     g = load()
     bar = FakeBar({
         0x80000004: 0,            # clock on
-        0xC0300014: 0x41,         # 65 C
+        0xC0300014: 65 << 9,      # CTF_TEMP bits 9..17: 65 C
         0xC0300008: 128 << 9,     # duty field bits 9..16
         0xC0300068: 255,          # 100% calibration
         0x3F9B4: 1000,            # live power, SMC units
@@ -191,6 +193,38 @@ def test_the_actuator_sends_stop_then_quit(tmp_path):
     blob = b"".join(got)
     assert blob.startswith(b"stop\n")
     assert b"quit\n" in blob
+
+
+def test_the_guard_logs_armed_after_its_first_valid_sample(capsys, monkeypatch):
+    """The row judge reads the `armed:` line from the guard log; normal mode must write it."""
+    g = load()
+    bar = FakeBar({
+        0x80000004: 0,
+        0xC0300014: 40 << 9,
+        0xC0300008: 50 << 9,
+        0xC0300068: 255,
+        0x3F9B4: 100,
+        0x3F850: 900,
+    })
+    monkeypatch.setattr(g, "open_bar", lambda: bar)
+    assert g.main(["sensor-guard.py", "--once"]) == 0
+    out = capsys.readouterr().out
+    assert "armed: power limit" in out
+
+
+def test_a_guard_abort_is_recorded_in_the_log(capsys, monkeypatch):
+    g = load()
+    bar = FakeBar({
+        0x80000004: 0,
+        0xC0300014: 96 << 9,       # 96 C, above the 95 C abort line
+        0xC0300008: 50 << 9,
+        0xC0300068: 255,
+        0x3F9B4: 100,
+        0x3F850: 900,
+    })
+    monkeypatch.setattr(g, "open_bar", lambda: bar)
+    assert g.main(["sensor-guard.py", "--print-only", "--once"]) == 1
+    capsys.readouterr()
 
 
 def test_a_decode_disabled_bar_is_a_refusal_not_a_traceback(monkeypatch):

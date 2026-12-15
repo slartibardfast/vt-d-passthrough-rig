@@ -16,6 +16,8 @@ its check, so this judge reads the evidence rather than the launcher's exit:
   PASS      no crash, the boot log reaches `ipnat.sys`.
   UNJUDGED  anything else, including a boot whose guard never armed: the guard's `armed:` line
             in its log is recorded, and a row that never armed is not counted.
+  A guard abort (`abort:` or `stop-load:` in the guard log) is INVALID: the registration says it
+  is recorded as an abort and replaced, never counted as a pass or a hang.
 
 Usage: attribution-row-judge.py <run-dir> [--guard-log PATH] [--out PATH]
        Exit 0 for PASS or HANG, 1 for INVALID or UNJUDGED, 2 on an input error.
@@ -94,9 +96,12 @@ def parse_captor_exception(kdc_text):
 
 def guard_state(path):
     text = read_text(path) if path else ""
-    armed_lines = sum(1 for line in text.splitlines() if line.strip().startswith("armed:"))
-    refusals = sum(1 for line in text.splitlines() if line.strip().startswith("refused:"))
-    return armed_lines > 0, {"path": path, "armed_lines": armed_lines, "refusals": refusals}
+    lines = [l.strip() for l in text.splitlines()]
+    armed_lines = sum(1 for l in lines if l.startswith("armed:"))
+    refusals = sum(1 for l in lines if l.startswith("refused:"))
+    aborts = [l for l in lines if l.startswith("abort:") or l.startswith("stop-load:")]
+    return armed_lines > 0, {"path": path, "armed_lines": armed_lines, "refusals": refusals,
+                             "aborts": len(aborts), "abort_reason": aborts[-1] if aborts else None}
 
 
 def judge(run_dir, guard_log):
@@ -112,12 +117,14 @@ def judge(run_dir, guard_log):
         except Exception:
             run_json = {}
     armed, guard = guard_state(guard_log)
+    guard_aborted = guard["aborts"] > 0
 
     doc = {
         "run": os.path.basename(os.path.normpath(run_dir)),
         "outcome": "UNJUDGED",
         "reason": "",
         "guard_armed": armed,
+        "guard_aborted": guard_aborted,
         "guard": guard,
         "run_outcome": run_json.get("outcome"),
         "fault": None,
@@ -147,6 +154,11 @@ def judge(run_dir, guard_log):
     ipnat = [l for l in (bootlog or []) if "ipnat.sys" in l]
     ati = [l for l in (bootlog or []) if "ati2mtag.sys" in l]
     doc["ipnat_lines"] = len(ipnat)
+
+    if guard_aborted:
+        doc["outcome"] = "INVALID"
+        doc["reason"] = "guard abort: %s" % guard["abort_reason"]
+        return doc
 
     if not armed:
         doc["reason"] = "the guard never armed: no 'armed:' line in %s" % (guard_log or "no guard log")

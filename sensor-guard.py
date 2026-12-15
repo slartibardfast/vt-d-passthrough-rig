@@ -38,7 +38,7 @@ SMC_SYSCON_CLOCK_CNTL_0 = 0x80000004      # bit 0 set = the SMC clock is off
 # Pinned indices, in the SMC indirect address space (the space the rig's own FIRMWARE_FLAGS read
 # at 0x3F800 already uses). Sources: smu_7_1_1_d.h (the SMU 7 header that defines the CG block),
 # smu_7_1_1_sh_mask.h for the fields, and smu7_thermal.c for the arithmetic:
-#   ixCG_MULT_THERMAL_STATUS 0xC0300014  CTF_TEMP bits 0..8, bit 9 = below the readable range;
+#   ixCG_MULT_THERMAL_STATUS 0xC0300014  CTF_TEMP bits 9..17 (mask 0x3FE00, shift 9);
 #   ixCG_THERMAL_STATUS      0xC0300008  FDO_PWM_DUTY bits 9..16;
 #   ixCG_FDO_CTRL1           0xC0300068  FMAX_DUTY100 bits 0..7 (the 100% calibration);
 #   ixGPU_POWER              0x3F9B4     live power, in the SMC's own fixed-point;
@@ -52,7 +52,9 @@ SMC_INDICES = {
     "power": 0x3F9B4,
     "power_limit": 0x3F850,
 }
-CTF_TEMP_MASK = 0x1FF
+CTF_TEMP_MASK = 0x3FE00
+CTF_TEMP_SHIFT = 0x9
+CTF_TEMP_VALUE = 0x1FF
 CTF_BELOW_RANGE = 0x200
 MAX_TEMP_READING = 255                   # SMU7_THERMAL_MAXIMUM_TEMP_READING, in C
 DUTY_MASK = 0x1FE00                      # CG_THERMAL_STATUS__FDO_PWM_DUTY_MASK
@@ -116,10 +118,17 @@ def decide(s, previous_duty=None, power_limit_w=POWER_MAX_W):
 
 
 def decode_temperature(raw):
-    """CTF_TEMP is whole degrees C; the plan's thresholds are millidegrees."""
-    if raw & CTF_BELOW_RANGE:
+    """CTF_TEMP is the field at bits 9..17 of CG_MULT_THERMAL_STATUS, in whole degrees C.
+
+    smu_7_1_1_sh_mask.h: CTF_TEMP_MASK 0x3fe00, CTF_TEMP_SHIFT 9. The reference then checks
+    bit 9 of the extracted field for below-range and masks the value to 0x1ff. Measured on the
+    card 2026-12-15: raw 0x4a27 is 37 C. Reading bit 9 of the raw word instead saw every odd
+    temperature as 255 C and aborted a good boot.
+    """
+    temp = (raw & CTF_TEMP_MASK) >> CTF_TEMP_SHIFT
+    if temp & CTF_BELOW_RANGE:
         return MAX_TEMP_READING * MILLIDEGREES_PER_C
-    return (raw & CTF_TEMP_MASK) * MILLIDEGREES_PER_C
+    return (temp & CTF_TEMP_VALUE) * MILLIDEGREES_PER_C
 
 
 def decode_fan_percent(duty, duty100):
@@ -203,8 +212,6 @@ def main(argv):
     except Refused as e:
         print("refused: %s" % e, file=sys.stderr)
         return 2
-    if a.print_only:
-        print("armed: power limit %d W, pair 2 (0x210/0x214), thresholds 90/95 C" % limit)
     actuator = None if a.print_only else qemu_actuator(os.environ.get("MON", "mon.sock"))
     try:
         bar = open_bar()
@@ -212,12 +219,16 @@ def main(argv):
         print("refused: cannot open %s (%s)" % (BAR_RESOURCE, e), file=sys.stderr)
         return 2
     previous = None
+    armed = False
     while True:
         try:
             s = read_sample(bar)
         except (Unpinned, Refused) as e:
             print("refused: %s" % e, file=sys.stderr)
             return 2
+        if not armed:
+            print("armed: power limit %d W, pair 2 (0x210/0x214), thresholds 90/95 C" % limit)
+            armed = True
         action, reason = decide(s, previous, limit)
         act(Action(action, reason) if action != "ok" else None, a.print_only, actuator)
         if action != "ok":

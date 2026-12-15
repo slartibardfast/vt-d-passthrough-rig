@@ -171,3 +171,14 @@ def test_a_breakpoint_catch_is_not_a_fault(tmp_path):
     r, doc = run(run_dir, guard)
     assert r.returncode == 0, r.stdout + r.stderr
     assert doc["outcome"] == "PASS"
+
+
+def test_a_guard_abort_is_invalid_never_a_pass(tmp_path):
+    run_dir, guard = make_run(tmp_path, "attr-r1-superset-t", bootlog=PASS_LOG)
+    guard.write_text(ARMED + "abort: stop and quit sent to mon.sock (temperature 255000 mC is at or above the 95000 mC abort line)\n")
+    r, doc = run(run_dir, guard)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert doc["outcome"] == "INVALID"
+    assert doc["guard_armed"] is True
+    assert doc["guard_aborted"] is True
+    assert "guard abort" in doc["reason"]

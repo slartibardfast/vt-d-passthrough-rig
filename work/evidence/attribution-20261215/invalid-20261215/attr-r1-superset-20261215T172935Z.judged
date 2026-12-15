@@ -1,0 +1,19 @@
+{
+ "fault": null,
+ "guard": {
+  "abort_reason": "abort: stop and quit sent to mon.sock (temperature 255000 mC is at or above the 95000 mC abort line)",
+  "aborts": 1,
+  "armed_lines": 0,
+  "path": "work/runs/attr-r1-superset-20261215T172935Z/row-1.guard.log",
+  "refusals": 6
+ },
+ "guard_aborted": true,
+ "guard_armed": false,
+ "ipnat_lines": 2,
+ "ntbtlog_last": "Did not load driver \\SystemRoot\\system32\\DRIVERS\\ipnat.sys",
+ "ntbtlog_lines": 100,
+ "outcome": "INVALID",
+ "reason": "guard abort: abort: stop and quit sent to mon.sock (temperature 255000 mC is at or above the 95000 mC abort line)",
+ "run": "attr-r1-superset-20261215T172935Z",
+ "run_outcome": "measured-shutdown"
+}

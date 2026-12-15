@@ -57,3 +57,28 @@ second invocation crashed in `hawaii_cfg_reset.Bar` on a decode-disabled state, 
 The five arm images were re-staged with the corrected drivers and their hashes recorded in
 `work/evidence/attribution-20261215/channels.tsv`. The registration is amended by
 `call/0054` (the header fix) and `call/0055` (this fix). No valid row has been judged yet.
+
+## The guard aborted a good boot: the CTF_TEMP decode was shifted wrong
+
+On 2026-12-15T17:29:35Z the row-1 rerun on the fixed superset (`9e0eaf12…`, channel image
+`66e3cb39…`) booted cleanly to the desktop: `ipnat.sys` reached, 100 boot-log lines, no fault, no
+captor exception, session and desktop reached, and the SMC firmware running after the boot
+(`smc_pc` in SRAM, clock on, firmware true, temperature 37 C). The sensor guard then aborted it with
+`temperature 255000 mC is at or above the 95000 mC abort line`; the run is
+`work/runs/invalid-20261215/attr-r1-superset-20261215T172935Z` and its judgement is saved beside this
+file as `attr-r1-superset-20261215T172935Z.judged`. The registration says a guard abort is recorded
+as an abort and replaced, never counted as a pass or a hang.
+
+**Cause.** `sensor-guard.py` decoded CTF_TEMP as `raw & 0x1FF` and read below-range from `raw &
+0x200`. `smu_7_1_1_sh_mask.h` defines CTF_TEMP as bits 9..17 (`CTF_TEMP_MASK 0x3FE00`,
+`CTF_TEMP_SHIFT 9`). The live register read is `0x4A27`, which is 37 C after the shift; bit 9 of the
+raw word is the field's low bit, so every odd temperature read as the 255 C sentinel. The guard also
+printed its `armed:` line only under `--print-only`, so the row judge could never see that it armed.
+
+**Fix.** `decode_temperature` extracts `(raw & 0x3FE00) >> 9` and applies the reference's
+below-range check to the field; the guard prints `armed:` after its first valid sample in normal
+mode as well as print-only. `attribution-row-judge.py` grades a guard abort (`abort:` or
+`stop-load:` in the guard log) INVALID. Test-first: `tests/test_sensor_guard.py` pins the real
+register value `0x4A27` = 37 C and the armed line; `tests/test_attribution_row_judge.py` pins the
+abort grading. Four invalid boots have now been recorded and zero valid rows judged; the next boot
+is the row-1 rerun on `9e0eaf12`.
