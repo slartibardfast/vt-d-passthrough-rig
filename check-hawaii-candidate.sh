@@ -11,6 +11,8 @@ INF=work/candidates/CA178340-hawaii.inf
 
 grep -Eq '= *ati2mtag_Hawaii, *PCI\\VEN_1002&DEV_67B0' "$INF" ||
   { printf 'the candidate does not bind 67B0 to ati2mtag_Hawaii\n' >&2; exit 1; }
+grep -Eq '= *ati2mtag_Hawaii, *PCI\\VEN_1002&DEV_67B1' "$INF" ||
+  { printf 'the candidate does not bind 67B1 to ati2mtag_Hawaii\n' >&2; exit 1; }
 grep -qx '\[ati2mtag_Hawaii\]' "$INF" ||
   { printf 'the candidate has no ati2mtag_Hawaii section\n' >&2; exit 1; }
 grep -qx '\[ati2mtag_Hawaii_SoftwareDeviceSettings\]' "$INF" ||
@@ -20,4 +22,4 @@ grep -q 'PP_EnableBAPM' "$INF" ||
 grep -q 'DalAllowDPrefSwitchingForGLSync' "$INF" ||
   { printf 'the candidate does not carry the Hawaii display setting\n' >&2; exit 1; }
 
-printf 'candidate INF: 67B0 -> ati2mtag_Hawaii, with the Hawaii settings\n'
+printf 'candidate INF: 67B0 and 67B1 -> ati2mtag_Hawaii, with the Hawaii settings\n'
