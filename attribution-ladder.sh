@@ -37,7 +37,7 @@ run_row() {
   existing=$(ls -d "$RIG/work/runs/${name}-"* 2>/dev/null | head -1)
   if [ -n "$existing" ]; then
     printf 'skip row %s (%s): %s exists\n' "$row" "$arm" "$existing"
-    return 0
+    return 100
   fi
   printf 'row %s: arm %s (#%s)\n' "$row" "$arm" "$inarm"
   [ -n "$DRY" ] && return 0
@@ -79,6 +79,8 @@ while IFS=$'\t' read -r row arm inarm; do
     sleep 600
   done
   run_row "$row" "$arm" "$inarm"
+  rc=$?
+  [ "$rc" -eq 100 ] && continue          # a skipped row is not a run
   count=$((count + 1))
 done < "$ORDER"
 printf 'ran %s row(s)\n' "$count"
