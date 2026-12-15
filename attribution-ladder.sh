@@ -65,11 +65,16 @@ run_row() {
       local inv="$RUNS/invalid-$(date -u +%Y%m%d)"
       mkdir -p "$inv"
       mv "$existing" "$inv/"
+      if [ -f "$guard_log" ]; then mv "$guard_log" "$inv/row-$row.guard.log"; fi
     fi
   fi
   printf 'row %s: arm %s (#%s)\n' "$row" "$arm" "$inarm"
   [ -n "$DRY" ] && return 0
 
+  # One guard log per boot: a stale one must not lend its `armed:` line to a new boot.
+  if [ -f "$guard_log" ]; then
+    mv "$guard_log" "$guard_log.$(date -u +%Y%m%dT%H%M%SZ).prev"
+  fi
   local guard_pid=""
   "$RIG/run-experiment.sh" --golden "$GOLDEN" --channel "$CHANNELS/arm-$arm.img" \
       --name "$name" --hold 480 --end powerdown > "$EVID/row-$row.log" 2>&1 &

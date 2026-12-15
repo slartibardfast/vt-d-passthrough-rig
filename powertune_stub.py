@@ -11,7 +11,8 @@ The slot used is the `sub eax, 0x6640` at `VA 0x12A74F` - exactly five bytes, re
 not Hawaii it performs the displaced subtraction and jumps to `0x12A754`, the original chain's head.
 For a Hawaii DID it stores the table at `[priv+0x15c8]` and jumps to `0x12A7E3`, the label after the
 select. RDX is saved and restored across the store: it is the function's second argument, which the
-original has not used yet and may need later.
+original has not used yet and may need later. RBX is set to RCX at the stub's entry, as the chain's
+own head does at `0x12A754`, because the after-select code uses RBX as the hwmgr.
 
 Tables: radeon's `struct ci_pt_defaults` (ci_dpm.c), the oracle for the XP port - six u8, two bytes
 of alignment, two u32, then two arrays of fifteen u16, padded to the 0x50 stride the Win7 tables use.
@@ -64,6 +65,12 @@ def build(base_va, resume=ORIG_RESUME, after=AFTER_SELECT):
     """Assemble the stub for a section whose first byte lands at `base_va`."""
     code = bytearray()
     fix = []                                              # (offset, kind, target)
+
+    # The chain's own head does `mov rbx, rcx` at 0x12A754 before switching; every match path
+    # jumps over the chain to the after label, where the code uses RBX as the hwmgr
+    # (`btrl $0xc,0x1f0(%rbx)` ...). Measured 2026-12-15: without this the card faulted with
+    # 0xc0000005 at ati2mtag+0x11a7e3.
+    code.extend(b"\x48\x8b\xd9")                          # mov rbx, rcx
 
     def cmp_je(did, label):
         code.extend(b"\x3d" + struct.pack("<I", did))     # cmp eax, imm32  (EAX = DID)

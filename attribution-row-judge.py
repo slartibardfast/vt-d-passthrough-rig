@@ -5,10 +5,12 @@
 `ipnat.sys`, or when it carries the hang fingerprint. A lane reports clean only after it performs
 its check, so this judge reads the evidence rather than the launcher's exit:
 
-  INVALID   the KD log carries `pDriver at fault` (or a Fatal System Error): the boot crashed.
-            A crash is never a pass or a hang; the bugcheck code, its parameters and the faulting
-            address are recorded. (Two ladder boots crashed in the grafted stub at +0x87c000 with
-            bugcheck 0x50 parameter 8; this judge must recognise them.)
+  INVALID   the KD log carries `pDriver at fault` (or a Fatal System Error), or the captor
+            caught an exception other than the debugger's break-in: the boot crashed or froze on a
+            fault. A crash is never a pass or a hang; the bugcheck code, its parameters and the
+            faulting address are recorded. (Two ladder boots crashed in the grafted stub at
+            +0x87c000 with bugcheck 0x50 parameter 8; a later boot froze at ati2mtag+0x11a7e3 with
+            exception 0xc0000005; this judge must recognise them.)
   HANG      the hang fingerprint: no crash, the boot timed out, `ati2mtag.sys` loaded and no
             `ipnat.sys` line in the boot log.
   PASS      no crash, the boot log reaches `ipnat.sys`.
@@ -27,6 +29,8 @@ import sys
 FATAL = re.compile(r"Fatal System Error:\s*(0x[0-9A-Fa-f]{8})[^\n]{0,120}?\(([^)]*)\)")
 DRIVER_FAULT = re.compile(
     r"pDriver at fault:.*?\*\*\*\s+(\S+)\s+-\s+Address\s+([0-9A-Fa-f]+)\s+base at\s+([0-9A-Fa-f]+)")
+CAPTOR_EXC = re.compile(
+    r"CAPTOR catch:.*?exc=(0x[0-9A-Fa-f]+)\s+addr=(0x[0-9A-Fa-f]+)\s+at\s+(\S+)\+(0x[0-9A-Fa-f]+)")
 
 
 def read_bootlog(path):
@@ -71,6 +75,23 @@ def parse_fault(kdc_text):
     return fault
 
 
+def parse_captor_exception(kdc_text):
+    """The last non-breakpoint exception the captor caught, if any (0x80000003 is the break-in)."""
+    out = None
+    for m in CAPTOR_EXC.finditer(kdc_text):
+        exc = "0x%08x" % int(m.group(1), 16)
+        if exc == "0x80000003":
+            continue
+        if out is None:
+            out = {"occurrences": 0}
+        out["occurrences"] += 1
+        out["exception"] = exc
+        out["address"] = "0x%016X" % int(m.group(2), 16)
+        out["driver"] = m.group(3)
+        out["offset"] = "0x%x" % int(m.group(4), 16)
+    return out
+
+
 def guard_state(path):
     text = read_text(path) if path else ""
     armed_lines = sum(1 for line in text.splitlines() if line.strip().startswith("armed:"))
@@ -113,6 +134,14 @@ def judge(run_dir, guard_log):
             fault.get("bugcheck", "?"),
             (fault.get("parameters") or ["?"])[0],
             fault.get("address", "?"), fault.get("base", "?"), fault.get("offset", "?"))
+        return doc
+
+    captor = parse_captor_exception(kdc)
+    if captor:
+        doc["fault"] = captor
+        doc["outcome"] = "INVALID"
+        doc["reason"] = "exception: %s at %s+%s (addr %s)" % (
+            captor["exception"], captor["driver"], captor["offset"], captor["address"])
         return doc
 
     ipnat = [l for l in (bootlog or []) if "ipnat.sys" in l]

@@ -1,0 +1,22 @@
+{
+ "fault": {
+  "address": "0xFFFFFADFAB0A17E3",
+  "driver": "ati2mtag.sys",
+  "exception": "0xc0000005",
+  "occurrences": 1,
+  "offset": "0x11a7e3"
+ },
+ "guard": {
+  "armed_lines": 0,
+  "path": "software/vt-d-passthrough-rig/main/work/runs/invalid-20261215/attr-r1-superset-20261215T165135Z/row-1.guard.log",
+  "refusals": 1
+ },
+ "guard_armed": false,
+ "ipnat_lines": 0,
+ "ntbtlog_last": null,
+ "ntbtlog_lines": null,
+ "outcome": "INVALID",
+ "reason": "exception: 0xc0000005 at ati2mtag.sys+0x11a7e3 (addr 0xFFFFFADFAB0A17E3)",
+ "run": "attr-r1-superset-20261215T165135Z",
+ "run_outcome": "timeout-killed"
+}

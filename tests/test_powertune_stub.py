@@ -69,3 +69,25 @@ def test_the_tables_are_the_oracle_values_and_the_0x50_stride():
         assert t[:6] == bytes((1, 0x0F, 0xFD, 0x19, 5, 0x14))
         rc = struct.unpack_from("<15H", t, 16 + 30)
         assert rc[0] == 0x217 and rc[-1] == 0x2C9
+
+
+@pytest.mark.parametrize("did", [0x67B0, 0x67B1, 0x67B9, 0x67BE])
+def test_the_match_path_leaves_rbx_at_the_hwmgr_for_the_after_select_code(did):
+    """Measured 2026-12-15 on the card: the match paths jumped to 0x12A7E3 without `mov rbx,rcx`,
+    the chain's own first instruction, so `btrl [rbx+0x1F0]` there faulted with 0xc0000005 at
+    ati2mtag+0x11a7e3 and the guard held the machine. The after-select code uses RBX as the hwmgr."""
+    blob, _tables, _ = powertune_stub.build(BASE, resume=SENTINEL, after=SENTINEL)
+    u = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_64)
+    u.mem_map(BASE, 0x4000)
+    u.mem_write(BASE, blob)
+    u.mem_write(SENTINEL, b"\xf4")
+    u.mem_write(HWMGR, b"\x00" * 0x48 + struct.pack("<Q", PRIV))
+    u.reg_write(uc.x86_const.UC_X86_REG_RCX, HWMGR)
+    u.reg_write(uc.x86_const.UC_X86_REG_RBX, 0xDEADBEEF)
+    u.reg_write(uc.x86_const.UC_X86_REG_RAX, did)
+    u.reg_write(uc.x86_const.UC_X86_REG_RSP, BASE + 0x800)
+    try:
+        u.emu_start(BASE, SENTINEL)
+    except uc.UcError:
+        pass
+    assert u.reg_read(uc.x86_const.UC_X86_REG_RBX) == HWMGR, hex(did)

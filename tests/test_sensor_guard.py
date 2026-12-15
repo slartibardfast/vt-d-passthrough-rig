@@ -191,3 +191,16 @@ def test_the_actuator_sends_stop_then_quit(tmp_path):
     blob = b"".join(got)
     assert blob.startswith(b"stop\n")
     assert b"quit\n" in blob
+
+
+def test_a_decode_disabled_bar_is_a_refusal_not_a_traceback(monkeypatch):
+    """Measured 2026-12-15: Bar.__init__ raised hawaii_cfg_reset.Refused out of main, Python exited
+    1, and the runner read that as a threshold firing. It is a refusal (exit 2), retried."""
+    g = load()
+    import hawaii_cfg_reset
+
+    def refuse():
+        raise hawaii_cfg_reset.Refused("the device does not decode memory cycles")
+
+    monkeypatch.setattr(g, "open_bar", refuse)
+    assert g.main(["sensor-guard.py", "--print-only"]) == 2

@@ -88,3 +88,20 @@ def test_the_vddci_compares_do_not_reach_the_printer():
                         r8=emulate.SCRATCH_BASE + 0x5000, stop_at=(h.va_of_file(TH_STOP),))
     assert r["reason"] == "stopped_at", r
     assert calls == []
+
+
+PT_AFTER_END = 0x119E13          # 0x12A813, the instruction after the six btrls at the after label
+
+
+@pytest.mark.parametrize("did", [0x67B0, 0x67B1, 0x67B9, 0x67BE])
+def test_the_powertune_select_executes_past_the_after_label(did):
+    """The select must not fault in the after-select block; the card measured 0xc0000005 there."""
+    h, calls = harness()
+    H = setup(h, did)
+    h.write_bytes(H + 0x1F0, struct.pack("<II", 0xFFFFFFFF, 0xFFFFFFFF))
+    r = h.call_function(h.va_of_file(PT_ENTRY), rcx=H,
+                        stop_at=(h.va_of_file(PT_AFTER_END),))
+    assert r["reason"] == "stopped_at", r
+    a, b = struct.unpack("<II", h.uc.mem_read(H + 0x1F0, 8))
+    assert not (a & 0x7000), hex(a)
+    assert not (b & 0x3800), hex(b)

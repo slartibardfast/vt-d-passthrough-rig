@@ -186,3 +186,29 @@ def test_arm_staging_gates_each_candidate_before_the_image_is_copied():
     for arm in ("bare", "r1", "r2", "r3", "superset"):
         assert "[%s]=" % arm in script, "arm %s is not staged by the script" % arm
     assert 'guest-running.sh" check' in script
+
+
+def test_the_gate_refuses_a_powertune_stub_that_leaves_rbx_unset(tmp_path):
+    """Measured 2026-12-15: the stub jumped to the after-select label without `mov rbx,rcx`, and
+    the card froze on the access violation. NOP the three bytes and the gate must refuse."""
+    path = os.path.join(RIG, "work", "candidates", "superset.sys")
+    if not os.path.exists(path):
+        pytest.skip("the candidate is not built on this machine")
+    import struct
+    data = bytearray(open(path, "rb").read())
+    pe, nsec, sizeopt, opt = pe_header(data)
+    for i in range(nsec):
+        h = opt + sizeopt + 40 * i
+        if data[h:h + 8].rstrip(b"\0").decode() == ".ptstub":
+            raw = struct.unpack_from("<I", data, h + 20)[0]
+            break
+    else:
+        raise AssertionError("no .ptstub")
+    assert data[raw:raw + 3] == b"\x48\x8b\xd9", data[raw:raw + 3].hex()
+    data[raw:raw + 3] = b"\x90\x90\x90"
+    p = tmp_path / "no-rbx.sys"
+    p.write_bytes(bytes(data))
+    r = run(str(p))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "REFUSED" in r.stdout
+    assert "powertune-select" in r.stdout

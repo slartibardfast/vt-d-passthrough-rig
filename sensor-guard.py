@@ -26,6 +26,8 @@ import socket
 import sys
 import time
 
+import hawaii_cfg_reset
+
 BAR_RESOURCE = "/sys/bus/pci/devices/0000:02:00.0/resource5"
 
 # SMC pair 2: the pair the miniport's single transport does not use.
@@ -134,7 +136,6 @@ def clock_is_on(bar):
 
 def open_bar(path=BAR_RESOURCE):
     """The card's BAR5. hawaii_cfg_reset.Bar is the rig's one reader; reuse it, do not re-invent it."""
-    import hawaii_cfg_reset
     return hawaii_cfg_reset.Bar(path)
 
 
@@ -207,7 +208,7 @@ def main(argv):
     actuator = None if a.print_only else qemu_actuator(os.environ.get("MON", "mon.sock"))
     try:
         bar = open_bar()
-    except OSError as e:
+    except (OSError, hawaii_cfg_reset.Refused) as e:
         print("refused: cannot open %s (%s)" % (BAR_RESOURCE, e), file=sys.stderr)
         return 2
     previous = None

@@ -32,7 +32,7 @@
    "name": ".ptstub",
    "donor": "donor-ptstub.bin",
    "donor_at": 0,
-   "size": 288
+   "size": 292
   },
   {
    "op": "patch",

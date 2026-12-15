@@ -18,6 +18,7 @@ BASE_BINARY=${BASE_BINARY:-$RIG/work/rea/stageE-ati2mtag.sys}
 CHANNEL_DIR=${CHANNEL_DIR:-$RIG/work/channels}
 OUT_TSV=${OUT_TSV:-$RIG/work/evidence/attribution-20261215/channels.tsv}
 M=${MOUNT_POINT:-/mnt/gpudrv}
+PY=${PY:-$RIG/venv/bin/python}
 
 if "$RIG/guest-running.sh" check >/dev/null; then
   printf 'a QEMU is running and may hold this image open; refusing to stage arms\n' >&2
@@ -54,13 +55,14 @@ for arm in bare r1 r2 r3 superset; do
   # The gate runs before the image is copied: a candidate whose touched functions do not emulate
   # never becomes an arm and never spends a card session.
   printf '\n=== emulation gate: %s (%s) ===\n' "$arm" "$CAND"
-  python3 "$RIG/emulation-gate.py" "$CAND" || {
+  "$PY" "$RIG/emulation-gate.py" "$CAND" || {
     printf 'the %s candidate failed the emulation gate; nothing was staged\n' "$arm" >&2
     exit 1; }
 
   IMG="$CHANNEL_DIR/arm-$arm.img"
+  REL="work/channels/arm-$arm.img"
   cp "$BASE_CHANNEL" "$IMG"
-  OFF=$(python3 "$RIG/partition-offset.py" "$IMG")
+  OFF=$("$PY" "$RIG/partition-offset.py" "$IMG")
   sudo -n mkdir -p "$M"
   sudo -n mount -o loop,offset="$OFF" "$IMG" "$M"
   ATTACHED=1
@@ -70,7 +72,7 @@ for arm in bare r1 r2 r3 superset; do
   sudo -n umount "$M"
   ATTACHED=""
   ISHA=$(sha256sum "$IMG" | cut -d' ' -f1)
-  printf '%s\t%s\t%s\t%s\n' "$arm" "$READ" "$IMG" "$ISHA" >> "$TMP"
+  printf '%s\t%s\t%s\t%s\n' "$arm" "$READ" "$REL" "$ISHA" >> "$TMP"
   printf '%s driver=%s image=%s\n' "$arm" "$READ" "$ISHA"
 done
 mv "$TMP" "$OUT_TSV"

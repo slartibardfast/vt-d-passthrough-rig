@@ -21,6 +21,11 @@ is deliberately not Q1's judge - whether the image IS the ucode belongs to
                  image table in RDX (0xA32 in the argument);
   smc-copy       `CIslands_UploadSMCFirmware` writes exactly the source region its own
                  descriptor names, dword for dword, and returns 1.
+  powertune-select
+                 when the powertune select is patched (the site starts with the far jmp), the
+                 select runs for the card's DID 0x67B0 through the after-select block without
+                 faulting. (Measured 2026-12-15: the stub jumped to the after-select label
+                 without setting RBX, and `btrl [rbx+0x1f0]` faulted with 0xc0000005.)
 
 A failure is evidence, not a verdict about the card: it means the candidate must not be
 booted until the patch is understood.
@@ -41,6 +46,9 @@ IMAGE_BASE_ARG = 0xA32
 DESCRIPTOR_FILE = 0x339D10       # count, ?, load address, size, source; VA 0x34BF10
 SOURCE_REGION_FILE = 0x319F20    # where the descriptor's source pointer lands
 UPLOADER = 0x12BB30              # CIslands_UploadSMCFirmware
+PT_ENTRY_FILE = 0x119D3C         # PhwCIslands_InitializePowerTuneDefaults
+PT_SITE_FILE = 0x119D4F          # the select's `sub eax,0x6640`, patched to the far jmp
+PT_AFTER_END_FILE = 0x119E13     # the instruction after the after-label's six btrls
 READ_ACCESSOR = 0x0E8358         # PHM_ReadRegister
 WRITE_ACCESSOR = 0x0E83B0        # PHM_WriteRegister
 
@@ -165,8 +173,26 @@ def check_smc_copy(image):
         raise Refused("the copy differs from the descriptor's source at byte %#x" % first)
 
 
+def check_powertune_select(image):
+    """The patched powertune select must execute through the after-select block for DID 0x67B0."""
+    if image[PT_SITE_FILE] != 0xE9:
+        return                                       # the select is not patched on this candidate
+    h = emulate.Harness(image)
+    h.bind_imports()
+    H = emulate.SCRATCH_BASE
+    h.write_bytes(H, bytes(0x1000))
+    h.write_bytes(H + 0x40, struct.pack("<Q", emulate.SCRATCH_BASE + 0x800))
+    h.write_bytes(H + 0x48, struct.pack("<Q", emulate.SCRATCH_BASE + 0x1000))
+    h.write_bytes(H + 4, struct.pack("<I", 0x67B0))
+    r = h.call_function(h.va_of_file(PT_ENTRY_FILE), rcx=H,
+                        stop_at=(h.va_of_file(PT_AFTER_END_FILE),))
+    if r["reason"] != "stopped_at":
+        raise Refused("the select did not reach the after-select block (%s)" % r["reason"])
+
+
 CHECKS = (
     ("pe-headers", check_pe_headers),
+    ("powertune-select", check_powertune_select),
     ("guard-reject", check_guard_reject),
     ("guard-accept", check_guard_accept),
     ("smc-copy", check_smc_copy),

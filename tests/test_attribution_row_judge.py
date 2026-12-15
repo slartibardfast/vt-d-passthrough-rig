@@ -144,3 +144,30 @@ def test_the_two_known_crashed_runs_grade_invalid(run_name, guard_name,
     assert doc["fault"]["base"] == expected_base
     assert doc["fault"]["offset"] == "0x87c000"
     assert doc["guard_armed"] is False
+
+
+CAPTOR_EXC = ("[16:52:49]     CAPTOR catch: state=0x3030 pid=0x80800001 exc=0xc0000005 "
+              "addr=0xfffffadfab0a17e3 at ati2mtag.sys+0x11a7e3\n")
+CAPTOR_BREAK = ("[17:11:05]     CAPTOR catch: state=0x3030 pid=0x80800001 exc=0x80000003 "
+                "addr=0xfffff8000104b350 at ntoskrnl+0x4b350\n")
+
+
+def test_a_captor_exception_catch_is_invalid(tmp_path):
+    """Measured 2026-12-15: the guest froze on a first-chance access violation in our stub; the
+    captor logged it and the KD link stopped. That is a fault, never a hang."""
+    run_dir, guard = make_run(tmp_path, "attr-r1-superset-v", outcome="timeout-killed",
+                              bootlog=[""], kdc=CAPTOR_EXC)
+    r, doc = run(run_dir, guard)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert doc["outcome"] == "INVALID"
+    assert doc["fault"]["exception"] == "0xc0000005"
+    assert doc["fault"]["driver"] == "ati2mtag.sys"
+    assert doc["fault"]["offset"] == "0x11a7e3"
+
+
+def test_a_breakpoint_catch_is_not_a_fault(tmp_path):
+    run_dir, guard = make_run(tmp_path, "attr-r1-superset-u", bootlog=PASS_LOG,
+                              kdc=CAPTOR_BREAK)
+    r, doc = run(run_dir, guard)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert doc["outcome"] == "PASS"
