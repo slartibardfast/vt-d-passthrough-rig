@@ -36,3 +36,27 @@ One of:
    starts.
 
 That is a bar question, not a research one: the missing input is the peer's record.
+
+## Settled as an offline verification (2026-12-15)
+
+Parsed with the header's own structures (`StateArray` of `ATOM_PPLIB_STATE_V2`, `ClockInfoArray` of
+`ATOM_PPLIB_CLOCK_INFO` read the way amdgpu's `ci_parse_pplib_clock_info` reads them), the ROM gives:
+
+```
+clock entries: (sclk, mclk) 10 kHz units
+  entry at sclk 104000, mclk 130000  (1040 / 1300 MHz)
+  entry at sclk  72700, mclk 125000  ( 727 / 1250 MHz)
+  entry at sclk  30000, mclk  15000  ( 300 /  150 MHz)
+states (levels, nonclock index, clock indices)
+  one level,  nonclock 0, clocks [0]      -> 1040 / 1300
+  two levels, nonclock 1, clocks [2, 0]   -> 300 / 150 first, then 1040 / 1300
+```
+
+Those are the card's known clocks, and the boot state is the 300/150 MHz entry - the level amdgpu
+takes as the boot performance level. The DPM table itself is SMC SRAM at `DpmTable` = `0x3F000`,
+addressed through the firmware header, which `FUN_0010a4d8` already reads; the uploader programs it.
+
+So the delta's honest content is a verification, and it passes: the inputs parse to the levels the
+amdgpu reference derives, and the machinery that consumes them is present. No graft is cut, and the
+task is receipted on this evidence rather than on a manifest that would have to invent the peer's
+absent Test C-G actions.
