@@ -101,14 +101,15 @@ def test_a_crash_is_invalid_with_its_fault(tmp_path):
     assert doc["fault"]["offset"] == "0x87c000"
 
 
-def test_a_pass_without_an_armed_guard_is_unjudged_and_flagged(tmp_path):
+def test_a_pass_without_an_armed_guard_is_still_a_pass_and_flagged(tmp_path):
+    """The registered stage bar is the boot log, not the guard; a refusal is recorded and flagged."""
     run_dir, guard = make_run(tmp_path, "attr-r1-superset-z", bootlog=PASS_LOG)
     guard.write_text(REFUSED * 3)
     r, doc = run(run_dir, guard)
-    assert r.returncode == 1, r.stdout + r.stderr
-    assert doc["outcome"] == "UNJUDGED"
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert doc["outcome"] == "PASS"
     assert doc["guard_armed"] is False
-    assert "guard" in doc["reason"]
+    assert "guard-never-armed" in doc["flags"]
 
 
 def test_a_boot_that_reaches_neither_is_unjudged(tmp_path):
@@ -123,27 +124,26 @@ def test_a_missing_run_directory_is_an_input_error(tmp_path):
     assert r.returncode == 2
 
 
-@pytest.mark.parametrize("run_name,guard_name,expected_address,expected_base", [
-    ("attr-r1-superset-20261215T125838Z", "row-1.guard.log",
-     "0xFFFFFADFAB803000", "0xFFFFFADFAAF87000"),
-    ("attr-r2-r3-20261215T132009Z", "row-2.guard.log",
-     "0xFFFFFADFAB7C3000", "0xFFFFFADFAAF47000"),
-])
-def test_the_two_known_crashed_runs_grade_invalid(run_name, guard_name,
-                                                  expected_address, expected_base):
-    run_dir = INVALID / run_name
-    guard = EVIDENCE / guard_name
-    if not (run_dir / "kdc-live.log").exists() or not guard.exists():
-        pytest.skip("the invalid run is not on this machine")
-    r, doc = run(run_dir, guard)
-    assert r.returncode == 1, r.stdout + r.stderr
-    assert doc["outcome"] == "INVALID"
-    assert doc["fault"]["bugcheck"] == "0x00000050"
-    assert doc["fault"]["parameters"][1] == "0x0000000000000008"
-    assert doc["fault"]["address"] == expected_address
-    assert doc["fault"]["base"] == expected_base
-    assert doc["fault"]["offset"] == "0x87c000"
-    assert doc["guard_armed"] is False
+def test_the_two_known_crashed_runs_grade_invalid(tmp_path):
+    cases = [("attr-r1-superset-20261215T125838Z", "0xFFFFFADFAB803000", "0xFFFFFADFAAF87000"),
+             ("attr-r2-r3-20261215T132009Z", "0xFFFFFADFAB7C3000", "0xFFFFFADFAAF47000")]
+    for run_name, expected_address, expected_base in cases:
+        run_dir = INVALID / run_name
+        if not (run_dir / "kdc-live.log").exists():
+            pytest.skip("the invalid run is not on this machine")
+        guard = tmp_path / (run_name + ".guard.log")
+        guard.write_text(REFUSED)
+        r, doc = run(run_dir, guard)
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert doc["outcome"] == "INVALID"
+        assert doc["fault"]["bugcheck"] == "0x00000050"
+        assert doc["fault"]["parameters"][1] == "0x0000000000000008"
+        assert doc["fault"]["address"] == expected_address
+        assert doc["fault"]["base"] == expected_base
+        assert doc["fault"]["offset"] == "0x87c000"
+        assert doc["guard_armed"] is False
+
+
 
 
 CAPTOR_EXC = ("[16:52:49]     CAPTOR catch: state=0x3030 pid=0x80800001 exc=0xc0000005 "

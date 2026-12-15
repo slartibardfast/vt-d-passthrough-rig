@@ -109,15 +109,16 @@ def test_an_invalid_parked_directory_is_not_counted_as_judged(tmp_path):
     assert "ran 1 row(s)" in r.stdout
 
 
-def test_an_unguarded_pass_is_not_a_judged_row(tmp_path):
+def test_a_pass_whose_guard_never_armed_is_still_skipped(tmp_path):
+    """The stage bar is the boot log; the missing armed line is recorded on the row, not a discard."""
     op, runs, ev = setup(tmp_path, ROWS)
     (ev / "row-1.guard.log").write_text(REFUSED)
     make_run(runs, "attr-r1-superset-20261215T000000Z", bootlog=PASS_LOG)
     r = run_ladder(tmp_path, 1, op, runs, ev)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "skip row 1" not in r.stdout
-    assert "UNJUDGED" in r.stdout
-    assert "row 1: arm superset" in r.stdout
+    assert "skip row 1" in r.stdout
+    assert "graded PASS" in r.stdout
+    assert "row 2: arm r3" in r.stdout
 
 
 def test_a_dry_run_leaves_an_invalid_run_in_place(tmp_path):

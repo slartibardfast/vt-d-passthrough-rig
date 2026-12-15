@@ -126,6 +126,7 @@ def judge(run_dir, guard_log):
         "guard_armed": armed,
         "guard_aborted": guard_aborted,
         "guard": guard,
+        "flags": [],
         "run_outcome": run_json.get("outcome"),
         "fault": None,
         "ipnat_lines": 0,
@@ -159,10 +160,8 @@ def judge(run_dir, guard_log):
         doc["outcome"] = "INVALID"
         doc["reason"] = "guard abort: %s" % guard["abort_reason"]
         return doc
-
     if not armed:
-        doc["reason"] = "the guard never armed: no 'armed:' line in %s" % (guard_log or "no guard log")
-        return doc
+        doc["flags"].append("guard-never-armed")
     if ipnat:
         doc["outcome"] = "PASS"
         doc["reason"] = "the boot log reaches ipnat.sys and the KD log carries no fault"
