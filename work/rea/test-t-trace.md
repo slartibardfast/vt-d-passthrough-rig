@@ -80,3 +80,39 @@ So the escape carries a validated command block and hands to one core; the regis
 that block, not a constant. The three sites the plan names are therefore the *request builders* in the
 UMD, and the next step is the one that fills the `+0x98F8` cache or the block - a data-flow trace from
 the five reads to the block's fields, not a constant substitution.
+
+## The cache is read five times and never stored at that displacement (2026-12-15)
+
+Every occurrence of the `+0x98F8` displacement in `ati3duag.dll` (five) is a **load**:
+
+```
+0x43ebc  8b b0 f8 98 00 00        mov esi, [rax+0x98F8]
+0x55973  8b 88 f8 98 00 00        mov ecx, [rax+0x98F8]
+0x559a0  8b 88 f8 98 00 00        mov ecx, [rax+0x98F8]
+0x55a3c  8b 88 f8 98 00 00        mov ecx, [rax+0x98F8]
+0x9040b  8b 88 f8 98 00 00        mov ecx, [rax+0x98F8]
+```
+
+There is **no store** to `[reg+0x98F8]` anywhere in the DLL (no `89`, no `c7`, no 16-bit form), so the
+field is populated by something other than an instruction with that displacement - most plausibly a
+copy into a larger block, or a shared buffer the driver writes through the escape's output.
+
+## What that does to Test T's premise
+
+plan/0004's Test T says "redirecting the UMD's **three escape-call sites** in `ati3duag.dll` to read
+the mirror". On this UMD:
+
+- the five `GB_ADDR_CONFIG` references are **cached-field reads**, not escape requests;
+- none of them carries the register value, and there is no store to redirect;
+- the `0x7306` escape itself takes a validated command block (`0x60040100`, size >= 0x10) and hands
+  to a shared core, so the register is runtime-supplied; and
+- plan/0004's own finding says Test T "is a valid technique but **turned out not to matter** for the
+  symptom it was aimed at".
+
+So the task's Test T half may not be implementable as specified. The two honest options:
+
+1. **Retire the Test T clause**, citing plan/0004's Finding 3 and this trace, and keep the INF half
+   (done and tested) as the task's content - a decision, like call/0050, rather than a patch that
+   would target a cached read; or
+2. **Capture the escape at runtime** on the guest (the input block the UMD builds), which is a boot
+   and needs dc's word.
