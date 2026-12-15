@@ -39,3 +39,44 @@ is supplied at runtime. Locating them needs one of:
 
 The INF half of the task is done and tested (both DIDs bound). The Test T half is at this fork, and
 no patch is invented before the site is known.
+
+## The register addresses, corrected (2026-12-15)
+
+The earlier search used the wrong constants. From the radeon header (`cikd.h`) and our own driver:
+
+| name | value | evidence |
+|---|---|---|
+| `GB_ADDR_CONFIG` | **0x98F8** | `cikd.h:1200` |
+| `UVD_UDEC_ADDR_CONFIG` (Linux offset) | 0xEF4C | `cikd.h:2067` |
+| the XP mirror the driver writes | **0x3BD3** | **12 sites** in `stageE` (and the superset candidate), matching plan/0004 |
+
+So plan/0004's `0x3BD3` is the XP-side mirror, and my search for it in the UMD was right to fail: the
+UMD does not name the mirror, it names `GB_ADDR_CONFIG`.
+
+## The UMD's GB_ADDR_CONFIG sites
+
+`ati3duag.dll` has **five** `0x98F8` references (`0x43ebc`, `0x55973`, `0x559a0`, `0x55a3c`,
+`0x9040b`), all `mov reg, [reg+0x98F8]` **field reads**, and every one sits within `0x300` bytes of a
+`BA 06 73 00 00` escape. There are **no writes** to `[reg+0x98F8]` (the cache is filled elsewhere, by
+a copy rather than a store with that displacement).
+
+`ati2cqag.dll` carries three `0x98F8` references (`0x102c2`, `0x186e8`, `0x1f91b`); `ati2dvag.dll`
+carries none.
+
+## The server-side dispatch, decoded
+
+`ati2dvag` at `0x2f0f4`..`0x2f165` is a thin validator per escape code:
+
+```
+test byte [rax+0x16f4], 1        ; the escape path is available
+cmp edx, 0x7306 ; jne ...        ; the code
+test r9, r9 ; je ...             ; an input buffer
+cmp r8d, 0x10 ; jb ...           ; at least 16 bytes
+cmp dword [r9+4], 0x60040100     ; the input magic
+jmp <core>                       ; same core as the 0x1100 path (magic 0x10016, [r9+0x18]==1)
+```
+
+So the escape carries a validated command block and hands to one core; the register/offset is inside
+that block, not a constant. The three sites the plan names are therefore the *request builders* in the
+UMD, and the next step is the one that fills the `+0x98F8` cache or the block - a data-flow trace from
+the five reads to the block's fields, not a constant substitution.
