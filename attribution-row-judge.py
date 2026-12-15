@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Grade one attribution-row boot from its own files, with four outcomes.
+
+`plan/0012/attribution-row.md` fixes the stage bar: a boot counts when its boot log reaches
+`ipnat.sys`, or when it carries the hang fingerprint. A lane reports clean only after it performs
+its check, so this judge reads the evidence rather than the launcher's exit:
+
+  INVALID   the KD log carries `pDriver at fault` (or a Fatal System Error): the boot crashed.
+            A crash is never a pass or a hang; the bugcheck code, its parameters and the faulting
+            address are recorded. (Two ladder boots crashed in the grafted stub at +0x87c000 with
+            bugcheck 0x50 parameter 8; this judge must recognise them.)
+  HANG      the hang fingerprint: no crash, the boot timed out, `ati2mtag.sys` loaded and no
+            `ipnat.sys` line in the boot log.
+  PASS      no crash, the boot log reaches `ipnat.sys`.
+  UNJUDGED  anything else, including a boot whose guard never armed: the guard's `armed:` line
+            in its log is recorded, and a row that never armed is not counted.
+
+Usage: attribution-row-judge.py <run-dir> [--guard-log PATH] [--out PATH]
+       Exit 0 for PASS or HANG, 1 for INVALID or UNJUDGED, 2 on an input error.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+FATAL = re.compile(r"Fatal System Error:\s*(0x[0-9A-Fa-f]{8})[^\n]{0,120}?\(([^)]*)\)")
+DRIVER_FAULT = re.compile(
+    r"pDriver at fault:.*?\*\*\*\s+(\S+)\s+-\s+Address\s+([0-9A-Fa-f]+)\s+base at\s+([0-9A-Fa-f]+)")
+
+
+def read_bootlog(path):
+    """The guest's ntbtlog is UTF-16LE; a zero-filled file is a crash before the write."""
+    if not os.path.exists(path):
+        return None
+    raw = open(path, "rb").read()
+    if raw.startswith(b"\xff\xfe") or b"\x00" in raw[:64]:
+        text = raw.decode("utf-16-le", errors="replace")
+    else:
+        text = raw.decode("utf-8", errors="replace")
+    lines = [l.strip("\ufeff\r\n \t\x00") for l in text.splitlines()]
+    return [l for l in lines if l]
+
+
+def read_text(path):
+    if not os.path.exists(path):
+        return ""
+    return open(path, "rb").read().decode("latin-1", errors="replace")
+
+
+def parse_fault(kdc_text):
+    """The last crash in the KD log: bugcheck code, parameters, faulting driver and address."""
+    fatals = list(FATAL.finditer(kdc_text))
+    drivers = list(DRIVER_FAULT.finditer(kdc_text))
+    if not fatals and not drivers and "pDriver at fault" not in kdc_text:
+        return None
+    fault = {"occurrences": len(drivers)}
+    if fatals:
+        m = fatals[-1]
+        fault["bugcheck"] = "0x%08X" % int(m.group(1), 16)
+        params = [p.strip() for p in m.group(2).split(",") if p.strip()]
+        fault["parameters"] = params
+    if drivers:
+        m = drivers[-1]
+        fault["driver"] = m.group(1)
+        address = int(m.group(2), 16)
+        base = int(m.group(3), 16)
+        fault["address"] = "0x%016X" % address
+        fault["base"] = "0x%016X" % base
+        fault["offset"] = "0x%x" % (address - base)
+    return fault
+
+
+def guard_state(path):
+    text = read_text(path) if path else ""
+    armed_lines = sum(1 for line in text.splitlines() if line.strip().startswith("armed:"))
+    refusals = sum(1 for line in text.splitlines() if line.strip().startswith("refused:"))
+    return armed_lines > 0, {"path": path, "armed_lines": armed_lines, "refusals": refusals}
+
+
+def judge(run_dir, guard_log):
+    kdc = read_text(os.path.join(run_dir, "kdc-live.log"))
+    if not kdc:
+        kdc = read_text(os.path.join(run_dir, "kdc-detached.log"))
+    bootlog = read_bootlog(os.path.join(run_dir, "evidence", "WINDOWS", "ntbtlog.txt"))
+    run_json = {}
+    rj = os.path.join(run_dir, "run.json")
+    if os.path.exists(rj):
+        try:
+            run_json = json.load(open(rj))
+        except Exception:
+            run_json = {}
+    armed, guard = guard_state(guard_log)
+
+    doc = {
+        "run": os.path.basename(os.path.normpath(run_dir)),
+        "outcome": "UNJUDGED",
+        "reason": "",
+        "guard_armed": armed,
+        "guard": guard,
+        "run_outcome": run_json.get("outcome"),
+        "fault": None,
+        "ipnat_lines": 0,
+        "ntbtlog_lines": len(bootlog) if bootlog is not None else None,
+        "ntbtlog_last": bootlog[-1] if bootlog else None,
+    }
+
+    fault = parse_fault(kdc)
+    if fault and (fault.get("driver") or fault.get("bugcheck")):
+        doc["fault"] = fault
+        doc["outcome"] = "INVALID"
+        doc["reason"] = "crash: bugcheck %s parameter %s at %s (base %s, +%s)" % (
+            fault.get("bugcheck", "?"),
+            (fault.get("parameters") or ["?"])[0],
+            fault.get("address", "?"), fault.get("base", "?"), fault.get("offset", "?"))
+        return doc
+
+    ipnat = [l for l in (bootlog or []) if "ipnat.sys" in l]
+    ati = [l for l in (bootlog or []) if "ati2mtag.sys" in l]
+    doc["ipnat_lines"] = len(ipnat)
+
+    if not armed:
+        doc["reason"] = "the guard never armed: no 'armed:' line in %s" % (guard_log or "no guard log")
+        return doc
+    if ipnat:
+        doc["outcome"] = "PASS"
+        doc["reason"] = "the boot log reaches ipnat.sys and the KD log carries no fault"
+        return doc
+    if ati and run_json.get("outcome") == "timeout-killed":
+        doc["outcome"] = "HANG"
+        doc["reason"] = "the hang fingerprint: timeout, no fault, ati2mtag.sys loaded, no ipnat.sys"
+        return doc
+    doc["reason"] = ("the boot reached neither bar: ipnat=%d ati2mtag=%d run_outcome=%s"
+                     % (len(ipnat), len(ati), run_json.get("outcome")))
+    return doc
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(add_help=True)
+    ap.add_argument("run_dir")
+    ap.add_argument("--guard-log", default=None)
+    ap.add_argument("--out", default=None)
+    try:
+        a = ap.parse_args(argv[1:])
+    except SystemExit:
+        return 2
+    if not os.path.isdir(a.run_dir):
+        print("input error: %s is not a run directory" % a.run_dir, file=sys.stderr)
+        return 2
+    doc = judge(a.run_dir, a.guard_log)
+    text = json.dumps(doc, indent=1, sort_keys=True)
+    print(text)
+    if a.out:
+        with open(a.out, "w") as f:
+            f.write(text + "\n")
+    return 0 if doc["outcome"] in ("PASS", "HANG") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,12 @@
+{
+ "row": 1,
+ "arm": "superset",
+ "in_arm": 6,
+ "run": "attr-r1-superset-20261215T125838Z",
+ "launcher_outcome": "timeout-killed",
+ "ipnat_lines_in_kdc_log": 52,
+ "stage_bar": "ipnat.sys reached -> judged at the miniport-start stage",
+ "stage_verdict": "pass (the boot passed the miniport start; it did not hang there)",
+ "guard": "refused at 150s (SMC clock off) and was not re-armed - this boot ran unguarded; the runner now re-arms until the clock is on",
+ "load_verify": "FAIL on instrumentation checks (no capture/desktop witness), not on the stage bar"
+}

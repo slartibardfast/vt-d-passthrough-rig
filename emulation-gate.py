@@ -7,6 +7,14 @@ harness and refuse the candidate if any of them fails to execute as recorded. Th
 is deliberately not Q1's judge - whether the image IS the ucode belongs to
 `smc-load-verdict.py` - so its checks hold for the unpatched base and for any candidate:
 
+  pe-headers     the PE section table and optional header are structurally sound: every
+                 section has non-zero Characteristics, a CNT_CODE section carries
+                 MEM_EXECUTE, SizeOfImage covers every section, and the section table
+                 fits inside SizeOfHeaders. This models the loader's header semantics,
+                 not page protections: the unicorn harness maps every section the same
+                 way, so the loader's reading of the header is checked here. (Measured
+                 2026-12-15: a section with zero Characteristics was mapped
+                 non-executable and faulted with bugcheck 0x50 parameter 8.)
   guard-reject   the family guard executes to its reject (RAX = 2) on a tag below the
                  low bound; a corrupted guard faults or returns something else;
   guard-accept   with an in-bound tag, the same guard reaches the pre-check call with the
@@ -46,6 +54,44 @@ def _hwmgr(h, family):
     h.write_bytes(addr, bytes(64))
     h.write_bytes(addr + 8, family.to_bytes(4, "little"))
     return addr
+
+
+CNT_CODE = 0x00000020
+MEM_EXECUTE = 0x20000000
+
+
+def check_pe_headers(image):
+    """The section header fields the loader reads, and the image's coverage of them."""
+    if len(image) < 0x40:
+        raise Refused("the file is too short to carry a DOS header")
+    pe = struct.unpack_from("<I", image, 0x3C)[0]
+    if pe + 24 > len(image) or image[pe:pe + 4] != b"PE\0\0":
+        raise Refused("no PE header at %#x" % pe)
+    nsec = struct.unpack_from("<H", image, pe + 6)[0]
+    sizeopt = struct.unpack_from("<H", image, pe + 20)[0]
+    opt = pe + 24
+    if opt + sizeopt > len(image) or struct.unpack_from("<H", image, opt)[0] != 0x20B:
+        raise Refused("the optional header is not PE32+")
+    size_of_image = struct.unpack_from("<I", image, opt + 56)[0]
+    size_of_headers = struct.unpack_from("<I", image, opt + 60)[0]
+    table_end = opt + sizeopt + 40 * nsec
+    if table_end > size_of_headers:
+        raise Refused("the section table ends at %#x, past SizeOfHeaders %#x"
+                      % (table_end, size_of_headers))
+    if table_end > len(image):
+        raise Refused("the section table ends past the end of the file")
+    for i in range(nsec):
+        h = opt + sizeopt + 40 * i
+        name = image[h:h + 8].rstrip(b"\0").decode("ascii", "replace")
+        vsz, va, rsz, _ro, _pr, _pl, _nr, _nl, chars = struct.unpack_from("<IIIIIIHHI", image, h + 8)
+        if chars == 0:
+            raise Refused("section %s has zero Characteristics" % name)
+        if (chars & CNT_CODE) and not (chars & MEM_EXECUTE):
+            raise Refused("code section %s carries CNT_CODE without MEM_EXECUTE" % name)
+        end = va + max(vsz, rsz)
+        if end > size_of_image:
+            raise Refused("section %s ends at %#x, past SizeOfImage %#x"
+                          % (name, end, size_of_image))
 
 
 def check_guard_reject(image):
@@ -120,6 +166,7 @@ def check_smc_copy(image):
 
 
 CHECKS = (
+    ("pe-headers", check_pe_headers),
     ("guard-reject", check_guard_reject),
     ("guard-accept", check_guard_accept),
     ("smc-copy", check_smc_copy),

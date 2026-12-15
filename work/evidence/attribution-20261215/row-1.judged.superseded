@@ -1,0 +1,13 @@
+# Supersession of row-1.judged (2026-12-15)
+
+The judgement beside this note (`row-1.judged`) recorded a pass at the miniport-start stage because
+the KD log reached `ipnat.sys`. It was written before the crash signature was read: the same KD log
+carries `pDriver at fault` with bugcheck `0x00000050` parameter `8` (instruction fetch) at
+`0xFFFFFADFAB803000` relative to base `0xFFFFFADFAAF87000`, offset `0x87c000`, the first byte of the
+added section stub. The boot crashed in our own graft defect; it did not pass and did not hang.
+
+- The run is parked at `work/runs/invalid-20261215/attr-r1-superset-20261215T125838Z`.
+- `attribution-row-judge.py` grades it INVALID.
+- The old judgement is left in place unchanged; evidence is appended, not edited.
+- Row 1 will be re-run on the corrected superset arm (`54835c00…`) after the remediation.
+- The registration is amended by `call/0054-amend-the-attribution-row-before-any-valid-row.md`.

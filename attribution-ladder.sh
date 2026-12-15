@@ -3,7 +3,10 @@
 #
 # Terms come from plan/0012/attribution-row.md and its committed order file: arms bare/r1/r2/r3/
 # superset, 80 boots, ending powerdown, one guest at a time, inside the window, sensor guard armed.
-# A row whose run directory already exists is skipped, so a restart continues rather than repeats.
+# A row is done when its run directory exists and `attribution-row-judge.py` grades it PASS or HANG
+# with the guard armed. An INVALID or UNJUDGED run is re-run (parked under work/runs/invalid-<date>/
+# first), and directories already parked there are not judged rows. A skipped row does not consume
+# the invocation's quota.
 #
 # The guard is armed once the guest has had time to bring the SMC clock on (the guard refuses a
 # halted SMC by design, so starting it at t=0 would make every boot refuse). It is stopped when the
@@ -11,11 +14,16 @@
 #
 # Usage: attribution-ladder.sh [N] [--dry-run]
 #        N is the number of rows to run this invocation (default: all remaining).
+#        Environment: ATTR_ORDER, ATTR_EVIDENCE, ATTR_RUNS, ATTR_CHANNELS, ATTR_GOLDEN, ATTR_PYTHON
 set -uo pipefail
 RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-ORDER="$RIG/../../../plan/0012-xp-miniport-start-hang/attribution-order.tsv"
-EVID="$RIG/work/evidence/attribution-20261215"
-GOLDEN="$RIG/work/goldens/os.qcow2"
+ORDER=${ATTR_ORDER:-$RIG/../../../plan/0012-xp-miniport-start-hang/attribution-order.tsv}
+EVID=${ATTR_EVIDENCE:-$RIG/work/evidence/attribution-20261215}
+RUNS=${ATTR_RUNS:-$RIG/work/runs}
+CHANNELS=${ATTR_CHANNELS:-$RIG/work/channels}
+GOLDEN=${ATTR_GOLDEN:-$RIG/work/goldens/os.qcow2}
+PY=${ATTR_PYTHON:-$RIG/venv/bin/python}
+JUDGE="$RIG/attribution-row-judge.py"
 GUARD="$RIG/sensor-guard.py"
 N=${1:-999}
 DRY=""
@@ -30,20 +38,40 @@ in_window() {
   return 1
 }
 
+row_outcome() {
+  local dir=$1 guard_log=$2
+  "$PY" "$JUDGE" "$dir" --guard-log "$guard_log" 2>/dev/null | \
+    "$PY" -c 'import json,sys
+try: print(json.load(sys.stdin).get("outcome","UNJUDGED"))
+except Exception: print("UNJUDGED")' 2>/dev/null || printf 'UNJUDGED\n'
+}
+
 run_row() {
   local row=$1 arm=$2 inarm=$3
   local name="attr-r${row}-${arm}"
+  local guard_log="$EVID/row-$row.guard.log"
   local existing
-  existing=$(ls -d "$RIG/work/runs/${name}-"* 2>/dev/null | head -1)
-  if [ -n "$existing" ]; then
-    printf 'skip row %s (%s): %s exists\n' "$row" "$arm" "$existing"
-    return 100
+  existing=$(ls -d "$RUNS/${name}-"* 2>/dev/null | head -1)
+  if [ -n "$existing" ] && [ -d "$existing" ]; then
+    local verdict
+    verdict=$(row_outcome "$existing" "$guard_log")
+    if [ "$verdict" = "PASS" ] || [ "$verdict" = "HANG" ]; then
+      printf 'skip row %s (%s): %s graded %s\n' "$row" "$arm" "$existing" "$verdict"
+      return 100
+    fi
+    printf 'row %s (%s): existing %s graded %s; re-running it\n' \
+      "$row" "$arm" "$existing" "$verdict"
+    if [ -z "$DRY" ]; then
+      local inv="$RUNS/invalid-$(date -u +%Y%m%d)"
+      mkdir -p "$inv"
+      mv "$existing" "$inv/"
+    fi
   fi
   printf 'row %s: arm %s (#%s)\n' "$row" "$arm" "$inarm"
   [ -n "$DRY" ] && return 0
 
   local guard_pid=""
-  "$RIG/run-experiment.sh" --golden "$GOLDEN" --channel "$RIG/work/channels/arm-$arm.img" \
+  "$RIG/run-experiment.sh" --golden "$GOLDEN" --channel "$CHANNELS/arm-$arm.img" \
       --name "$name" --hold 480 --end powerdown > "$EVID/row-$row.log" 2>&1 &
   local boot=$!
 
@@ -53,7 +81,7 @@ run_row() {
   guard_loop() {
     while kill -0 "$boot" 2>/dev/null; do
       MON="$RIG/mon.sock" sudo -n python3 "$GUARD" --interval 1 --power-limit 216 \
-          >> "$EVID/row-$row.guard.log" 2>&1
+          >> "$guard_log" 2>&1
       rc=$?
       [ "$rc" -eq 1 ] && return 0            # a threshold fired and acted; do not re-arm
       sleep 10
