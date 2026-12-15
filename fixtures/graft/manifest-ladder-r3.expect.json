@@ -3,7 +3,7 @@
  "base_size": 8525824,
  "base_sha256": "8a77818ca9aeea19e6d5ece6bcde789211fcc6d54ee4966e265092bce7bd69a5",
  "output_size": 8526848,
- "output_sha256": "f1ade4320147d1f3d18940380b59c87f8aee658616da9559cf906230a726ddea",
+ "output_sha256": "c1d0332f5f00dcb536f203c55ad6b566a67ac414f2dcddd57f668c8550704a96",
  "deployable": true,
  "changed_ranges": [
   [
@@ -35,15 +35,11 @@
    "0x4e7"
   ],
   [
-   "0x4f0",
-   "0x4f1"
+   "0x4f4",
+   "0x4f5"
   ],
   [
-   "0x4f3",
-   "0x4f4"
-  ],
-  [
-   "0x4f8",
+   "0x4f7",
    "0x4ff"
   ],
   [
@@ -63,12 +59,12 @@
    "0x50f"
   ],
   [
-   "0x518",
-   "0x519"
+   "0x51c",
+   "0x51d"
   ],
   [
-   "0x51b",
-   "0x51c"
+   "0x51f",
+   "0x520"
   ],
   [
    "0xeec04",

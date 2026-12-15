@@ -137,7 +137,7 @@ def apply_add_section(out, i, op, donors):
     hdr = bytearray(40)
     hdr[0:len(name.encode())] = name.encode()
     struct.pack_into("<IIIIII", hdr, 8, size, new_va, raw_sz, ro, 0, 0)
-    struct.pack_into("<I", hdr, 32, 0x60000020)  # Characteristics: CNT_CODE | MEM_EXECUTE | MEM_READ
+    struct.pack_into("<I", hdr, 36, 0x60000020)  # Characteristics at 36: CNT_CODE|MEM_EXECUTE|MEM_READ
     out[secoff + nsec * 40:secoff + (nsec + 1) * 40] = hdr
     struct.pack_into("<H", out, pe + 6, nsec + 1)
     struct.pack_into("<I", out, opt + 56,
