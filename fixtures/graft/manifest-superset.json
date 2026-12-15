@@ -1,6 +1,6 @@
 {
- "delta_id": "superset",
- "route": "the four ported items composed: SMC load, Hawaii powertune select, vddc-leakage/EVV fill, vddci dependency compares not carried",
+ "delta_id": "ladder-r4",
+ "route": "cumulative ladder through item 4: SMC load, powertune select, leakage/EVV fill, thermal compares",
  "ops": [
   {
    "op": "patch",
