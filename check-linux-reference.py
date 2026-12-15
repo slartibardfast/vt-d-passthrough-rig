@@ -148,10 +148,47 @@ def step_witness(path, n):
     return None, "%s names a branch the judge does not know" % cite
 
 
+def fields_report(path):
+    """Report the task's SMC/DPM fields from recorded files, naming what no file carries."""
+    import hashlib
+    import os
+    import struct
+    here = os.path.dirname(os.path.abspath(__file__))
+    uc = os.path.join(here, "work", "linux-reference", "hawaii_smc.bin")
+    if not os.path.exists(uc):
+        print("smc-image: MISSING (%s)" % uc)
+        return 0
+    blob = open(uc, "rb").read()
+    size, offset = struct.unpack_from("<II", blob, 20)
+    payload = blob[offset:offset + size]
+    hdr = offset
+    entry = int.from_bytes(blob[hdr + 0x20:hdr + 0x24], "big")
+    dpm = int.from_bytes(blob[hdr + 0x34:hdr + 0x38], "big")
+    print("smc-image: %s load=0x20000 size=0x%x sha256=%s entry=%#x dpm-table=%#x"
+          % (uc, size, hashlib.sha256(payload).hexdigest(), entry, dpm))
+    lines = []
+    if os.path.exists(path):
+        for line in open(path, errors="replace"):
+            if re.search(r"\bsmc\b", line, re.I):
+                lines.append(line.strip())
+    print("smc-state: %s" % (" | ".join(lines[:4]) if lines else "MISSING (no smc line in the evidence)"))
+    print("dpm-tables: MISSING (no recorded file carries the runtime DPM table; "
+          "the SMC names it at 0x%x and the VBIOS arrays give the levels)" % dpm)
+    print("boost-sclk: MISSING (no recorded sclk sample; the VBIOS clock array caps at 1040/1300 MHz, "
+          "which a reference boot would have to confirm at runtime)")
+    return 0
+
+
 def main(argv):
     args, expect = [], "any"
     step_log, step_line = "", 0
     skip = ""
+    if "--fields" in argv[1:]:
+        rest = [a for a in argv[1:] if a != "--fields"]
+        if not rest:
+            print("usage: check-linux-reference.py <evidence.txt> --fields", file=sys.stderr)
+            return 2
+        return fields_report(rest[0])
     for a in argv[1:]:
         if skip:
             if skip == "--expect":
