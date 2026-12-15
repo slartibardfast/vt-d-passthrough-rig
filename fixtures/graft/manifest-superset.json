@@ -1,0 +1,63 @@
+{
+ "delta_id": "superset",
+ "route": "the four ported items composed: SMC load, Hawaii powertune select, vddc-leakage/EVV fill, vddci dependency compares not carried",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0xFA70E",
+   "bytes": "79",
+   "note": "TF_PhwCIslands_UploadFirmware guard: family range becomes [0x14,0x79)"
+  },
+  {
+   "op": "patch",
+   "at": "0xFEEC6",
+   "bytes": "79",
+   "note": "the second upload guard's upper bound"
+  },
+  {
+   "op": "fill",
+   "at": "0x319F20",
+   "size": 130540,
+   "donor": "hawaii_smc.bin",
+   "donor_at": 256,
+   "note": "the descriptor's source pointer is a VA (0x32C120); the .data VA-to-file delta is 0x12200 (measured: descriptor file 0x339D10 <-> VA 0x34BF10), so the packed file offset the runtime pointer reads is 0x319F20"
+  },
+  {
+   "op": "patch",
+   "at": "0x119d4f",
+   "bytes": "e9ac187600"
+  },
+  {
+   "op": "add-section",
+   "name": ".ptstub",
+   "donor": "donor-ptstub.bin",
+   "donor_at": 0,
+   "size": 288
+  },
+  {
+   "op": "patch",
+   "at": "0xeec03",
+   "bytes": "e8f8d97800"
+  },
+  {
+   "op": "add-section",
+   "name": ".lkstub",
+   "donor": "donor-leakstub.bin",
+   "donor_at": 0,
+   "size": 164
+  },
+  {
+   "op": "patch",
+   "at": "0xF8497",
+   "bytes": "eb"
+  },
+  {
+   "op": "patch",
+   "at": "0xF84D9",
+   "bytes": "eb"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}
