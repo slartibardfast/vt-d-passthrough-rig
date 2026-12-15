@@ -119,3 +119,28 @@ already parses it (`FUN_000e6358`), and `TF_CIslands_Thermal_SetupFanTable` is n
 
 So the delta's honest content is what is cut and gated: `thermal-deps.sys` (`466d0ee4`), manifest PASS,
 gate PASS, printer absent at function level.
+
+## The mechanism is firmware-header-driven, and the driver already implements it (2026-12-14)
+
+dc asked whether a simpler VBIOS-driven mechanism exists. It does, and the driver already has it - the
+fan table's *address* comes from the **SMC firmware's own header**, not from a VBIOS table:
+
+- `FUN_0010a4d8` reads SRAM `0x20038` (`SMU7_FIRMWARE_HEADER_LOCATION + 0x38`) through
+  `FUN_0012bc94`, and on success stores the dword at `priv+0x40c`;
+- `FUN_0012b7dc` (`CIslands_SetSmcSramAddress`) writes the address to port `0x80` and clears bit 0 of
+  `0x90`; then port `0x81` returns the dword;
+- `TF_CIslands_Thermal_SetupFanTable` builds the table **from the ROM's thermal controller**
+  (`param_1+0x1d0..0x1e4`) and uploads it with `FUN_0012b888(priv+0x40c, table, 0x24, priv+0x3fc)` -
+  the same `ci_copy_bytes_to_smc(fan_table_start, table, size, sram_end)` shape radeon uses.
+
+The ucode we load declares the address: parsing `hawaii_smc.bin`'s header **big-endian** (it is BE;
+little-endian reads give nonsense such as `HeaderSize 0x10000`):
+
+```
+HeaderSize 0x100   EntryPoint 0x20100   ImageSize 0x1FDEC
+SoftRegisters 0x3FD28   DpmTable 0x3F000   FanTable 0x3FD04
+```
+
+So `priv+0x40c` should be **`0x3FD04`**, exactly as Linux reads it. Our driver is not missing the
+mechanism; and the boot census shows `cislands_thermal.c[433]` does not fire on a boot where the SMC
+loads - the fan assert was a downstream symptom of the SMC not loading, closed by Q1's delta.
