@@ -46,13 +46,24 @@ run_row() {
   "$RIG/run-experiment.sh" --golden "$GOLDEN" --channel "$RIG/work/channels/arm-$arm.img" \
       --name "$name" --hold 480 --end powerdown > "$EVID/row-$row.log" 2>&1 &
   local boot=$!
-  sleep 150
-  MON="$RIG/mon.sock" sudo -n python3 "$GUARD" --interval 1 --power-limit 216 \
-      >> "$EVID/row-$row.guard.log" 2>&1 &
+
+  # The guard refuses a halted SMC by design (a clock-off pair read is not guaranteed), so it is
+  # re-armed until the driver brings the clock on, and stopped once it fires a threshold. A single
+  # attempt at 150 s ran one boot unguarded - that is why this is a loop.
+  guard_loop() {
+    while kill -0 "$boot" 2>/dev/null; do
+      MON="$RIG/mon.sock" sudo -n python3 "$GUARD" --interval 1 --power-limit 216 \
+          >> "$EVID/row-$row.guard.log" 2>&1
+      rc=$?
+      [ "$rc" -eq 1 ] && return 0            # a threshold fired and acted; do not re-arm
+      sleep 10
+    done
+  }
+  guard_loop &
   guard_pid=$!
   wait "$boot"
   local code=$?
-  [ -n "$guard_pid" ] && kill "$guard_pid" 2>/dev/null
+  kill "$guard_pid" 2>/dev/null
   printf 'row %s done (launcher exit %s)\n' "$row" "$code"
   return $code
 }
