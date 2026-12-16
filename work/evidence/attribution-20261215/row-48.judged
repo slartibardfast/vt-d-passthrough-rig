@@ -1,0 +1,22 @@
+{
+ "fault": null,
+ "flags": [
+  "guard-never-armed"
+ ],
+ "guard": {
+  "abort_reason": null,
+  "aborts": 0,
+  "armed_lines": 0,
+  "path": "work/evidence/attribution-20261215/row-48.guard.log",
+  "refusals": 4
+ },
+ "guard_aborted": false,
+ "guard_armed": false,
+ "ipnat_lines": 2,
+ "ntbtlog_last": "Did not load driver \\SystemRoot\\system32\\DRIVERS\\ipnat.sys",
+ "ntbtlog_lines": 100,
+ "outcome": "PASS",
+ "reason": "the boot log reaches ipnat.sys and the KD log carries no fault",
+ "run": "attr-r48-superset-20261216T012016Z",
+ "run_outcome": "measured-shutdown"
+}
