@@ -15,7 +15,8 @@ its check, so this judge reads the evidence rather than the launcher's exit:
             `ipnat.sys` line in the boot log.
   PASS      no crash, the boot log reaches `ipnat.sys`.
   UNJUDGED  anything else, including a boot whose guard never armed: the guard's `armed:` line
-            in its log is recorded, and a row that never armed is not counted.
+            in its log is recorded in `flags` as guard-never-armed, and per call/0054 decision 3 a
+            boot that never armed is not counted and is replaced.
   A guard abort (`abort:` or `stop-load:` in the guard log) is INVALID: the registration says it
   is recorded as an abort and replaced, never counted as a pass or a hang.
 
@@ -162,6 +163,9 @@ def judge(run_dir, guard_log):
         return doc
     if not armed:
         doc["flags"].append("guard-never-armed")
+        doc["outcome"] = "UNJUDGED"
+        doc["reason"] = "the guard never armed: no 'armed:' line in %s" % (guard_log or "no guard log")
+        return doc
     if ipnat:
         doc["outcome"] = "PASS"
         doc["reason"] = "the boot log reaches ipnat.sys and the KD log carries no fault"

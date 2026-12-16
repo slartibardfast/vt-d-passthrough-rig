@@ -72,11 +72,11 @@ def main(argv):
             continue
         doc = json.load(open(path))
         rows_done += 1
+        if "guard-never-armed" in (doc.get("flags") or []):
+            arms[arm]["guard_never_armed"] += 1
         if doc.get("outcome") in ("PASS", "HANG"):
             arms[arm]["valid"] += 1
             arms[arm][doc["outcome"].lower()] += 1
-            if "guard-never-armed" in (doc.get("flags") or []):
-                arms[arm]["guard_never_armed"] += 1
         arms[arm]["rows_seen"] = arms[arm].get("rows_seen", 0) + 1
 
     summary = {"rows_judged": rows_done, "rows_total": len(order), "alpha": a.alpha, "arms": arms,

@@ -15,8 +15,8 @@
  "ipnat_lines": 2,
  "ntbtlog_last": "Did not load driver \\SystemRoot\\system32\\DRIVERS\\ipnat.sys",
  "ntbtlog_lines": 99,
- "outcome": "PASS",
- "reason": "the boot log reaches ipnat.sys and the KD log carries no fault",
+ "outcome": "UNJUDGED",
+ "reason": "the guard never armed: no 'armed:' line in work/evidence/attribution-20261215/row-79.guard.log",
  "run": "attr-r79-bare-20261216T120044Z",
  "run_outcome": "measured-shutdown"
 }

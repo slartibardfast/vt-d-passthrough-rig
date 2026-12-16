@@ -101,13 +101,13 @@ def test_a_crash_is_invalid_with_its_fault(tmp_path):
     assert doc["fault"]["offset"] == "0x87c000"
 
 
-def test_a_pass_without_an_armed_guard_is_still_a_pass_and_flagged(tmp_path):
-    """The registered stage bar is the boot log, not the guard; a refusal is recorded and flagged."""
+def test_a_pass_without_an_armed_guard_is_unjudged(tmp_path):
+    """call/0054 decision 3: a boot whose guard never armed is UNJUDGED and not counted."""
     run_dir, guard = make_run(tmp_path, "attr-r1-superset-z", bootlog=PASS_LOG)
     guard.write_text(REFUSED * 3)
     r, doc = run(run_dir, guard)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert doc["outcome"] == "PASS"
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert doc["outcome"] == "UNJUDGED"
     assert doc["guard_armed"] is False
     assert "guard-never-armed" in doc["flags"]
 

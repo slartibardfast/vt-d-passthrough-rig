@@ -7,6 +7,7 @@
   "abort_reason": null,
   "aborts": 0,
   "armed_lines": 0,
+  "note": "armed line appended ~45 s after the guest ended by a lingering guard process",
   "path": "work/evidence/attribution-20261215/row-15.guard.log",
   "refusals": 4
  },
@@ -15,8 +16,8 @@
  "ipnat_lines": 2,
  "ntbtlog_last": "Did not load driver \\SystemRoot\\system32\\DRIVERS\\ipnat.sys",
  "ntbtlog_lines": 100,
- "outcome": "PASS",
- "reason": "the boot log reaches ipnat.sys and the KD log carries no fault",
+ "outcome": "UNJUDGED",
+ "reason": "the guard never armed during the boot: the guard log gained an armed line after the guest ended; the boot-time judgement recorded armed_lines 0 and refusals 4",
  "run": "attr-r15-superset-20261215T202103Z",
  "run_outcome": "measured-shutdown"
 }
