@@ -123,6 +123,10 @@ for row in $(cat "$ORDER"); do
   cp "$run"/intx-*.json "$ev/" 2>/dev/null || true
   /usr/bin/python3 work/evidence/x1-20261212/smc-pc-after.py > "$ev/smc-after.txt" 2>&1 \
     || say "$row note: smc-pc-after refused; the row carries the refusal"
+  # Seal the judged run at guest end, so later judges read frozen bytes not live files
+  # (plan/0013#evidence-sealed-at-guest-end).
+  /usr/bin/python3 "$RIG/seal_evidence.py" "$run" >/dev/null 2>&1 \
+    || say "$row note: sealing the run failed; the judge will refuse the unsealed run"
   say "$row judged $(cat "$ev/verdict.txt") run=$(basename "$run")"
   sudo -n chown -R dconnolly:dconnolly "$S" 2>/dev/null
 done

@@ -20,7 +20,13 @@ its check, so this judge reads the evidence rather than the launcher's exit:
   A guard abort (`abort:` or `stop-load:` in the guard log) is INVALID: the registration says it
   is recorded as an abort and replaced, never counted as a pass or a hang.
 
-Usage: attribution-row-judge.py <run-dir> [--guard-log PATH] [--out PATH]
+The judge reads the sealed copy (`<run>/sealed/`, written at guest end by seal_evidence.py) and
+never the live files: a live-written file can change after the guest ended (call/0056). A run with
+no sealed/ copy is refused with a named reason; `--legacy` reads the unsealed recorded rows and
+the verdict names it (`legacy-unsealed`), and `--guard-log` names the live guard log only in legacy
+mode - the sealed verdict reads `sealed/guard.log`.
+
+Usage: attribution-row-judge.py <run-dir> [--guard-log PATH] [--out PATH] [--legacy]
        Exit 0 for PASS or HANG, 1 for INVALID or UNJUDGED, 2 on an input error.
 """
 import argparse
@@ -105,13 +111,14 @@ def guard_state(path):
                              "aborts": len(aborts), "abort_reason": aborts[-1] if aborts else None}
 
 
-def judge(run_dir, guard_log):
-    kdc = read_text(os.path.join(run_dir, "kdc-live.log"))
+def judge(run_dir, guard_log, base=None):
+    base = base or run_dir
+    kdc = read_text(os.path.join(base, "kdc-live.log"))
     if not kdc:
-        kdc = read_text(os.path.join(run_dir, "kdc-detached.log"))
-    bootlog = read_bootlog(os.path.join(run_dir, "evidence", "WINDOWS", "ntbtlog.txt"))
+        kdc = read_text(os.path.join(base, "kdc-detached.log"))
+    bootlog = read_bootlog(os.path.join(base, "evidence", "WINDOWS", "ntbtlog.txt"))
     run_json = {}
-    rj = os.path.join(run_dir, "run.json")
+    rj = os.path.join(base, "run.json")
     if os.path.exists(rj):
         try:
             run_json = json.load(open(rj))
@@ -179,11 +186,34 @@ def judge(run_dir, guard_log):
     return doc
 
 
+def sealed_manifest(run_dir):
+    path = os.path.join(run_dir, "sealed", "SHA256SUMS")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        first = f.readline().strip()
+    when = first[len("# sealed "):] if first.startswith("# sealed ") else None
+    return {"manifest": path, "time": when}
+
+
+def refusal(run_dir):
+    return {
+        "run": os.path.basename(os.path.normpath(run_dir)),
+        "outcome": "UNJUDGED",
+        "reason": ("refused: %s has no sealed/ copy; seal it with seal_evidence.py %s "
+                   "(or pass --legacy to read the unsealed recorded rows, named in the verdict)"
+                   % (run_dir, run_dir)),
+        "flags": ["refused-unsealed"],
+        "sealed": None,
+    }
+
+
 def main(argv):
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("run_dir")
     ap.add_argument("--guard-log", default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--legacy", action="store_true")
     try:
         a = ap.parse_args(argv[1:])
     except SystemExit:
@@ -191,7 +221,19 @@ def main(argv):
     if not os.path.isdir(a.run_dir):
         print("input error: %s is not a run directory" % a.run_dir, file=sys.stderr)
         return 2
-    doc = judge(a.run_dir, a.guard_log)
+    sealed = os.path.join(a.run_dir, "sealed")
+    if a.legacy:
+        doc = judge(a.run_dir, a.guard_log)
+        doc["sealed"] = None
+        doc["flags"].append("legacy-unsealed")
+    elif not os.path.isdir(sealed):
+        doc = refusal(a.run_dir)
+    else:
+        sealed_guard = os.path.join(sealed, "guard.log")
+        doc = judge(a.run_dir, sealed_guard if os.path.exists(sealed_guard) else None,
+                    base=sealed)
+        doc["sealed"] = sealed_manifest(a.run_dir)
+        doc["flags"].append("judged-sealed")
     text = json.dumps(doc, indent=1, sort_keys=True)
     print(text)
     if a.out:

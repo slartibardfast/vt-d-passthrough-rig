@@ -27,8 +27,10 @@ REFUSED = "refused: the SMC clock is off, so a pair-2 read is not guaranteed to 
 
 
 def run(run_dir, guard_log):
-    r = subprocess.run([sys.executable, str(JUDGE), str(run_dir), "--guard-log", str(guard_log)],
-                       capture_output=True, text=True)
+    # The fixtures are unsealed recorded-row shapes; the legacy flag is the explicit way to read
+    # them and the verdict names it (plan/0013#evidence-sealed-at-guest-end).
+    r = subprocess.run([sys.executable, str(JUDGE), str(run_dir), "--guard-log", str(guard_log),
+                        "--legacy"], capture_output=True, text=True)
     doc = None
     if r.stdout.strip():
         doc = json.loads(r.stdout)
