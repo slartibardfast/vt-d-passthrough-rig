@@ -1,0 +1,66 @@
+{
+ "alpha": 0.05,
+ "arms": {
+  "bare": {
+   "guard_never_armed": 7,
+   "hang": 0,
+   "pass": 20,
+   "rows_seen": 20,
+   "target": 20,
+   "valid": 20
+  },
+  "r1": {
+   "guard_never_armed": 0,
+   "hang": 0,
+   "pass": 10,
+   "rows_seen": 10,
+   "target": 10,
+   "valid": 10
+  },
+  "r2": {
+   "guard_never_armed": 0,
+   "hang": 0,
+   "pass": 10,
+   "rows_seen": 10,
+   "target": 10,
+   "valid": 10
+  },
+  "r3": {
+   "guard_never_armed": 1,
+   "hang": 0,
+   "pass": 10,
+   "rows_seen": 10,
+   "target": 10,
+   "valid": 10
+  },
+  "superset": {
+   "guard_never_armed": 2,
+   "hang": 0,
+   "pass": 30,
+   "rows_seen": 30,
+   "target": 30,
+   "valid": 30
+  }
+ },
+ "complete": true,
+ "fisher": {
+  "r1_vs_bare": {
+   "p_one_sided": 1.0,
+   "reduction": false
+  },
+  "r2_vs_bare": {
+   "p_one_sided": 1.0,
+   "reduction": false
+  },
+  "r3_vs_bare": {
+   "p_one_sided": 1.0,
+   "reduction": false
+  },
+  "superset_vs_bare": {
+   "p_one_sided": 1.0,
+   "reduction": false
+  }
+ },
+ "rows_judged": 80,
+ "rows_total": 80
+}
