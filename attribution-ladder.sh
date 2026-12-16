@@ -92,10 +92,28 @@ run_row() {
       sleep 10
     done
   }
+  # The guard loop runs in its own process group (set -m gives each background job one), so the
+  # boot-end signal can reach the whole group. The `sudo -n python3 sensor-guard.py` child is
+  # root-owned, so the group TERM is repeated through `sudo -n kill`; a non-root signal cannot
+  # reach it. `kill "$guard_pid"` alone signalled only the subshell and the guard child kept
+  # appending to the log after the guest ended - rows 15 and 48, call/0056, and
+  # plan/0013#the-guard-dies-with-its-boot. The group signal fires only when the guard's group
+  # differs from the ladder's own, so a lost set -m can never group-kill the ladder itself.
+  set -m
   guard_loop &
   guard_pid=$!
   wait "$boot"
   local code=$?
+  local guard_pgid my_pgid
+  guard_pgid=$(ps -o pgid= -p "$guard_pid" 2>/dev/null | tr -d ' ')
+  my_pgid=$(ps -o pgid= -p "$$" | tr -d ' ')
+  if [ -n "$guard_pgid" ] && [ "$guard_pgid" != "$my_pgid" ]; then
+    kill -TERM -- "-$guard_pgid" 2>/dev/null
+    sudo -n kill -TERM -- "-$guard_pgid" 2>/dev/null
+    sleep 2
+    kill -KILL -- "-$guard_pgid" 2>/dev/null
+    sudo -n kill -KILL -- "-$guard_pgid" 2>/dev/null
+  fi
   kill "$guard_pid" 2>/dev/null
   printf 'row %s done (launcher exit %s)\n' "$row" "$code"
   return $code
