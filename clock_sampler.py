@@ -17,7 +17,9 @@ driver access sites on pair 0 (0x200/0x204), so pair 0 is refused; pair 1 (0x208
 the default and pairs 2 and 3 are selectable.
 
 The card read (live sampling while the guest runs) stops for dc's word; the offline path
-decodes supplied profile words and the sampling core runs against smc_model.SMCModel.
+decodes supplied profile words and the sampling core runs against smc_model.SMCModel. Pair 2
+(0x210/0x214) is the sensor-guard's live pair, so the live wiring keeps to pair 1 (the default)
+or another free pair, never two readers on one pair.
 
 Usage: clock_sampler.py --out FILE --words 0x30210[,0x10000...] [--pair N]
        clock_sampler.py --out FILE --pair N --samples N --interval SECONDS   (gated live)
