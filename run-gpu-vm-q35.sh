@@ -63,6 +63,7 @@ cp -f /usr/share/edk2/x64/OVMF_VARS.4m.fd "$RIG/OVMF_VARS.fd"
 exec qemu-system-x86_64 \
   -name xp64-290x-q35 \
   -machine q35,smm=on,accel=kvm \
+  -global ICH9-LPC.disable_s3=1 \
   -cpu host,-x2apic \
   -smp 2 \
   -m 4096 \

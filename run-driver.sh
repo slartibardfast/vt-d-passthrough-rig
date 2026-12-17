@@ -39,6 +39,14 @@ CHANNEL=${CHANNEL:-$RIG/gpudrv.img}
 # whatever ErrorMode says.
 GLINET=${GLINET:-attach}
 
+# Guest S3 is refused until a protocol call permits it (plan/0013#the-s3-safety-analysis;
+# S3-RESET-READING.md): a guest S3 entry and wake runs the VFIO device's reset path. An
+# environment that would re-enable it is refused by name rather than quietly honoured.
+if [ -n "${ALLOW_GUEST_S3:-}" ] && [ "${ALLOW_GUEST_S3}" != 0 ]; then
+  printf 'refusing guest S3: ALLOW_GUEST_S3=%s is set; no protocol call permits guest S3 (plan/0013#the-s3-safety-analysis)\n' "$ALLOW_GUEST_S3" >&2
+  exit 2
+fi
+
 [ -f "$WORK" ]            || { echo "missing installed disk: $WORK" >&2; exit 1; }
 [ -f "$CHANNEL" ]         || { echo "missing patched driver volume: $CHANNEL" >&2; exit 1; }
 for wrong in "$RIG/install-blank.raw" "$RIG/rollback/xp64-disk-good.raw"; do
@@ -87,12 +95,20 @@ done
 # an LTS boot changes the kernel and the topology at once. The forward test
 # is the newest linux-zen, one kernel change against the same candidate.
 if [ "${ACCEL:-kvm}" = tcg ]; then MACHINE="pc,accel=tcg"; else MACHINE="pc,accel=kvm,hpet=off"; fi
+# Guest S3 is disabled at the ACPI controller the machine type uses (i440fx pc -> PIIX4_PM,
+# q35 -> ICH9-LPC), until a protocol call permits it (plan/0013#the-s3-safety-analysis;
+# S3-RESET-READING.md: it hides S3 from the firmware).
+case "$MACHINE" in
+  q35*) S3_DISABLE=(-global ICH9-LPC.disable_s3=1);;
+  *)    S3_DISABLE=(-global PIIX4_PM.disable_s3=1);;
+esac
 # The argv is one array rather than an inline command, for two reasons. PRINT_ONLY can then
 # print exactly what a boot would run, which is what the iteration loop's dry run needs, and
 # a plan that is derived from the launcher cannot drift from the launcher.
 QEMU=(qemu-system-x86_64
   -name xp64-driver
   -machine "$MACHINE"
+  "${S3_DISABLE[@]}"
   -cpu "${CPU:-host,-x2apic}"
   -smp "${SMP:-4}"
   -m 3072

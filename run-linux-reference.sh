@@ -59,6 +59,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Guest S3 is refused until a protocol call permits it (plan/0013#the-s3-safety-analysis):
+# S3-RESET-READING.md; the launcher carries the machine's ACPI disable_s3 global below and
+# refuses an environment that would re-enable it.
+if [ -n "${ALLOW_GUEST_S3:-}" ] && [ "${ALLOW_GUEST_S3}" != 0 ]; then
+  printf 'refusing guest S3: ALLOW_GUEST_S3=%s is set; no protocol call permits guest S3 (plan/0013#the-s3-safety-analysis)\n' "$ALLOW_GUEST_S3" >&2
+  exit 2
+fi
 for a in "$KERNEL" "$INITRD" "$RIG/290x-vbios.rom" "$REF/manifest.txt"; do
   [ -f "$a" ] || { printf 'missing asset: %s (build it: linux-reference/build.sh)\n' "$a" >&2; exit 1; }
 done
@@ -160,11 +167,19 @@ if [ "$OVMF" = 1 ]; then
   FLASH=(-drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd
          -drive if=pflash,format=raw,unit=1,file=$RUN/OVMF_VARS.fd)
 fi
+# Guest S3 is disabled at the ACPI controller the machine type uses (pc/i440fx -> PIIX4_PM,
+# q35 -> ICH9-LPC), until a protocol call permits it (plan/0013#the-s3-safety-analysis;
+# S3-RESET-READING.md).
+case "$MACHINE" in
+  q35*) S3_DISABLE=(-global ICH9-LPC.disable_s3=1);;
+  *)    S3_DISABLE=(-global PIIX4_PM.disable_s3=1);;
+esac
 QEMU=("$QEMU_BIN"
   ${QEMU_DATA:+-L "$QEMU_DATA"}
   "${IOMMUFD_ARGS[@]}"
   -name linux-reference
   -machine "$MACHINE"
+  "${S3_DISABLE[@]}"
   "${BRIDGE[@]}"
   "${FLASH[@]}"
   -cpu "host,-x2apic"

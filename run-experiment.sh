@@ -100,6 +100,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Guest S3 is refused until a protocol call permits it (plan/0013#the-s3-safety-analysis):
+# run-driver.sh carries the ACPI controller's disable_s3 global, and the experiment refuses an
+# environment that would re-enable it before creating anything.
+if [ -n "${ALLOW_GUEST_S3:-}" ] && [ "${ALLOW_GUEST_S3}" != 0 ]; then
+  printf 'refusing guest S3: ALLOW_GUEST_S3=%s is set; no protocol call permits guest S3 (plan/0013#the-s3-safety-analysis)\n' "$ALLOW_GUEST_S3" >&2
+  exit 2
+fi
+
 # The files a run owes, in one place. The volatile video device map is here because
 # HARDWARE is built at boot and exists on no disk: an offline read of an overlay cannot
 # supply it, so the guest writes it during the run and the host only ever collects it.
