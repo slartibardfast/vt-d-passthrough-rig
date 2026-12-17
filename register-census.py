@@ -320,15 +320,17 @@ def _imm_value(imm):
 
 
 class ConstProp:
-    """Forward constant propagation over a function's basic blocks.
+    """Forward constant propagation over a function's basic blocks (known-bits per register).
 
-    Values are per canonical 64-bit register; 32-bit writes zero-extend, narrower writes and
-    unrecognised instructions make the destination unknown with the reason recorded. At a merge
-    a register keeps a value only if every path agrees. A call clobbers the volatile registers
+    Each canonical register carries (value, known_mask, reason): the bits set in known_mask are
+    known to be value's bits. A 32-bit write zero-extends and makes the full value known; a
+    16/8-bit write makes the low bits known and leaves the higher bits as they were; at a merge
+    a bit stays known only if every path agrees on it. A call clobbers the volatile registers
     (Windows x64 ABI). Every unknown carries the reason it became unknown, which is what an
     unresolved site reports.
     """
 
+    FULL = 0xFFFFFFFFFFFFFFFF
     TERMINATORS = ("ret", "int3")
 
     def __init__(self, insns, canon):
@@ -341,6 +343,10 @@ class ConstProp:
             return
         self._build_cfg()
         self._solve()
+
+    @staticmethod
+    def _wm(width):
+        return (1 << (width * 8)) - 1
 
     def _successors(self, start, end):
         ins = self.insns[end - 1]
@@ -373,7 +379,7 @@ class ConstProp:
                     leaders.add(i + 1)
                 if ops and ops[0].type == 2 and ops[0].imm in self.idx_of:
                     leaders.add(self.idx_of[ops[0].imm])
-            elif mn in ("call",) or mn in self.TERMINATORS:
+            elif mn == "call" or mn in self.TERMINATORS:
                 if i + 1 < self.n:
                     leaders.add(i + 1)
         self.starts = sorted(leaders)
@@ -386,83 +392,100 @@ class ConstProp:
                 self.block_of[i] = bi
         self._block_of_idx = self.block_of
         self.succ = [self._successors(s, e) for s, e in self.blocks]
-        self.pred = [[] for _ in self.blocks]
-        for bi, ts in enumerate(self.succ):
-            for t in ts:
-                self.pred[t].append(bi)
 
     def _init_state(self):
         st = {}
         for r in ("rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
                   "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"):
-            st[r] = (None, "incoming argument" if r in INCOMING else "entry value")
+            st[r] = (0, 0, "incoming argument" if r in INCOMING else "entry value")
         return st
-
-    def _copy(self, st):
-        return dict(st)
 
     def _merge(self, a, b, at_va):
         out = {}
         for r in a:
-            av, ar = a[r]
-            bv, br = b[r]
-            if av is not None and av == bv:
-                out[r] = (av, None)
-            elif av is None and bv is None and ar == br:
-                out[r] = (None, ar)
+            av, am, ar = a[r]
+            bv, bm, br = b[r]
+            m = am & bm & ~(av ^ bv) & self.FULL
+            if m == am == bm:
+                out[r] = (av & m, m, None if m else ar)
             else:
-                out[r] = (None, "varies by path (merge at 0x%x)" % at_va)
+                out[r] = (av & m, m, "varies by path (merge at 0x%x)" % at_va)
         return out
 
+    def _read(self, st, reg, width, need_strict=True):
+        """(value, reason) of the low `width` bytes of reg, if they are all known."""
+        r = self.canon(reg)
+        v, m, why = st.get(r, (0, 0, "no state for register"))
+        wm = self._wm(width)
+        if (m & wm) == wm:
+            return v & wm, None
+        return None, why or ("partially known (0x%x of low %d bytes)" % (m & wm, width))
+
+    def _write(self, st, reg, value, mask, width, reason=None):
+        """Set reg's low width bytes to value (mask over that width, or full)."""
+        r = self.canon(reg)
+        old_v, old_m, old_why = st.get(r, (0, 0, reason or "entry value"))
+        wm = self._wm(width)
+        if width >= 4:
+            # 32-bit writes zero-extend; 64-bit writes replace all
+            st[r] = (value & self.FULL, self.FULL, reason)
+        else:
+            keep_m = old_m & ~wm & self.FULL
+            keep_v = old_v & keep_m
+            new_m = keep_m | (mask & wm)
+            st[r] = ((keep_v | (value & wm)) & self.FULL, new_m,
+                     reason if (new_m & 0xFFFFFFFF) != 0xFFFFFFFF else None)
+
     def _transfer(self, ins, st):
-        st = self._copy(st)
+        st = dict(st)
         mn = ins.mnemonic
         ops = ins.operands or []
         if mn == "call":
             for r in VOLATILE:
-                st[r] = (None, "clobbered by call at 0x%x" % ins.address)
+                st[r] = (0, 0, "clobbered by call at 0x%x" % ins.address)
             return st
         written = regs_written(ins)
         if not written:
             return st
-        # destination value for the primary destination register, if it can be known
-        new_vals = {}
+        done = {}
         if mn == "xor" and len(ops) == 2 and ops[0].type == 1 and ops[1].type == 1 \
                 and self.canon(ins.reg_name(ops[0].reg)) == self.canon(ins.reg_name(ops[1].reg)):
             r = self.canon(ins.reg_name(ops[0].reg))
-            new_vals[r] = (0, None)
+            done[r] = (0, ops[0].size, None)
         elif mn == "mov" and len(ops) == 2 and ops[0].type == 1:
             r = self.canon(ins.reg_name(ops[0].reg))
             width = ops[0].size
-            if width >= 4:
-                if ops[1].type == 2:
-                    new_vals[r] = (_imm_value(ops[1].imm), None)
-                elif ops[1].type == 1:
-                    src = self.canon(ins.reg_name(ops[1].reg))
-                    if src != r and ops[1].size >= 4:
-                        sv, sr = st[src]
-                        new_vals[r] = (sv, sr)
-                    elif src != r:
-                        new_vals[r] = (None, "narrow copy at 0x%x" % ins.address)
-                elif ops[1].type == 3:
-                    new_vals[r] = (None, "loaded at 0x%x (%s %s)" % (
-                        ins.address, mn, ins.op_str))
-            else:
-                new_vals[r] = (None, "narrow write at 0x%x" % ins.address)
+            if ops[1].type == 2:
+                done[r] = (ops[1].imm & self._wm(min(width, 8)), width, None)
+            elif ops[1].type == 1:
+                src = self.canon(ins.reg_name(ops[1].reg))
+                if src == r:
+                    done[r] = (st[r][0], width, st[r][2])
+                else:
+                    sv, sw = self._read(st, src, min(width, ops[1].size) if ops[1].size else width)
+                    if sv is not None:
+                        done[r] = (sv, width, None)
+                    else:
+                        done[r] = (None, width, sw)
+            elif ops[1].type == 3:
+                done[r] = (None, width, "loaded at 0x%x (%s %s)" % (
+                    ins.address, mn, ins.op_str))
         elif mn == "lea" and len(ops) == 2 and ops[0].type == 1 and ops[1].type == 3:
             r = self.canon(ins.reg_name(ops[0].reg))
+            width = ops[0].size
             m = ops[1].mem
             if m.base == capstone.x86.X86_REG_RIP:
-                new_vals[r] = (None, "rip-relative lea at 0x%x" % ins.address)
+                done[r] = (None, width, "rip-relative lea at 0x%x" % ins.address)
             else:
                 ok = True
                 base_val = 0
+                why = None
                 if m.base:
                     bn = self.canon(ins.reg_name(m.base))
                     if bn == r:
                         ok = False
                     else:
-                        base_val, _br = st[bn]
+                        base_val, why = self._read(st, bn, 4)
                         if base_val is None:
                             ok = False
                 idx_val = 0
@@ -471,43 +494,56 @@ class ConstProp:
                     if iname == r:
                         ok = False
                     else:
-                        idx_val, _ir = st[iname]
+                        idx_val, why = self._read(st, iname, 4)
                         if idx_val is None:
                             ok = False
                 if ok:
-                    new_vals[r] = ((base_val + idx_val * m.scale + m.disp) & 0xFFFFFFFF, None)
+                    done[r] = ((base_val + idx_val * m.scale + m.disp) & self._wm(min(width, 8)),
+                               width, None)
                 else:
-                    new_vals[r] = (None, "lea %s at 0x%x" % (ins.op_str, ins.address))
+                    done[r] = (None, width, "lea %s at 0x%x%s" % (
+                        ins.op_str, ins.address, (": " + why) if why else ""))
         elif mn in ("add", "sub", "or", "and", "shl", "shr", "sal", "sar") and len(ops) == 2 \
                 and ops[0].type == 1:
             r = self.canon(ins.reg_name(ops[0].reg))
-            if ops[0].size >= 4:
-                cur, cr = st.get(r, (None, "entry value"))
+            width = ops[0].size
+            if width <= 8:
+                cur, cwhy = self._read(st, r, width)
                 rhs = None
+                rwhy = None
                 if ops[1].type == 2:
-                    rhs = ops[1].imm
+                    rhs = ops[1].imm & self._wm(width)
                 elif ops[1].type == 1:
-                    rhs, _rr = st.get(self.canon(ins.reg_name(ops[1].reg)), (None, "?"))
+                    rhs, rwhy = self._read(st, ins.reg_name(ops[1].reg), width)
                 if cur is not None and rhs is not None and rhs < 64:
+                    wm = self._wm(width)
                     if mn == "add":
-                        new_vals[r] = ((cur + rhs) & 0xFFFFFFFF, None)
+                        val = (cur + rhs) & wm
                     elif mn == "sub":
-                        new_vals[r] = ((cur - rhs) & 0xFFFFFFFF, None)
+                        val = (cur - rhs) & wm
                     elif mn == "or":
-                        new_vals[r] = ((cur | rhs) & 0xFFFFFFFF, None)
+                        val = (cur | rhs) & wm
                     elif mn == "and":
-                        new_vals[r] = ((cur & rhs) & 0xFFFFFFFF, None)
+                        val = (cur & rhs) & wm
                     elif mn in ("shl", "sal"):
-                        new_vals[r] = ((cur << rhs) & 0xFFFFFFFF, None)
+                        val = (cur << rhs) & wm
                     elif mn == "shr":
-                        new_vals[r] = ((cur >> rhs) & 0xFFFFFFFF, None)
-                    elif mn == "sar":
-                        new_vals[r] = (cur >> rhs, None)
+                        val = (cur >> rhs) & wm
+                    else:
+                        val = (cur >> rhs) & wm
+                    done[r] = (val, width, None)
+                else:
+                    done[r] = (None, width, cwhy or rwhy
+                               or "%s %s at 0x%x" % (mn, ins.op_str, ins.address))
         for r in written:
-            if r in new_vals:
-                st[r] = new_vals[r]
+            if r in done and done[r][0] is not None:
+                val, width, why = done[r]
+                self._write(st, r, val, self._wm(min(width, 8)), width, why)
+            elif r in done:
+                _v, width, why = done[r]
+                st[r] = (0, 0, why or "%s %s at 0x%x" % (mn, ins.op_str, ins.address))
             else:
-                st[r] = (None, "%s %s at 0x%x" % (mn, ins.op_str, ins.address))
+                st[r] = (0, 0, "%s %s at 0x%x" % (mn, ins.op_str, ins.address))
         return st
 
     def _solve(self):
@@ -515,7 +551,7 @@ class ConstProp:
         in_states[0] = self._init_state()
         work = [0]
         iters = 0
-        while work and iters < 200:
+        while work and iters < 500:
             iters += 1
             bi = work.pop(0)
             st = in_states[bi]
@@ -533,7 +569,6 @@ class ConstProp:
                     if merged != in_states[t]:
                         in_states[t] = merged
                         work.append(t)
-        # replay each block to record the state before every instruction
         for bi, (s, e) in enumerate(self.blocks):
             st = in_states[bi]
             if st is None:
@@ -542,12 +577,17 @@ class ConstProp:
                 self.states[i] = st
                 st = self._transfer(self.insns[i], st)
 
-    def value_before(self, idx, reg):
+    def value_before(self, idx, reg, width=4):
         r = self.canon(reg)
         if idx < 0 or idx >= self.n or self.states[idx] is None:
             return None, "no state at instruction"
-        v, why = self.states[idx].get(r, (None, "no state for register"))
-        return v, why
+        v, m, why = self.states[idx].get(r, (0, 0, "no state for register"))
+        wm = self._wm(width)
+        if (m & wm) == wm:
+            return v & wm, None
+        if why is None:
+            why = "partially known (0x%x of low %d bytes)" % (m & wm, width)
+        return None, why
 
 
 class Census:
@@ -746,9 +786,9 @@ class Census:
             self._cp_cache[key] = ConstProp(insns, canon_reg)
         return self._cp_cache[key]
 
-    def _arg(self, insns, idx, reg):
+    def _arg(self, insns, idx, reg, width=4):
         cp = self._constprop(insns)
-        return cp.value_before(idx, reg)
+        return cp.value_before(idx, reg, width)
 
     def _offset_from(self, insns, idx, reg, depth=0):
         """The constant displacement off an (unknown) base register: lea [base+disp]."""
