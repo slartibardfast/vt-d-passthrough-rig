@@ -22,14 +22,17 @@ How routines are located
 
 How a pair is compared
   Each function is split into basic blocks at calls, branches and returns, and each block is
-  reduced to a semantic token sequence: calls (imported calls keep their import name, internal
+  reduced to a structural token sequence: calls (imported calls keep their import name, internal
   calls are CALL:internal), conditional branches (JCC), jumps (JMP), returns (RET), tail calls
   (TAILCALL) and IOCTL code immediates (IOCTL:0x...). Stack-frame moves, register saves,
   arithmetic, moves and comparisons are dropped because they differ between the x86 and x64
-  compilers without changing the routine's control and API contract. Pure jump trampoline blocks
-  are collapsed. The two block sequences are aligned with difflib; matched blocks are coverage,
-  and the first non-equal opcode names the first divergent basic block (with both addresses and
-  normalized tokens) or the row states "no divergence found".
+  compilers. The comparison therefore establishes control-flow, API-call and IOCTL structural
+  agreement; it does NOT compare value computation or return values, so "no divergence found"
+  means the normalized skeleton matched over the listed block coverage, not that every path's
+  result is identical. Pure jump trampoline blocks are collapsed. The two block sequences are
+  aligned with difflib; matched blocks are coverage, and the first non-equal opcode names the
+  first divergent basic block (with both addresses and normalized tokens) or the row states
+  "no divergence found".
 """
 import argparse
 import difflib
@@ -49,14 +52,6 @@ DEFAULT_X32_MINIPORT = RIG / "work" / "rea" / "pack3-x86-ati2mtag.sys"
 DEFAULT_WIN7_X64 = RIG / "work" / "rea" / "win7-x64-atikmdag.sys"
 DEFAULT_WIN7_X86 = RIG / "work" / "rea" / "win7-x86-atikmdag.sys"
 
-SHA256 = {
-    "x64_display": "90cfb9af70613773ccb1fe9500681255e416e45abd431958ab63174767349b73",
-    "x32_display": "c7eaa089f8e39f601cbd4387443799d6e24a7bfc19bac5c11377b3571c50c6eb",
-    "x64_miniport": "8a77818ca9aeea19e6d5ece6bcde789211fcc6d54ee4966e265092bce7bd69a5",
-    "x32_miniport": "22a46f3ae4897b140158119d0dc10f8bd23d6034921e48d41b6a8fd207bdef85",
-    "win7_x64": "119c85492edca82731e23a261de39a72783713b01b89d8fa2f47400eb03c7c57",
-    "win7_x86": "afdff78d61d1495bd51197cf26eb34f77871da0a13e9056de3776c9364fbc9a9",
-}
 
 INDEX_NAMES = dict([
     (0, "DrvEnablePDEV"), (1, "DrvCompletePDEV"), (2, "DrvDisablePDEV"),
@@ -75,7 +70,7 @@ MODE_IOCTLS = {
     0x230478: "IOCTL_VIDEO_UNSHARE_VIDEO_MEMORY",
 }
 
-DISPLAY_PATH_IOCTLS = (0x232000, 0x232204, 0x232260, 0x232358)
+DISPLAY_PATH_IOCTLS = (0x232000, 0x232134, 0x232204, 0x232260, 0x23233C, 0x232358)
 
 # HwStartIO mode IOCTL handlers (decoded from the x64 jump table at HwStartIO+0x8a and the x32
 # comparison tree at HwStartIO+0x52) and the handlers for the private IOCTLs the display driver
@@ -84,14 +79,14 @@ MINIPORT_MODES = {
     "x64": {
         0x230400: 0x7C0240, 0x230404: 0x7C02F0, 0x230408: 0x7C0170,
         0x23040C: 0x7C03A0, 0x230458: 0x7BF590, 0x230474: 0x7BF790,
-        0x232000: 0x7C0B10, 0x232204: 0x7C2120, 0x232260: 0x7C4D00,
-        0x232358: 0x7BE120,
+        0x232000: 0x7C0B10, 0x232134: 0x7BCBE0, 0x232204: 0x7C2120,
+        0x232260: 0x7C4D00, 0x23233C: 0x7C2650, 0x232358: 0x7BE120,
     },
     "x32": {
         0x230400: 0x5995C6, 0x230404: 0x59963E, 0x230408: 0x59954A,
         0x23040C: 0x5996BE, 0x230458: 0x598D9C, 0x230474: 0x599C08,
-        0x232000: 0x599CD8, 0x232204: 0x59A91E, 0x232260: 0x59D744,
-        0x232358: 0x5980F8,
+        0x232000: 0x599CD8, 0x232134: 0x5969B6, 0x232204: 0x59A91E,
+        0x232260: 0x59D744, 0x23233C: 0x59AB9C, 0x232358: 0x5980F8,
     },
 }
 
@@ -277,8 +272,6 @@ def resolve_display_wrapper(pe, entry):
     if first is None:
         return None
     # A wrapper starts with a bit/byte feature test and a conditional branch in its first block.
-    o = pe._va2off(entry)
-    md = pe.md
     insns = []
     cur = entry
     jcc = None
@@ -629,7 +622,8 @@ def build_rows(x64_display, x32_display, x64_miniport, x32_miniport, win7_x64, w
         "# DRVFN tables: x64 0x%x (%d entries), x32 0x%x (%d entries)" % (
             t64_va, len(t64), t32_va, len(t32)),
         "# comparison: normalized structural tokens (CALL/JCC/JMP/RET/TAILCALL/IOCTL); "
-        "non-structural instructions ignored; jump trampolines collapsed; blocks aligned by difflib",
+        "non-structural instructions ignored; value computation and return values are NOT "
+        "compared; jump trampolines and shared ret epilogues normalized; blocks aligned by difflib",
         "# win7: " + wnote,
     ]
     rows = []

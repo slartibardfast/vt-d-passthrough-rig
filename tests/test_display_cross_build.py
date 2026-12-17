@@ -84,7 +84,8 @@ def parse_table(text):
 @pytest.fixture(scope="module")
 def table(tmp_path_factory):
     for path, key in ((X64_DISPLAY, "x64_display"), (X64_MINIPORT, "x64_miniport"),
-                      (X32_MINIPORT, "x32_miniport")):
+                      (X32_MINIPORT, "x32_miniport"), (WIN7_X64, "win7_x64"),
+                      (WIN7_X86, "win7_x86")):
         if not path.is_file():
             pytest.skip("%s (sha256 %s) is absent; real driver images are not committed"
                         % (path, SHA[key]))
@@ -108,16 +109,15 @@ def test_images_are_pinned_and_the_drvfn_tables_are_found(table):
     assert "x32 miniport" in joined and SHA["x32_miniport"] in joined
     assert "DRVFN tables: x64 0x89800 (34 entries), x32 0x5aa80 (34 entries)" in joined
     assert "normalized structural tokens" in joined
+    assert "value computation and return values are NOT compared" in joined
     for row in table["rows"].values():
         assert row["win7"].startswith("win7-x64: ")
         assert "0x" in row["x64_va"] and "0x" in row["x32_va"]
     # Win7 14.4 is WDDM atikmdag; neither file carries an XPDM DRVFN table
-    for path, key in ((WIN7_X64, "win7_x64"), (WIN7_X86, "win7_x86")):
-        if path.is_file():
-            assert SHA[key] in joined
-            side = "win7-x64" if key == "win7_x64" else "win7-x86"
-            assert any(side + ": no comparable routine: no DRVFN table" in l
-                       for l in table["comments"]), side
+    for key, side in (("win7_x64", "win7-x64"), ("win7_x86", "win7-x86")):
+        assert SHA[key] in joined
+        assert any(side + ": no comparable routine: no DRVFN table" in l
+                   for l in table["comments"]), side
     assert "win7-x64: no comparable routine" in joined
     assert "win7-x86: no comparable routine" in joined
 
@@ -209,6 +209,13 @@ def test_display_path_private_ioctls_name_the_divergent_miniport_handlers(table)
     assert p000["first_divergent_x64"] == "0x7c0b73 CALL:VideoPortLogError"
     assert p000["first_divergent_x32"] == "0x599d25 JMP"
 
+    p134 = get(0x232134)
+    assert p134["x64_va"] == "0x7bcbe0" and p134["x32_va"] == "0x5969b6"
+    assert (p134["blocks_x64"], p134["blocks_x32"], p134["blocks_matched"]) == ("12", "6", "6")
+    assert p134["divergence"] == "delete"
+    assert p134["first_divergent_x64"] == "0x7bcc46 CALL:internal"
+    assert p134["first_divergent_x32"] == "0x5969e1 RET"
+
     p204 = get(0x232204)
     assert p204["x64_va"] == "0x7c2120" and p204["x32_va"] == "0x59a91e"
     assert (p204["blocks_x64"], p204["blocks_x32"], p204["blocks_matched"]) == ("29", "28", "28")
@@ -223,14 +230,22 @@ def test_display_path_private_ioctls_name_the_divergent_miniport_handlers(table)
     assert p260["first_divergent_x64"] == "0x7c4d00 CALL:internal"
     assert p260["first_divergent_x32"] == "0x59d744 CALL:internal"
 
+    p33c = get(0x23233c)
+    assert p33c["x64_va"] == "0x7c2650" and p33c["x32_va"] == "0x59ab9c"
+    assert (p33c["blocks_x64"], p33c["blocks_x32"], p33c["blocks_matched"]) == ("10", "10", "9")
+    assert p33c["divergence"] == "insert"
+    assert p33c["first_divergent_x64"] == "0x7c26a6 RET"
+    assert p33c["first_divergent_x32"] == "0x59abe9 JMP"
+
     p358 = get(0x232358)
     assert p358["x64_va"] == "0x7be120" and p358["x32_va"] == "0x5980f8"
     assert (p358["blocks_x64"], p358["blocks_x32"], p358["blocks_matched"]) == ("46", "40", "40")
     assert p358["divergence"] == "delete"
     assert p358["first_divergent_x64"] == "0x7be360 JCC"
     assert p358["first_divergent_x32"] == "0x59825c CALL:VideoPortSetRegistryParameters"
-    # These four are the private IOCTLs the PDEV/Surface/AssertMode paths issue; the table
-    # names the ones with a divergent miniport handler and the ones with no divergence.
+    # These six are the private IOCTLs the PDEV/Surface/AssertMode paths issue; the table
+    # names each one's miniport handler and its first divergent block.
     assert {r for r in rows if r.startswith("display-issued IOCTL")} == {
-        "display-issued IOCTL 0x232000", "display-issued IOCTL 0x232204",
-        "display-issued IOCTL 0x232260", "display-issued IOCTL 0x232358"}
+        "display-issued IOCTL 0x232000", "display-issued IOCTL 0x232134",
+        "display-issued IOCTL 0x232204", "display-issued IOCTL 0x232260",
+        "display-issued IOCTL 0x23233c", "display-issued IOCTL 0x232358"}
