@@ -14,7 +14,7 @@ n=0
 for s in "$SPECULA"/*/; do
   [ -d "$s" ] || continue
   name=$(basename "$s")
-  ln -sfn "../../../../tools/specula/skills/$name" ".claude/skills/$name"
+  ln -sfn "../../../../../tools/specula/skills/$name" ".claude/skills/$name"
   n=$((n + 1))
 done
 echo "link-skills: linked $n specula skill(s)"
