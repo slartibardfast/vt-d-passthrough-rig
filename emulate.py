@@ -260,10 +260,18 @@ class Harness:
             return True
         raise EmulationError("unmapped access at 0x%x (%d bytes)" % (address, size))
 
-    def stub_import(self, stub_name, addr):
-        """Register a stub slot: a bare `ret` at `addr`, calls recorded."""
+    def stub_import(self, stub_name, addr, handler=None):
+        """Register a stub slot: a bare `ret` at `addr`, calls recorded.
+
+        When `handler` is given it is called with the Unicorn engine on entry
+        (after the return address is read) and its int return becomes rax; this
+        is how the scheduler binds a kernel import to its implementation.
+        """
         self.uc.mem_write(addr, b"\xc3")
         self.stubs.append((addr, stub_name))
+        if handler is not None:
+            self.func_stubs = getattr(self, "func_stubs", {})
+            self.func_stubs[addr] = handler
         return addr
 
     def stub_function(self, va, fn):
