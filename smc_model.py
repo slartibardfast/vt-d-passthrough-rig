@@ -71,6 +71,7 @@ SRAM_BASE = 0x20000
 ENTRY = 0x20100               # firmware entry; ci_smc.c:160 and smc-header-map.md
 SMC_MESSAGE_0 = 0x94
 SMC_RESP_0 = 0x95
+PROFILE_INDEX = 0xC0200014     # cikd.h:115 TARGET_AND_CURRENT_PROFILE_INDEX
 SLOT_IND_INDEX = 0x80
 SLOT_IND_DATA = 0x81
 SLOT_IND_ACCESS_CNTL = 0x90
@@ -119,6 +120,14 @@ class SMCModel(emulate.SMCBus):
         if policy not in POLICIES:
             raise ValueError("unknown SMC policy %r" % (policy,))
         self.policies[message_id] = policy
+
+    def set_dpm_profile(self, level=0, sclk_index=0, mclk_index=0):
+        """Set the current profile index fields (cikd.h:115-121, smu_7_0_1_sh_mask.h:4473-4480)."""
+        if not 0 <= level <= 0xF or not 0 <= mclk_index <= 0xF or not 0 <= sclk_index <= 0x1F:
+            raise ValueError("profile index field out of range")
+        word = ((level & 0xF) << 4) | ((mclk_index & 0xF) << 8) | ((sclk_index & 0x1F) << 16)
+        self.regfile[PROFILE_INDEX] = word
+        return word
 
     def load_image(self, data, start=SRAM_BASE):
         """Load a firmware image (bytes) into SMC SRAM; words are big-endian (ci_smc.c:66)."""
