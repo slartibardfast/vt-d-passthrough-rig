@@ -233,3 +233,12 @@ def test_tail_jmp_sites_and_branch_merged_spaces_are_named(census):
     row = sites["0x12cc07"]
     assert row["offset"] == "0x80000068"
     assert "unresolved space" in row["res"], row["res"]
+    # a constant written once before a branch dominates the call and still resolves
+    row = sites["0x12c740"]
+    assert row["access"] == "slot-write" and row["offset"] == "0x3280"
+    assert row["res"] == "resolved", row
+    row = sites["0x11a834"]
+    assert row["space"] == "SMC" and row["offset"] == "0xc030006c"
+    assert row["name"] == "CG_FDO_CTRL2" and row["res"] == "resolved", row
+    row = sites["0x125e6a"]
+    assert row["space"] == "SMC" and row["offset"] == "0xe0300218" and row["res"] == "resolved"

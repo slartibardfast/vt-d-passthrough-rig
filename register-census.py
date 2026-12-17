@@ -309,53 +309,245 @@ def regs_written(ins):
         return set()
 
 
-def resolve_const(insns, idx, reg, depth=0, targets=None):
-    """Resolve the constant value of `reg` at index `idx`, or (None, reason).
+VOLATILE = ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11")
+INCOMING = ("rcx", "rdx", "r8", "r9")
 
-    `targets` is the set of instruction addresses in the function that are jump destinations.
-    A write not found before crossing one is path-dependent and is reported unresolved rather
-    than guessed from the linear neighbour.
+
+def _imm_value(imm):
+    if imm < 0:
+        imm &= 0xFFFFFFFFFFFFFFFF
+    return imm & 0xFFFFFFFF
+
+
+class ConstProp:
+    """Forward constant propagation over a function's basic blocks.
+
+    Values are per canonical 64-bit register; 32-bit writes zero-extend, narrower writes and
+    unrecognised instructions make the destination unknown with the reason recorded. At a merge
+    a register keeps a value only if every path agrees. A call clobbers the volatile registers
+    (Windows x64 ABI). Every unknown carries the reason it became unknown, which is what an
+    unresolved site reports.
     """
-    reg = canon_reg(reg)
-    if depth > 8:
-        return None, "register chain too deep"
-    for j in range(idx, -1, -1):
-        ins = insns[j]
+
+    TERMINATORS = ("ret", "int3")
+
+    def __init__(self, insns, canon):
+        self.insns = insns
+        self.canon = canon
+        self.n = len(insns)
+        self.idx_of = {ins.address: i for i, ins in enumerate(insns)}
+        self.states = [None] * self.n
+        if not insns:
+            return
+        self._build_cfg()
+        self._solve()
+
+    def _successors(self, start, end):
+        ins = self.insns[end - 1]
+        mn = ins.mnemonic
+        nxt = []
         ops = ins.operands or []
-        if reg not in regs_written(ins):
-            if targets and ins.address in targets:
-                return None, "varies by path: no write to %s before branch target 0x%x" % (
-                    reg, ins.address)
-            continue
-        if ins.mnemonic == "xor" and len(ops) == 2 and ops[0].type == 1 and ops[1].type == 1 \
-                and canon_reg(ins.reg_name(ops[0].reg)) == reg \
-                and canon_reg(ins.reg_name(ops[1].reg)) == reg:
-            return 0, None
-        if ins.mnemonic == "mov" and len(ops) == 2 and ops[0].type == 1 \
-                and canon_reg(ins.reg_name(ops[0].reg)) == reg:
-            if ops[1].type == 2:
-                return ops[1].imm & 0xFFFFFFFF, None
-            if ops[1].type == 1:
-                src = canon_reg(ins.reg_name(ops[1].reg))
-                if src == reg:
-                    return None, "self-move at 0x%x" % ins.address
-                return resolve_const(insns, j - 1, src, depth + 1, targets)
-            return None, "loaded at 0x%x (%s %s)" % (ins.address, ins.mnemonic, ins.op_str)
-        if ins.mnemonic == "lea" and len(ops) == 2 and ops[0].type == 1 \
-                and canon_reg(ins.reg_name(ops[0].reg)) == reg and ops[1].type == 3:
+        if mn == "jmp":
+            if ops and ops[0].type == 2 and ops[0].imm in self.idx_of:
+                nxt.append(self._block_of_idx[self.idx_of[ops[0].imm]])
+            return nxt
+        if mn in self.TERMINATORS:
+            return []
+        if mn.startswith("j"):
+            if ops and ops[0].type == 2 and ops[0].imm in self.idx_of:
+                nxt.append(self._block_of_idx[self.idx_of[ops[0].imm]])
+            if end < self.n:
+                nxt.append(self._block_of_idx[end])
+            return nxt
+        if end < self.n:
+            nxt.append(self._block_of_idx[end])
+        return nxt
+
+    def _build_cfg(self):
+        leaders = {0}
+        for i, ins in enumerate(self.insns):
+            mn = ins.mnemonic
+            ops = ins.operands or []
+            if mn.startswith("j"):
+                if i + 1 < self.n:
+                    leaders.add(i + 1)
+                if ops and ops[0].type == 2 and ops[0].imm in self.idx_of:
+                    leaders.add(self.idx_of[ops[0].imm])
+            elif mn in ("call",) or mn in self.TERMINATORS:
+                if i + 1 < self.n:
+                    leaders.add(i + 1)
+        self.starts = sorted(leaders)
+        self.block_of = [0] * self.n
+        self.blocks = []
+        for bi, start in enumerate(self.starts):
+            end = self.starts[bi + 1] if bi + 1 < len(self.starts) else self.n
+            self.blocks.append((start, end))
+            for i in range(start, end):
+                self.block_of[i] = bi
+        self._block_of_idx = self.block_of
+        self.succ = [self._successors(s, e) for s, e in self.blocks]
+        self.pred = [[] for _ in self.blocks]
+        for bi, ts in enumerate(self.succ):
+            for t in ts:
+                self.pred[t].append(bi)
+
+    def _init_state(self):
+        st = {}
+        for r in ("rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
+                  "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"):
+            st[r] = (None, "incoming argument" if r in INCOMING else "entry value")
+        return st
+
+    def _copy(self, st):
+        return dict(st)
+
+    def _merge(self, a, b, at_va):
+        out = {}
+        for r in a:
+            av, ar = a[r]
+            bv, br = b[r]
+            if av is not None and av == bv:
+                out[r] = (av, None)
+            elif av is None and bv is None and ar == br:
+                out[r] = (None, ar)
+            else:
+                out[r] = (None, "varies by path (merge at 0x%x)" % at_va)
+        return out
+
+    def _transfer(self, ins, st):
+        st = self._copy(st)
+        mn = ins.mnemonic
+        ops = ins.operands or []
+        if mn == "call":
+            for r in VOLATILE:
+                st[r] = (None, "clobbered by call at 0x%x" % ins.address)
+            return st
+        written = regs_written(ins)
+        if not written:
+            return st
+        # destination value for the primary destination register, if it can be known
+        new_vals = {}
+        if mn == "xor" and len(ops) == 2 and ops[0].type == 1 and ops[1].type == 1 \
+                and self.canon(ins.reg_name(ops[0].reg)) == self.canon(ins.reg_name(ops[1].reg)):
+            r = self.canon(ins.reg_name(ops[0].reg))
+            new_vals[r] = (0, None)
+        elif mn == "mov" and len(ops) == 2 and ops[0].type == 1:
+            r = self.canon(ins.reg_name(ops[0].reg))
+            width = ops[0].size
+            if width >= 4:
+                if ops[1].type == 2:
+                    new_vals[r] = (_imm_value(ops[1].imm), None)
+                elif ops[1].type == 1:
+                    src = self.canon(ins.reg_name(ops[1].reg))
+                    if src != r and ops[1].size >= 4:
+                        sv, sr = st[src]
+                        new_vals[r] = (sv, sr)
+                    elif src != r:
+                        new_vals[r] = (None, "narrow copy at 0x%x" % ins.address)
+                elif ops[1].type == 3:
+                    new_vals[r] = (None, "loaded at 0x%x (%s %s)" % (
+                        ins.address, mn, ins.op_str))
+            else:
+                new_vals[r] = (None, "narrow write at 0x%x" % ins.address)
+        elif mn == "lea" and len(ops) == 2 and ops[0].type == 1 and ops[1].type == 3:
+            r = self.canon(ins.reg_name(ops[0].reg))
             m = ops[1].mem
             if m.base == capstone.x86.X86_REG_RIP:
-                return None, "rip-relative lea at 0x%x" % ins.address
-            if m.index == 0 and m.base:
-                bname = canon_reg(ins.reg_name(m.base))
-                if bname == reg:
-                    return None, "lea self at 0x%x" % ins.address
-                bval, _r = resolve_const(insns, j - 1, bname, depth + 1, targets)
-                if bval is not None:
-                    return (bval + m.disp) & 0xFFFFFFFF, None
-            return None, "lea %s at 0x%x" % (ins.op_str, ins.address)
-        return None, "%s %s at 0x%x" % (ins.mnemonic, ins.op_str, ins.address)
-    return None, "no write to %s before the call" % reg
+                new_vals[r] = (None, "rip-relative lea at 0x%x" % ins.address)
+            else:
+                ok = True
+                base_val = 0
+                if m.base:
+                    bn = self.canon(ins.reg_name(m.base))
+                    if bn == r:
+                        ok = False
+                    else:
+                        base_val, _br = st[bn]
+                        if base_val is None:
+                            ok = False
+                idx_val = 0
+                if m.index:
+                    iname = self.canon(ins.reg_name(m.index))
+                    if iname == r:
+                        ok = False
+                    else:
+                        idx_val, _ir = st[iname]
+                        if idx_val is None:
+                            ok = False
+                if ok:
+                    new_vals[r] = ((base_val + idx_val * m.scale + m.disp) & 0xFFFFFFFF, None)
+                else:
+                    new_vals[r] = (None, "lea %s at 0x%x" % (ins.op_str, ins.address))
+        elif mn in ("add", "sub", "or", "and", "shl", "shr", "sal", "sar") and len(ops) == 2 \
+                and ops[0].type == 1:
+            r = self.canon(ins.reg_name(ops[0].reg))
+            if ops[0].size >= 4:
+                cur, cr = st.get(r, (None, "entry value"))
+                rhs = None
+                if ops[1].type == 2:
+                    rhs = ops[1].imm
+                elif ops[1].type == 1:
+                    rhs, _rr = st.get(self.canon(ins.reg_name(ops[1].reg)), (None, "?"))
+                if cur is not None and rhs is not None and rhs < 64:
+                    if mn == "add":
+                        new_vals[r] = ((cur + rhs) & 0xFFFFFFFF, None)
+                    elif mn == "sub":
+                        new_vals[r] = ((cur - rhs) & 0xFFFFFFFF, None)
+                    elif mn == "or":
+                        new_vals[r] = ((cur | rhs) & 0xFFFFFFFF, None)
+                    elif mn == "and":
+                        new_vals[r] = ((cur & rhs) & 0xFFFFFFFF, None)
+                    elif mn in ("shl", "sal"):
+                        new_vals[r] = ((cur << rhs) & 0xFFFFFFFF, None)
+                    elif mn == "shr":
+                        new_vals[r] = ((cur >> rhs) & 0xFFFFFFFF, None)
+                    elif mn == "sar":
+                        new_vals[r] = (cur >> rhs, None)
+        for r in written:
+            if r in new_vals:
+                st[r] = new_vals[r]
+            else:
+                st[r] = (None, "%s %s at 0x%x" % (mn, ins.op_str, ins.address))
+        return st
+
+    def _solve(self):
+        in_states = [None] * len(self.blocks)
+        in_states[0] = self._init_state()
+        work = [0]
+        iters = 0
+        while work and iters < 200:
+            iters += 1
+            bi = work.pop(0)
+            st = in_states[bi]
+            if st is None:
+                continue
+            s, e = self.blocks[bi]
+            for i in range(s, e):
+                st = self._transfer(self.insns[i], st)
+            for t in self.succ[bi]:
+                if in_states[t] is None:
+                    in_states[t] = st
+                    work.append(t)
+                else:
+                    merged = self._merge(in_states[t], st, self.insns[self.blocks[t][0]].address)
+                    if merged != in_states[t]:
+                        in_states[t] = merged
+                        work.append(t)
+        # replay each block to record the state before every instruction
+        for bi, (s, e) in enumerate(self.blocks):
+            st = in_states[bi]
+            if st is None:
+                st = self._init_state()
+            for i in range(s, e):
+                self.states[i] = st
+                st = self._transfer(self.insns[i], st)
+
+    def value_before(self, idx, reg):
+        r = self.canon(reg)
+        if idx < 0 or idx >= self.n or self.states[idx] is None:
+            return None, "no state at instruction"
+        v, why = self.states[idx].get(r, (None, "no state for register"))
+        return v, why
 
 
 class Census:
@@ -546,21 +738,17 @@ class Census:
                 out.append(ins.operands[0].imm - self.base)
         return out
 
-    def _branch_targets(self, insns):
-        if not hasattr(self, "_targets_cache"):
-            self._targets_cache = {}
+    def _constprop(self, insns):
+        if not hasattr(self, "_cp_cache"):
+            self._cp_cache = {}
         key = id(insns)
-        if key not in self._targets_cache:
-            tg = set()
-            for ins in insns:
-                if ins.mnemonic.startswith("j") and ins.operands \
-                        and ins.operands[0].type == 2:
-                    tg.add(ins.operands[0].imm)
-            self._targets_cache[key] = tg
-        return self._targets_cache[key]
+        if key not in self._cp_cache:
+            self._cp_cache[key] = ConstProp(insns, canon_reg)
+        return self._cp_cache[key]
 
     def _arg(self, insns, idx, reg):
-        return resolve_const(insns, idx - 1, reg, targets=self._branch_targets(insns))
+        cp = self._constprop(insns)
+        return cp.value_before(idx, reg)
 
     def _offset_from(self, insns, idx, reg, depth=0):
         """The constant displacement off an (unknown) base register: lea [base+disp]."""
