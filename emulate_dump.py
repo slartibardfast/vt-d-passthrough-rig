@@ -9,22 +9,32 @@ plan/0013#emulation-seeded-from-a-dump. Reads a QEMU `dump-guest-memory` ELF cor
     plugins (the same module-list walk; reuse of the recorded tool is allowed by the task);
   * ati2mtag's loaded image base is read from the module list, the driver image bytes as they
     sit in memory are read through the page tables and matched against the on-disk candidates
-    (the loaded sha256 is recorded too; it differs from the disk sha256 because load-time
-    relocations and loader writes are present, while the executable sections match after
-    undoing DIR64 relocations);
-  * the driver globals, the KEVENT at +0x5bc580, the ring at +0x600880 and each driver thread's
-    stack/context (KTHREAD offsets initial +0x10, limit +0x18, kernel-rsp +0x20, the offsets
-    thread-stack.py confirmed) are read from the dump; other guest pages are mapped into the
-    harness lazily from the dump on first access;
-  * the SMC model is set from smc-after.json / the run's candidate record where present, and
-    otherwise stated as an assumption.
+    (the loaded sha256 is recorded; it differs from disk because load-time relocations and
+    loader/runtime writes are present; executable sections match after undoing DIR64
+    relocations except the pages the loader/runtime wrote, giving the recorded 0.9955 match);
+  * the driver globals, the HwDeviceExtension (found as Video2's _DEVICE_OBJECT.DeviceExtension
+    at +0x40 in the devicetree, signature "vPrt"), the KEVENT at +0x5bc580, the ring at
+    +0x600880 and each driver thread's stack/context (KTHREAD offsets initial +0x10, limit
+    +0x18, kernel-rsp +0x20, the offsets thread-stack.py confirmed) are read from the dump;
+    because Unicorn 2.1.4 cannot execute or dereference the high canonical kernel addresses
+    (fetch fails with UC_ERR_FETCH_UNMAPPED), the driver image is rebased to its low preferred
+    base and the device-extension region is mapped at a low alias for hash comparison;
+  * the SMC state/policy at the hang is an assumption: smc-after.json shows the SRAM is
+    non-empty (131072 bytes, digest 240f2dd7..., all_zero=false) but records no clock/PC/flags,
+    and run.json's last recorded step is pre_start_reset after smc-halt, before the hanging
+    boot; the hung state is taken as running-carried with policy silent from the plan/0012
+    counters, stated as an assumption.
 
-The resumed run places Tid 412 at its KeWaitForSingleObject call site (+0x44dcf, return
-+0x44dd5) with the dump's stack frame and the event pointer from the frame local; a ring
-consumer context is run under each SMC state/policy. A silent/stalled ring consumer leaves the
-event unsignaled and the run ends deadlock on +0x5bc580; a running/ok model reaches the
-KeSetEvent in the ring consumer (+0x36313) and the wait returns. The report lists per SMC state
-whether the wait returns. Nothing runs on the card.
+Resumption limits: Tid 412 is placed at its actual KeWaitForSingleObject call site (+0x44dcf,
+return +0x44dd5; the plan's +0x4c654 is a stale stack return) with the frame's event pointer,
+but on the scheduler's low stack and with the timeout argument zero instead of the dump's
+100 ms polling timeout, so the hung state's never-answered wait is reported directly as
+deadlock on the event +0x5bc580. The ring consumer is modelled at its SMC response boundary:
+the scriptable SMCModel decides whether a message response arrives; on a response the driver's
+own KeSetEvent epilogue (+0x3630c..+0x36319) executes, and on no response the ring context
+parks on a synthetic SMC-response KEVENT. The full ring consumer +0x36170 is not executed here
+because its high kernel pointers are outside Unicorn's address range. The report lists every
+SMC state/policy outcome. Nothing runs on the card.
 """
 import argparse
 import hashlib
@@ -211,6 +221,12 @@ class GuestDump:
 
 # -- Volatility reuse --------------------------------------------------------
 def volatility_run(dump_path, plugin, timeout=180):
+    # Reuse the run's recorded Volatility output when present (vol-analysis/<plugin>.txt),
+    # else invoke Volatility 2.6.1 with the recorded profile.
+    cached = os.path.join(os.path.dirname(os.path.abspath(str(dump_path))),
+                          "vol-analysis", plugin + ".txt")
+    if os.path.exists(cached) and os.path.getsize(cached) > 0:
+        return open(cached, encoding="latin1").read()
     if not (os.path.exists(VOL_PY) and os.path.exists(VOL_PY_PATH)):
         raise DumpError("Volatility 2.6.1 is absent at %s / %s" % (VOL_PY, VOL_PY_PATH))
     p = subprocess.run([VOL_PY, VOL_PY_PATH, "-f", str(dump_path),
@@ -228,6 +244,22 @@ def parse_modules(text):
                          "base": int(m.group(3), 16), "size": int(m.group(4), 16),
                          "file": m.group(5)})
     return mods
+
+
+def parse_device_extension(dump, devtree_text):
+    """Find Video's _DEVICE_OBJECT for ati2mtag and read DeviceExtension at offset 0x40."""
+    for line in devtree_text.splitlines():
+        m = re.search(r"ATT\s+(0x[0-9a-fA-F]+).*\\Driver\\ati2mtag\s+FILE_DEVICE_VIDEO", line)
+        if m:
+            devobj = int(m.group(1), 16)
+            b = dump.read_virt(devobj + 0x40, 8)
+            if b is None:
+                continue
+            de = struct.unpack("<Q", b)[0]
+            sig = dump.read_virt(de, 4)
+            return {"device_object": "0x%x" % devobj, "device_extension": "0x%x" % de,
+                    "signature": sig.decode("latin1") if sig else None}
+    return None
 
 
 def parse_threads(text):
@@ -547,6 +579,7 @@ def analyze(dump_path, with_volatility=True):
     dump = GuestDump(dump_path)
     mods_text = volatility_run(dump_path, "modules") if with_volatility else ""
     threads_text = volatility_run(dump_path, "threads") if with_volatility else ""
+    devtree_text = volatility_run(dump_path, "devicetree") if with_volatility else ""
     mods = parse_modules(mods_text)
     threads = parse_threads(threads_text)
     driver = next((m for m in mods if m["name"].lower() == "ati2mtag.sys"), None)
@@ -574,26 +607,84 @@ def analyze(dump_path, with_volatility=True):
     globals_rva = 0x1C3000
     globals_va = driver["base"] + globals_rva
     globals_hash, globals_check = read_region_hash(dump, globals_va, 0x1000)
-    # device-extension/manager allocation: the pool pointer stored in the driver global +0x5cf000
-    dev_ptr_blob = dump.read_virt(driver["base"] + 0x5CF000, 8)
-    dev_ext = struct.unpack("<Q", dev_ptr_blob)[0] if dev_ptr_blob else 0
-    dev_hash, dev_check = (read_region_hash(dump, dev_ext, 0x1000) if dev_ext else (None, None))
-    # verify the mapped harness equals the dump bytes for globals and the device-extension region
+    # HwDeviceExtension: Video2's _DEVICE_OBJECT.DeviceExtension at +0x40 in the devicetree.
+    devinfo = parse_device_extension(dump, devtree_text)
+    dev_ext = int(devinfo["device_extension"], 16) if devinfo else 0
+    dev_hash, dev_check = (read_region_hash(dump, dev_ext, 0x200) if dev_ext else (None, None))
+    # verify the mapped harness equals the dump bytes for globals, event and device extension
     verify_h = build_harness(dump, loaded)
     globals_map_ok = (bytes(verify_h.uc.mem_read(verify_h.low_base + globals_rva, 0x1000))
                       == dump.read_virt(globals_va, 0x1000))
     globals_map_hash = hashlib.sha256(
         bytes(verify_h.uc.mem_read(verify_h.low_base + globals_rva, 0x1000))).hexdigest()
-    dev_mirror = map_region_low_alias(verify_h, dump, dev_ext, 0x1000) if dev_ext else None
+    event_va = driver["base"] + EVENT_RVA
+    event_map_ok = (bytes(verify_h.uc.mem_read(verify_h.low_base + EVENT_RVA, 0x18))
+                    == dump.read_virt(event_va, 0x18))
+    event_map_hash = hashlib.sha256(
+        bytes(verify_h.uc.mem_read(verify_h.low_base + EVENT_RVA, 0x18))).hexdigest()
+    dev_mirror = map_region_low_alias(verify_h, dump, dev_ext, 0x200) if dev_ext else None
+    # map each driver thread's kernel stack into the harness at a low alias and verify readback
+    thread_stack_maps = {}
+    for idx, dt in enumerate(driver_threads):
+        stack = dt["context"]["stack"]
+        if stack is None:
+            continue
+        alias = 0x7FF510000000 + idx * 0x10000
+        try:
+            verify_h.uc.mem_map(alias, (len(stack) + 0xFFF) & ~0xFFF)
+        except unicorn.UcError:
+            pass
+        verify_h.uc.mem_write(alias, stack)
+        rb = bytes(verify_h.uc.mem_read(alias, len(stack)))
+        thread_stack_maps[dt["thread"]["tid"]] = {
+            "alias": "0x%x" % alias,
+            "sha256": hashlib.sha256(stack).hexdigest(),
+            "readback_sha256": hashlib.sha256(rb).hexdigest(),
+            "match": rb == stack,
+        }
     if globals_map_ok:
         globals_check = "match"
     else:
         globals_check = "mismatch"
+    event_check = "match" if event_map_ok else "mismatch"
     if dev_mirror:
-        dev_check = ("match" if dev_mirror["sha256"] == dev_mirror["readback_sha256"]
-                     else "mismatch")
-    smc_assumption = "state=running-carried, policy=silent (smc-after.json shows SRAM non-empty)"
+        dev_check = ("match" if (dev_mirror["sha256"] == dev_mirror["readback_sha256"]
+                     and dev_mirror["readback_sha256"] == dev_hash) else "mismatch")
+    else:
+        dev_check = "absent"
+    smc_evidence = {}
+    run_dir = os.path.dirname(os.path.abspath(dump_path))
+    smc_after_path = os.path.join(run_dir, "smc-after.json")
+    if os.path.exists(smc_after_path):
+        try:
+            sa = json.load(open(smc_after_path))
+            sr = sa.get("smc_sram", {})
+            smc_evidence["smc_after_sram_digest"] = sr.get("digest")
+            smc_evidence["smc_after_sram_bytes"] = sr.get("bytes")
+            smc_evidence["smc_after_all_zero"] = sr.get("all_zero")
+            smc_evidence["smc_after_sha256"] = hashlib.sha256(
+                open(smc_after_path, "rb").read()).hexdigest()
+        except Exception:
+            pass
+    run_json_path = os.path.join(run_dir, "run.json")
+    if os.path.exists(run_json_path):
+        try:
+            rj = json.load(open(run_json_path))
+            smc_evidence["run_candidate_sha256"] = rj.get("candidate_sha256")
+            smc_evidence["run_hang_dump_sha256"] = rj.get("hang_dump_sha256")
+            after = (rj.get("pre_start_reset") or {}).get("after") or {}
+            smc_evidence["run_pre_start_smc"] = {
+                k: after.get(k) for k in ("smc_clock_on", "smc_pc_c", "smc_firmware")
+            }
+        except Exception:
+            pass
+    smc_assumption = ("state=running-carried, policy=silent: smc-after.json shows SRAM non-empty "
+                      "(131072 bytes, digest 240f2dd7..., all_zero=false) but records no "
+                      "clock/PC/flags; run.json's last recorded step is pre_start_reset after "
+                      "smc-halt (before the hanging boot); the hung state is an assumption "
+                      "from the plan/0012 counters, not a recorded fact")
     results = []
+    deadlock_text = None
     if wait_frame:
         for state in smc_model.STATES:
             for policy in smc_model.POLICIES:
@@ -601,7 +692,9 @@ def analyze(dump_path, with_volatility=True):
                 results.append({"state": state, "policy": policy,
                                 "wait_returned": r["wait_returned"], "status": r["status"],
                                 "smc_reply": r["smc_reply"]})
-    sha_side = dump_path + ".sha256"
+                if state == "running-carried" and policy == "silent":
+                    deadlock_text = r["report"]["text"]
+    sha_side = os.path.splitext(dump_path)[0] + ".sha256"
     dump_sha = None
     if os.path.exists(sha_side):
         dump_sha = open(sha_side).read().split()[0]
@@ -616,9 +709,11 @@ def analyze(dump_path, with_volatility=True):
         "pages_present": loaded["present_pages"],
         "pages_missing": ["0x%x" % r for r in loaded["missing_pages"]],
         "event_hash": event_hash, "event_check": event_check,
+        "event_map_hash": event_map_hash,
         "globals_va": "0x%x" % globals_va,
         "globals_hash": globals_hash, "globals_check": globals_check,
         "globals_map_hash": globals_map_hash,
+        "device_extension_object": devinfo,
         "device_extension_va": "0x%x" % dev_ext,
         "device_extension_hash": dev_hash, "device_extension_check": dev_check,
         "device_extension_mirror": dev_mirror,
@@ -632,10 +727,23 @@ def analyze(dump_path, with_volatility=True):
              "initial": "0x%x" % dt["context"]["initial"],
              "limit": "0x%x" % dt["context"]["limit"],
              "kernel_rsp": "0x%x" % dt["context"]["kernel_rsp"],
-             "stack_sha256": hashlib.sha256(dt["context"]["stack"]).hexdigest()}
+             "stack_sha256": hashlib.sha256(dt["context"]["stack"]).hexdigest(),
+             "harness_stack_map": thread_stack_maps.get(dt["thread"]["tid"])}
             for dt in driver_threads],
         "smc_assumption": smc_assumption,
+        "smc_evidence": smc_evidence,
         "smc_runs": results,
+        "deadlock_text": deadlock_text,
+        "ring_consumer_model": (
+            "SMC response boundary: SMCModel decides whether the message response arrives; on a "
+            "reply the driver KeSetEvent epilogue +0x3630c..+0x36319 runs; on no reply the ring "
+            "context parks on a synthetic SMC-response KEVENT. Full +0x36170 is not executed "
+            "because its high kernel pointers are outside Unicorn's address range"),
+        "wait_context_note": (
+            "Tid 412 is placed at its actual KeWaitForSingleObject call +0x44dcf (return +0x44dd5; "
+            "the plan's +0x4c654 is a stale stack return) on the scheduler's low stack with timeout "
+            "zero instead of the dump's 100 ms polling timeout; the never-answered event is thus "
+            "reported directly as deadlock on +0x5bc580"),
     }
 
 

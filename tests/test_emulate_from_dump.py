@@ -58,6 +58,7 @@ def test_core_page_walk_finds_the_loaded_driver_and_build(result):
     t412 = next(t for t in result["driver_threads"] if t["tid"] == 412)
     assert t412["start"] == "0x%x" % (MODULE_BASE + 0x43CF0)
     assert t412["ethread"] == "0xfffffadfb5368be8"
+    assert result["dump_sha256"] == DUMP_SHA
     # KTHREAD stack fields +0x10/+0x18/+0x20 and the containment relation
     assert int(t412["limit"], 16) <= int(t412["kernel_rsp"], 16) <= int(t412["initial"], 16)
     assert int(t412["initial"], 16) - int(t412["limit"], 16) == 0x5E00
@@ -68,11 +69,20 @@ def test_loaded_globals_device_extension_event_and_wait_frame_match_dump_bytes(r
     assert result["globals_map_hash"] == result["globals_hash"]
     assert result["event_check"] == "match"
     assert result["event_hash"] == "809a4600e99b8aa1ac3afbb50b26197ec94856d55030b5483c8107b086c28ea2"
-    assert result["device_extension_va"] == "0xfffffadfb4b15000"
+    assert result["event_map_hash"] == result["event_hash"]
+    assert result["device_extension_object"]["device_object"] == "0xfffffadfb4d61070"
+    assert result["device_extension_object"]["signature"] == "vPrt"
+    assert result["device_extension_va"] == "0xfffffadfb4d611c0"
     assert result["device_extension_check"] == "match"
     mirror = result["device_extension_mirror"]
     assert mirror["sha256"] == result["device_extension_hash"]
     assert mirror["readback_sha256"] == mirror["sha256"]
+    ev = result["smc_evidence"]
+    assert ev["smc_after_sram_digest"].startswith("240f2dd7")
+    assert ev["smc_after_sram_bytes"] == 131072
+    assert ev["smc_after_all_zero"] is False
+    assert ev["run_candidate_sha256"] == "f6f2e68668927610a116ebd912b633e57b7a24fb8894de48ac4324218804b666"
+    assert "assumption" in result["smc_assumption"]
     wf = result["wait_frame"]
     assert wf is not None
     assert int(wf["event"], 16) == MODULE_BASE + 0x5BC580
@@ -103,15 +113,14 @@ def test_resumed_wait_deadlocks_under_carried_silent_and_returns_when_answered(r
 
 
 def test_report_names_context_and_wait_object_on_the_hung_state(result):
-    dump = ed.GuestDump(DUMP)
-    driver = {"base": MODULE_BASE, "size": MODULE_SIZE, "name": "ati2mtag.sys"}
-    loaded = ed.loaded_image_info(dump, driver)
-    ctx = ed.read_thread_context(dump, 0xFFFFFADFB5368BE8)
-    wf = ed.find_wait_frame(dump, driver, ctx)
-    r = ed.run_wait_under_smc(dump, loaded, driver, wf, "running-carried", "silent")
-    assert r["status"] == "deadlock" and r["wait_returned"] is False
-    text = r["report"]["text"]
-    assert "Tid 412" in text
-    assert "wait=0x%x" % (loaded["candidate"]["info"]["image_base"] + ed.EVENT_RVA) in text
+    text = result["deadlock_text"]
+    assert "deadlock" in text and "Tid 412" in text
+    assert "wait=0x5cc580" in text
     assert "module offset +0x44dd5" in text
     assert "ring consumer" in text
+    assert "SMCModel" in result["ring_consumer_model"]
+    assert "+0x36170 is not executed" in result["ring_consumer_model"]
+    assert "100 ms polling timeout" in result["wait_context_note"]
+    assert "assumption" in result["smc_assumption"]
+    assert result["smc_evidence"]["run_pre_start_smc"]["smc_clock_on"] is False
+    assert result["smc_evidence"]["run_pre_start_smc"]["smc_pc_c"] == "0x00000000"
