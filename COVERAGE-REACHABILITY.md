@@ -10,9 +10,9 @@ r3 (`179eff4b`, `work/candidates/ladder-r3.sys`) and superset (`9e0eeaf1`,
 
 ## From HwInitialize with the real VBIOS loaded
 
-`emulate.load_vbios(290x-vbios.rom)` accepts the real VBIOS; the harness then calls HwInitialize
+`emulate.load_vbios(290x-vbios.rom)` (sha256 `e185ed87...`) accepts and validates the real VBIOS header; its bytes are not mapped into the emulated address space, so any block reading VBIOS ROM contents would still stop; the harness then calls HwInitialize
 (VA `0x7b93d0`) with a zeroed synthetic device extension (scratch page) and the image's imports
-stubbed. On all three candidates emulation stops after 12 blocks / 6 functions with
+stubbed. On all three candidates emulation stops after 12 blocks / 6 `.pdata` functions with
 `Invalid memory read (UC_ERR_READ_UNMAPPED)` at rip **0x97074** (block `0x97074` is reached from
 `HwInitialize` via `0x7d8600`/`0x7d861d`/`0x7d8650` and the helper at `0x97074` reads an
 unmapped pointer from the zeroed context). The stock, r3 and superset hwinits coverage files are
@@ -30,7 +30,7 @@ id through the private table and asserts at `cislands_hwmgr.c[6696]` when the ma
 - the count read `movzx r10d, word ptr [r9+0x378]` and test at `0x11029e/0x1102a6`;
 - the branch `je 0x1102d2` at **`0x1102a9`** is taken on the value **word `[priv+0x378] == 0`**
   (the unfilled EVV count), so the lookup block **`0x1102ab`** (the key loop `movzx eax, word
-  ptr [r8]` / `cmp eax, dword ptr [rdx]` and the value write at `0x1102c7`) is **bypassed**;
+  ptr [r8]` / `cmp eax, dword ptr [rdx]` and the value read at `0x1102c7` written to the dependency entry at `0x1102d0`) is **bypassed**;
 - execution resumes at `0x1102d2` (`cmp dword ptr [rdx], 0xff01`) and the assert printer
   (`0xda64c`) fires for the id `0x10000` in the dependency entry.
 

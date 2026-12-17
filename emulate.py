@@ -420,10 +420,16 @@ class Harness:
             last = ins
         if last is not None and last.mnemonic == "call" and last.operands:
             op = last.operands[0]
-            kind = "direct" if op.type == 2 else "indirect"
-            term = ("call", last.address, kind)
+            if op.type == 2:
+                # direct call: the target is the instruction's own immediate, which stays
+                # the callee even when a stub intercepts it before the next block runs
+                term = ("call", last.address, "direct", op.imm, last.address + last.size)
+            else:
+                # indirect call: resolved from the block that actually runs next; if that is
+                # the return address the callee was stubbed and its target is not observable
+                term = ("call", last.address, "indirect", None, last.address + last.size)
         else:
-            term = (None, None, None)
+            term = (None, None, None, None, None)
         self._cov_terms[addr] = term
         return term
 
@@ -435,10 +441,12 @@ class Harness:
         if self._cov_prev is not None:
             prev = self._cov_prev
             self.cov_edges.add((prev[0], address))
-            kind, site, ck = self._cov_block_term(prev)
+            kind, site, ck, target, ret = self._cov_block_term(prev)
             if kind == "call":
-                self.cov_calls.add((prev[0], site, address, ck))
-                if ck == "indirect":
+                if ck == "direct":
+                    self.cov_calls.add((prev[0], site, target, ck))
+                elif address != ret:
+                    self.cov_calls.add((prev[0], site, address, ck))
                     self.cov_indirect.add((prev[0], site, address))
         self._cov_prev = (address, size)
 

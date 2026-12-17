@@ -143,12 +143,18 @@ def candidate_image(name):
     if not os.path.exists(path):
         pytest.skip("%s candidate is absent (%s, sha256 %s); real driver images are not "
                     "committed" % (name, rel, sha))
+    import hashlib
+    assert hashlib.sha256(open(path, "rb").read()).hexdigest() == sha, \
+        "%s is not the pinned candidate %s" % (path, sha)
     return path
 
 
 def test_hwinitialize_coverage_stops_and_is_recorded_for_each_candidate(tmp_path):
     if not os.path.exists(VBIOS):
-        pytest.skip("the real VBIOS 290x-vbios.rom is absent; the run is not faked")
+        pytest.skip("the real VBIOS 290x-vbios.rom (sha256 e185ed87...) is absent; the run is not faked")
+    import hashlib
+    assert hashlib.sha256(open(VBIOS, "rb").read()).hexdigest() == \
+        "e185ed8722af6d47920ce35dab47d7ecf661141a2e6ec02ea9908bf8ea586440"
     emulate.load_vbios(open(VBIOS, "rb").read())   # the real VBIOS is loaded
     os.makedirs(OUTDIR, exist_ok=True)
     for name in ("stock", "r3", "superset"):
@@ -201,6 +207,11 @@ def test_the_leakage_bypass_branch_is_named_from_the_reachable_entry(tmp_path):
         # the lookup block 0x1102ab was bypassed: count [priv+0x378] == 0 took je 0x1102a9
         assert 0x1102ab not in d["blocks"]
         assert 0x1102d2 in d["blocks"]      # the assert comparison block ran
+        # the call graph names the assert routine's entry, not the return site a stubbed
+        # call would otherwise leave as the next block
+        assert any(site == 0x110301 and tgt == ASSERT_FN_VA and kind == "direct"
+                   for _f, site, tgt, kind in d["calls"])
+        assert all(tgt != 0x110306 for _f, _s, tgt, _k in d["calls"])
         assert asserts, "%s: the unfilled table should reach the [6696] assert" % name
 
 
