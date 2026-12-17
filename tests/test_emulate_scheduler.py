@@ -18,6 +18,7 @@ RIG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, RIG)
 import emulate
 import emulate_sched
+import smc_model
 
 TEXT_BASE = 0x140001000
 CALL = 0x140001000
@@ -210,9 +211,11 @@ def test_seeded_order_is_deterministic_and_differs_from_creation_order():
         report = sched.run()
         assert report["status"] == "complete", report["text"]
         return report["interleaving"]
+    default = run(None)
     a = run(11)
     b = run(11)
     assert a == b
+    assert a != default
     assert len(a) >= 4
     assert a[0] == "main"
 
@@ -273,10 +276,14 @@ def test_deadlock_names_each_context_and_its_wait_object():
 
 
 def test_wait_for_multiple_objects_returns_the_signaled_index_and_consumes_it():
-    # KeWaitForMultipleObjects(2, ARRAY, WaitAny=0, WaitMode=0, Alertable=0, NULL, NULL)
-    main = (PROLOGUE + mov_rcx(2) + mov_rdx(ARRAY) + b"\x45\x31\xc0" +
+    # KeWaitForMultipleObjects(2, ARRAY, WaitAny=1, WaitReason=0, WaitMode=0, Alertable=0,
+    #                          Timeout=NULL, WaitBlockArray=NULL)
+    # Count=2, Object[]=ARRAY, WaitType=WaitAny(1), WaitReason=0, WaitMode=0(5th),
+    # Alertable=0(6th), Timeout=NULL(7th), WaitBlockArray=NULL(8th)
+    main = (PROLOGUE + mov_rcx(2) + mov_rdx(ARRAY) + mov_r8(1) +
             b"\x45\x31\xc9" + store_rsp(0x20, 0) + store_rsp(0x28, 0) +
-            store_rsp(0x30, 0) + call(STUB_KEWAITMULTI) + EPILOGUE)
+            store_rsp(0x30, 0) + store_rsp(0x38, 0) +
+            call(STUB_KEWAITMULTI) + EPILOGUE)
     h = emulate.Harness(synthetic_pe32plus_with_code(main.ljust(0x200, b"\x90")))
     sched = emulate_sched.Scheduler(h)
     sched.bind_stub("ntoskrnl.exe!KeWaitForMultipleObjects", STUB_KEWAITMULTI)
@@ -344,15 +351,15 @@ def test_delay_execution_parks_and_advances_the_virtual_tick():
 
 
 def test_videoport_event_stubs_create_signal_and_wait_on_real_kevent_bytes():
-    # VideoPortCreateEvent(ext, SynchronizationEvent=1, 0, &EVENT_PTR);
-    # VideoPortSetEvent(event, 0); VideoPortWaitForSingleObject(event, NULL); ret
+    # VideoPortCreateEvent(ext=0, SynchronizationEvent flag=0, 0, &EVENT_PTR);
+    # VideoPortSetEvent(ext=0, event); VideoPortWaitForSingleObject(ext=0, event, NULL); ret
     main = (PROLOGUE +
-            mov_rcx(0) + mov_rdx(1) + mov_r8(0) + mov_r9(EVENT_PTR) +
+            mov_rcx(0) + b"\x31\xd2" + mov_r8(0) + mov_r9(EVENT_PTR) +
             call(STUB_VPCREATEEVENT) +
-            mov_rax(EVENT_PTR) + b"\x48\x8b\x08" +      # mov rcx, [rax] (event ptr)
-            b"\x31\xd2" + call(STUB_VPSETEVENT) +
-            mov_rax(EVENT_PTR) + b"\x48\x8b\x08" +
-            b"\x31\xd2" + call(STUB_VPWAIT) + EPILOGUE)
+            mov_rax(EVENT_PTR) + b"\x48\x8b\x10" +      # mov rdx, [rax] (event ptr)
+            b"\x31\xc9" + call(STUB_VPSETEVENT) +
+            mov_rax(EVENT_PTR) + b"\x48\x8b\x10" +
+            b"\x31\xc9" + b"\x45\x31\xc0" + call(STUB_VPWAIT) + EPILOGUE)
     h = emulate.Harness(synthetic_pe32plus_with_code(main.ljust(0x200, b"\x90")))
     sched = emulate_sched.Scheduler(h)
     sched.bind_stub("VIDEOPRT.SYS!VideoPortCreateEvent", STUB_VPCREATEEVENT)
@@ -365,10 +372,36 @@ def test_videoport_event_stubs_create_signal_and_wait_on_real_kevent_bytes():
     assert ctx.return_value == 0
     event_addr = struct.unpack("<Q", h.uc.mem_read(EVENT_PTR, 8))[0]
     assert event_addr != 0
-    # synchronous wait consumed the signaled event
+    # SynchronizationEvent Type byte is 1; synchronous wait consumed the signaled state
+    assert h.uc.mem_read(event_addr + emulate_sched.KEVENT_TYPE, 1)[0] == 1
     assert struct.unpack("<I", h.uc.mem_read(event_addr + emulate_sched.KEVENT_SIGNAL_STATE, 4))[0] == 0
     assert any(e[0] == "create_event" for e in sched.trace)
     assert any(e[0] == "set" for e in sched.trace)
+
+
+def test_videoport_create_event_flags_encode_type_and_initial_state():
+    # three calls with flags 0 (sync, unsignaled), 1 (notification), 2 (sync + initial signaled)
+    out_ptrs = (EVENT_PTR, EVENT_PTR + 0x10, EVENT_PTR + 0x20)
+    main = PROLOGUE
+    for flag, ptr in zip((0, 1, 2), out_ptrs):
+        main += (mov_rcx(0) + mov_rdx(flag) + mov_r8(0) + mov_r9(ptr) +
+                 call(STUB_VPCREATEEVENT))
+    main += EPILOGUE
+    h = emulate.Harness(synthetic_pe32plus_with_code(main.ljust(0x200, b"\x90")))
+    sched = emulate_sched.Scheduler(h)
+    sched.bind_stub("VIDEOPRT.SYS!VideoPortCreateEvent", STUB_VPCREATEEVENT)
+    h.write_bytes(SCRATCH, bytes(0x1000))
+    sched.create_context("thread", TEXT_BASE, name="Tid 412")
+    report = sched.run()
+    assert report["status"] == "complete", report["text"]
+    types, signals = [], []
+    for ptr in out_ptrs:
+        addr = struct.unpack("<Q", h.uc.mem_read(ptr, 8))[0]
+        types.append(h.uc.mem_read(addr + emulate_sched.KEVENT_TYPE, 1)[0])
+        signals.append(struct.unpack(
+            "<I", h.uc.mem_read(addr + emulate_sched.KEVENT_SIGNAL_STATE, 4))[0])
+    assert types == [1, 0, 1]
+    assert signals == [0, 0, 1]
 
 
 def test_bind_imports_binds_the_real_images_kernel_and_videoport_stubs():
@@ -399,8 +432,23 @@ def test_real_image_half_is_deferred_to_the_dump_seeded_task():
     if not os.path.exists(combined):
         pytest.skip("work/rea/combined-ati2mtag.sys (sha256 f6f2e6866892...) is absent; "
                     "real driver images are not committed")
-    digest = hashlib.sha256(open(combined, "rb").read()).hexdigest()
+    image = open(combined, "rb").read()
+    digest = hashlib.sha256(image).hexdigest()
     assert digest == "f6f2e68668927610a116ebd912b633e57b7a24fb8894de48ac4324218804b666"
     note = emulate_sched.REAL_IMAGE_NOTE
     assert "emulation-seeded-from-a-dump" in note
     assert "+0x4c654" in note and "+0x5bc580" in note and "Tid 412" in note
+    # A fresh run of the map's system-thread root (+0x43cf0) with the SMC running-carried and
+    # silent does not reach the dump's deadlock on +0x5bc580: without the dump's thread context,
+    # device extension, globals and ring it cannot reach the +0x4c654 wait. This is why the
+    # real-image half moves to the dump-seeded task.
+    h = emulate.Harness(image, smc_bus=smc_model.SMCModel(state="running-carried",
+                                                         policy="silent"))
+    h.bind_imports()
+    try:
+        result = h.call_function(0x10000 + 0x43cf0, rcx=emulate.SCRATCH_BASE,
+                                 instruction_cap=20000)
+        reason = result["reason"]
+    except emulate.EmulationError:
+        reason = "error"
+    assert reason in ("capped", "error"), reason

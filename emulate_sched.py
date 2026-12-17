@@ -39,8 +39,13 @@ KEVENT_TYPE = 0
 KEVENT_SIGNAL_STATE = 4
 KEVENT_SIZE = 0x18
 
-SYNCHRONIZATION_EVENT = 1
 NOTIFICATION_EVENT = 0
+SYNCHRONIZATION_EVENT = 1
+# video.h VideoPortCreateEvent EventFlag bits: low bit selects KEVENT Type (0 = SynchronizationEvent
+# in video.h's mask encoding, 1 = NotificationEvent); bit 1 says initial state is signaled.
+EVENT_TYPE_MASK = 1
+INITIAL_EVENT_STATE_MASK = 2
+INITIAL_EVENT_SIGNALED = 2
 STATUS_SUCCESS = 0
 STATUS_TIMEOUT = 0x102
 
@@ -366,7 +371,7 @@ class Scheduler:
     def _try_wait_multiple(self, objects, wait_type):
         if not objects:
             return None
-        if wait_type == 0:            # WaitAny
+        if wait_type == 1:            # WaitAny (wdm WAIT_TYPE: WaitAll = 0, WaitAny = 1)
             for i, addr in enumerate(objects):
                 if self._try_wait_object(addr) is not None:
                     return i
@@ -384,7 +389,9 @@ class Scheduler:
         count = self._arg(uc, 0)
         array_ptr = self._arg(uc, 1)
         wait_type = self._arg(uc, 2) & 0xFFFFFFFF
-        timeout_ptr = self._arg(uc, 5)
+        # KeWaitForMultipleObjects(Count, Object[], WaitType, WaitReason, WaitMode, Alertable,
+        #                          Timeout, WaitBlockArray): Timeout is argument 7 (index 6).
+        timeout_ptr = self._arg(uc, 6)
         objects = [self._read_u64(array_ptr + i * 8) for i in range(count)]
         result = self._try_wait_multiple(objects, wait_type)
         if result is not None:
@@ -497,25 +504,33 @@ class Scheduler:
         return 0
 
     def _api_VideoPortCreateEvent(self, uc):
+        # VP_STATUS VideoPortCreateEvent(PVOID HwDeviceExtension, ULONG EventFlag,
+        #                                PVOID Unused, PVOID *ppEvent)
         _ext = self._arg(uc, 0)
-        event_flag = self._arg(uc, 1) & 0xFF
+        event_flag = self._arg(uc, 1) & 0xFFFFFFFF
         _unused = self._arg(uc, 2)
         out_ptr = self._arg(uc, 3)
         addr = self._alloc(KEVENT_SIZE)
-        event_type = SYNCHRONIZATION_EVENT if event_flag == SYNCHRONIZATION_EVENT \
-            else NOTIFICATION_EVENT
-        self._init_event(addr, event_type, 0)
+        # video.h flag encoding: bit 0 set = NOTIFICATION_EVENT; clear = SYNCHRONIZATION_EVENT.
+        # KEVENT.Type is the opposite numbering (0 NotificationEvent, 1 SynchronizationEvent).
+        event_type = NOTIFICATION_EVENT if (event_flag & EVENT_TYPE_MASK) \
+            else SYNCHRONIZATION_EVENT
+        initial = 1 if (event_flag & INITIAL_EVENT_SIGNALED) else 0
+        self._init_event(addr, event_type, initial)
         if out_ptr:
             self._write_u64(out_ptr, addr)
-        self.trace.append(("create_event", self._ctx_name(), hex(addr), event_type))
+        self.trace.append(("create_event", self._ctx_name(), hex(addr), event_type, initial))
         return STATUS_SUCCESS
 
     def _api_VideoPortSetEvent(self, uc):
-        return self._signal_event(self._arg(uc, 0))
+        # LONG VideoPortSetEvent(PVOID HwDeviceExtension, PEVENT pEvent)
+        return self._signal_event(self._arg(uc, 1))
 
     def _api_VideoPortWaitForSingleObject(self, uc):
-        addr = self._arg(uc, 0)
-        timeout_ptr = self._arg(uc, 1)
+        # VP_STATUS VideoPortWaitForSingleObject(PVOID HwDeviceExtension, PVOID Object,
+        #                                        PLARGE_INTEGER Timeout)
+        addr = self._arg(uc, 1)
+        timeout_ptr = self._arg(uc, 2)
         return self._wait_single(uc, addr, timeout_ptr)
 
     def _api_VideoPortSynchronizeExecution(self, uc):
