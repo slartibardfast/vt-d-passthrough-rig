@@ -73,8 +73,9 @@ SleepInit ==
   /\ dpmTargetMclkIndex = 2
   /\ dpmFirmwareDone = FALSE
 
-(* The underlying smc_channel actions continue only while out of D3 and never start a
-   firmware image that is not loaded. *)
+(* In D0 the smc_channel actions continue outside the wake window and never start a firmware
+   image that is not loaded; in D3 they continue but the SMC stays halted (no
+   halted->running-carried move; SleepCoherence holds it over every state). *)
 ChannelStepD0 ==
   /\ powerState = "D0"
   /\ wakeState /= "starting"
