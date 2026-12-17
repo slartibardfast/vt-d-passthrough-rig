@@ -64,3 +64,47 @@ jobs:
             fi
           done
           exit "$failed"
+
+  # TLA+ model checking lane (plan/0013#the-specula-lane-in-the-rig).
+  # tools/specula is the host submodule; the rig pins the TLA+ tools jar by version and sha256.
+  tlc:
+    runs-on: ubuntu-latest
+    env:
+      TLA2TOOLS: tla2tools.jar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: fetch pinned tla2tools
+        run: |
+          curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7  tla2tools.jar" | sha256sum -c -
+      - name: model check every specs/*.tla with its .cfg
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          specs=(specs/*.tla)
+          if [ ${#specs[@]} -eq 0 ]; then
+            echo "no specs/*.tla yet; TLA+ tools lane ready"
+            exit 0
+          fi
+          for spec in "${specs[@]}"; do
+            [ -L "$spec" ] && continue
+            cfg="${spec%.tla}.cfg"
+            if [ ! -f "$cfg" ]; then
+              echo "missing config $cfg for $spec"
+              exit 1
+            fi
+            module=$(sed -n 's/^---- MODULE \([^ ]*\) ----$/\1/p' "$spec" | head -1)
+            if [ -z "$module" ]; then
+              echo "no MODULE header in $spec"
+              exit 1
+            fi
+            tmp=$(mktemp -d)
+            cp "$spec" "$tmp/$module.tla"
+            cp "$cfg" "$tmp/$module.cfg"
+            java -jar "$TLA2TOOLS" -config "$tmp/$module.cfg" "$tmp/$module.tla"
+            rm -rf "$tmp"
+          done
