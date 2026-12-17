@@ -72,9 +72,11 @@ def test_the_init_structure_reproduces_ten_callback_pointers(mapped):
         assert "# init-struct +0x%02x %-26s +0x%x" % (off, name, rva) in comments, name
         hit = [r for r in rows_at(mapped, rva) if r["name"] == name]
         assert hit, "no map row names %s at +0x%x" % (name, rva)
-        assert hit[0]["context"] == ctx, (name, hit[0])
-        assert hit[0]["root"] == "VIDEO_HW_INITIALIZATION_DATA+0x%02x" % off
-    # the four fields this driver leaves unset are reported unset, not invented
+        want_root = "VIDEO_HW_INITIALIZATION_DATA+0x%02x" % off
+        same = [r for r in hit if r["root"] == want_root]
+        assert same, (name, hit)
+        assert same[0]["context"] == ctx, (name, same[0])
+    # the fields this driver leaves unset are reported unset, not invented
     for field in ("HwStartDma", "HwLegacyResourceList", "HwChildDeviceExtensionSize"):
         assert any(" %s " % field in l and "(unset)" in l for l in mapped["comments"]), field
 
@@ -82,9 +84,10 @@ def test_the_init_structure_reproduces_ten_callback_pointers(mapped):
 def test_thread_start_43cf0_is_a_system_thread_root_and_says_who_creates_it(mapped):
     hit = rows_at(mapped, 0x43cf0)
     assert hit, "no row at +0x43cf0"
-    row = hit[0]
+    same = [r for r in hit if r["root"] == "PsCreateSystemThread@+0x45349"]
+    assert same, hit
+    row = same[0]
     assert row["context"] == "system thread (PASSIVE_LEVEL)"
-    assert "PsCreateSystemThread@+0x45349" in row["root"]
     ev = row["evidence"]
     assert "+0x45349" in ev and "sub_44f60" in ev, ev
     assert "+0x45320" in ev, "the lea that loads the StartRoutine is the evidence"
@@ -92,27 +95,44 @@ def test_thread_start_43cf0_is_a_system_thread_root_and_says_who_creates_it(mapp
 
 def test_the_wait_4c654_is_in_the_system_thread_context(mapped):
     # the wait site +0x4c654 is the return after the call at +0x4c64f; the call's target is the
-    # function at +0x4c2f0, called from +0x4c63d, both reached only from +0x43cf0
+    # function at +0x4c2f0, called from +0x4c63d, reached from +0x43cf0 (and, through
+    # address-taken over-approximation, from the passive roots as well)
     wait_callee = rows_at(mapped, 0x4c2f0)
     assert wait_callee, "no row for the wait function +0x4c2f0"
-    assert any("(return +0x4c654)" in r["evidence"] for r in wait_callee), wait_callee[0]["evidence"]
-    for r in wait_callee:
-        assert r["context"] == "system thread (PASSIVE_LEVEL)"
-        assert "PsCreateSystemThread@+0x45349" in r["root"]
+    sys_rows = [r for r in wait_callee if r["context"] == "system thread (PASSIVE_LEVEL)"]
+    assert sys_rows, wait_callee
+    assert any("(return +0x4c654)" in r["evidence"] for r in sys_rows), sys_rows[0]["evidence"]
+    assert "PsCreateSystemThread@+0x45349" in sys_rows[0]["root"]
     caller = rows_at(mapped, 0x4c63d)
-    assert caller and caller[0]["context"] == "system thread (PASSIVE_LEVEL)"
-    assert "falls through from +0x4c5b6" in caller[0]["evidence"]
+    sys_caller = [r for r in caller if r["context"] == "system thread (PASSIVE_LEVEL)"]
+    assert sys_caller and "falls through from +0x4c5b6" in sys_caller[0]["evidence"]
 
 
-def test_the_ring_consumer_600880_is_in_the_system_thread_context(mapped):
-    ring_rows = [r for r in mapped["rows"] if "references ring +0x600880" in r["evidence"]]
-    assert ring_rows, "no map row names the ring +0x600880 consumer"
-    for r in ring_rows:
-        assert r["address"] == "+0x43d38", r
-        assert r["context"] == "system thread (PASSIVE_LEVEL)"
-        assert "PsCreateSystemThread@+0x45349" in r["root"]
-    # the thread body waits on its event and touches the ring in the same function
-    ev = rows_at(mapped, 0x43d38)[0]["evidence"]
+def test_the_ring_consumer_36170_names_its_context(mapped):
+    # the ring consumer is +0x36170: the only KeSetEvent on the hang event +0x5bc580 and the ring
+    # slot accesses are in it. Direct calls do not reach it; the address-taken edge (a loaded
+    # code pointer passed on) reaches it from HwStartIO and HwSetPowerState.
+    hits = rows_at(mapped, 0x36170)
+    assert hits, "no row at +0x36170 (the ring consumer)"
+    row = hits[0]
+    assert row["context"] == "passive call from VideoPort", row["context"]
+    assert "VIDEO_HW_INITIALIZATION_DATA+0x20" in row["root"]
+    assert "VIDEO_HW_INITIALIZATION_DATA+0x48" in row["root"]
+    ev = row["evidence"]
+    assert "references ring +0x600880" in ev
+    assert "calls KeSetEvent@+0x36313" in ev, ev
+    assert "+0x5bc580" in ev, "the event +0x5bc580 reference is in the refs list"
+    # the cluster is entered through an address-taken edge somewhere on the path
+    assert any("address taken in +0x" in r["evidence"] for r in mapped["rows"])
+
+
+def test_the_system_thread_body_waits_and_bounds_checks_the_ring(mapped):
+    # +0x43d38 (the +0x43cf0 thread body) waits on its event and only takes the ring base
+    # address for a bounds check; it is not the ring consumer
+    hits = rows_at(mapped, 0x43d38)
+    sys_rows = [r for r in hits if r["context"] == "system thread (PASSIVE_LEVEL)"]
+    assert sys_rows, hits
+    ev = sys_rows[0]["evidence"]
     assert "references ring +0x600880" in ev
     assert "KeWaitForSingleObject@+0x44dcf" in ev, ev
 
@@ -132,6 +152,8 @@ def test_unresolved_registrations_and_absent_imports_are_named_not_dropped(mappe
     assert "import absent: VideoPortQueueDpc" in comments
     assert "import absent: VideoPortStartTimer" in comments
     # resolved registrations: 0x81a0 (second static start routine) and the DPC routines
-    assert rows_at(mapped, 0x81a0)[0]["context"] == "system thread (PASSIVE_LEVEL)"
+    assert any(r["context"] == "system thread (PASSIVE_LEVEL)"
+               for r in rows_at(mapped, 0x81a0))
     for dpc in (0x8c40, 0x9430, 0x73e0, 0x21d40):
-        assert rows_at(mapped, dpc)[0]["context"] == "DPC (DISPATCH_LEVEL)", hex(dpc)
+        assert any(r["context"] == "DPC (DISPATCH_LEVEL)"
+                   for r in rows_at(mapped, dpc)), hex(dpc)

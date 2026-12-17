@@ -28,6 +28,12 @@ checked against learn.microsoft.com/ddi/video/ns-video-_video_hw_initialization_
   0x80 HwGetLegacyResources            0x88 BOOLEAN AllowEarlyEnumeration
   0x8c ULONG Reserved                  total 0x90 bytes
 
+Call-graph edges are direct calls and tail jumps, contiguous-fragment fallthrough, and
+address-taken edges (a function that loads a code pointer with a rip-relative lea passes it to a
+callee or stores it): indirect dispatch through runtime object vtables is not resolved, so the
+address-taken edge is an over-approximation, and the evidence column says so ("address taken in
++0x...").
+
 Output: a tab-separated map, work/maps/xpdm-<image sha256 prefix>.tsv (or --out PATH), with
 columns address, name, context, root, evidence. Comment lines ('#') carry the image digest, the
 initialization structure's fields and values, registration sites whose argument is dynamic (named
@@ -258,6 +264,8 @@ class Map:
                             and mn not in ("call", "jmp")):
                         trva = ins.address + ins.size + op.mem.disp - 0x10000
                         refs.add(trva)
+                        if trva in pe.pdata and trva != b:
+                            edges.setdefault(trva, ("taken", ins.address - 0x10000, None))
             # fallthrough into the next contiguous fragment
             if e in self.begin_of and insns:
                 last = insns[-1]
@@ -507,6 +515,8 @@ class Map:
                         ev = "called from +0x%x at +0x%x (return +0x%x)" % (parent, site, ret)
                     elif kind == "jmp":
                         ev = "tail-jumped from +0x%x at +0x%x" % (parent, site)
+                    elif kind == "taken":
+                        ev = "address taken in +0x%x at +0x%x" % (parent, site)
                     else:
                         ev = "falls through from +0x%x" % parent
                 if ev not in cell["evidence"]:
@@ -573,6 +583,8 @@ class Map:
                 for site, imp in self.imports_at.get(node, []):
                     if imp.endswith("!KeWaitForSingleObject"):
                         markers.append("calls KeWaitForSingleObject@+0x%x" % site)
+                    elif imp.endswith("!KeSetEvent"):
+                        markers.append("calls KeSetEvent@+0x%x" % site)
                 if markers:
                     ev += "; " + "; ".join(markers)
                 rows.append((node, name, ctx, ";".join(cell["roots"]), ev))
