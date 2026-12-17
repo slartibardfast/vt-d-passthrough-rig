@@ -1,0 +1,12 @@
+path	sha256	lines
+drivers/gpu/drm/radeon/cikd.h	e0332925036d1f60e323364842661edee97f5f5c684a6f16d3966c776505b8d2	2172
+drivers/gpu/drm/radeon/ppsmc.h	41639adb12c6d00e0a6fa001bdc65e47e79bec213b8d9edec7ec31a072830cf0	191
+drivers/gpu/drm/radeon/ci_smc.c	7a111ecd1f25b6adef23f7f38bd65330e09218504dad567122fd4ee07d3dc0cb	274
+drivers/gpu/drm/radeon/ci_dpm.c	8d39154acb22dfa839d3dc9d301001cc9a11e171476c474d42de6dd568d634fe	5963
+drivers/gpu/drm/amd/include/asic_reg/smu/smu_7_0_1_d.h	0b45fbcb8f0421f171ad3065ba3fa167a4e79d2fdd47bf0355c9c9800753cad5	1316
+drivers/gpu/drm/amd/include/asic_reg/smu/smu_7_0_1_sh_mask.h	f6d404c43a37c942b86306f6317149575ec3942b44f51ac9d3df90bd9a5bfbe8	5462
+drivers/gpu/drm/amd/include/asic_reg/gca/gfx_7_2_d.h	3f9caa31863e54fbf773057dbf398d46f544df92b19d9e98cfee4ec8fc7888ed	2557
+drivers/gpu/drm/amd/pm/powerplay/inc/smu7_ppsmc.h	fe5cfaeefd08d99aadb13abba463afcd67500388c16782ad771766454e184668	427
+drivers/gpu/drm/amd/pm/powerplay/smumgr/ci_smumgr.c	fba5f2cf428b6df59feebc0bdb01dfe75bd5f6151c0fc5f638f61ae259ac1506	2998
+drivers/gpu/drm/radeon/smu7_discrete.h	99565dde6d9b82994ce6489b5bf4d66792dd07bad05a4c9df4199db6889e59e4	497
+drivers/gpu/drm/amd/pm/powerplay/inc/smu7_discrete.h	6f6cfdbd5a148c7d485f88f90eda21748538d7b8e71882cae1ebd2ccf547eb6e	515
