@@ -8,7 +8,6 @@ driver sites on pair 0 (0x200/0x204), so the sampler refuses pair 0 and defaults
 drive it against smc_model.SMCModel; the live first read on the card stops for dc's word.
 """
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path

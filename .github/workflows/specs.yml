@@ -81,6 +81,12 @@ jobs:
         run: |
           curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
           echo "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7  tla2tools.jar" | sha256sum -c -
+          # Trace.tla EXTENDS Json and IOUtils, which live in the CommunityModules
+          # jar, not in tla2tools; the classpath below carries both. The jar is
+          # pinned the same way, because a fetched classpath is a dependency like
+          # any other.
+          curl -fsSL -o CommunityModules-deps.jar https://github.com/tlaplus/CommunityModules/releases/download/202505152026/CommunityModules-deps.jar
+          echo "044e8ecdfbca92d51d7eb4469422c2a7da1fe25dc8ad39c4a90e6622d6da4d99  CommunityModules-deps.jar" | sha256sum -c -
       - name: model check every specs/*.tla with its .cfg
         run: |
           set -euo pipefail
@@ -103,8 +109,19 @@ jobs:
               exit 1
             fi
             tmp=$(mktemp -d)
-            cp "$spec" "$tmp/$module.tla"
+            # Every spec is copied beside the one under check, so a spec that
+            # EXTENDS another module in this directory (Trace.tla and
+            # sleep_clocks.tla extend smc_channel) resolves it. The run's working
+            # directory stays this one, so a spec reading its traces through a
+            # relative path (Trace.tla's ../traces/...) resolves them inside the
+            # checkout; JSON pins the trace the trace-validation spec reads.
+            for other in specs/*.tla; do
+              m=$(sed -n 's/^---- MODULE \([^ ]*\) ----$/\1/p' "$other" | head -1)
+              cp "$other" "$tmp/$m.tla"
+            done
             cp "$cfg" "$tmp/$module.cfg"
-            java -jar "$TLA2TOOLS" -config "$tmp/$module.cfg" "$tmp/$module.tla"
+            ( cd specs && JSON="$GITHUB_WORKSPACE/traces/hardware-smc-trace.ndjson" \
+                java -cp "$GITHUB_WORKSPACE/tla2tools.jar:$GITHUB_WORKSPACE/CommunityModules-deps.jar" tlc2.TLC \
+                -config "$tmp/$module.cfg" "$tmp/$module.tla" )
             rm -rf "$tmp"
           done
