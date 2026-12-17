@@ -1,0 +1,4 @@
+{"tag":"trace","event":{"op":"index","pair":0,"value":"0x80000004"}}
+{"tag":"trace","event":{"op":"data-read","pair":0,"value":0}}
+{"tag":"trace","event":{"op":"index","pair":0,"value":"0x80000370"}}
+{"tag":"trace","event":{"op":"data-read","pair":0,"value":131072}}
