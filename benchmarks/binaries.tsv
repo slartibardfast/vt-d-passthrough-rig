@@ -1,0 +1,4 @@
+id	executable	source	sha256	status
+3dmark06	3DMark06.exe	Futuremark 3DMark06, the peer's Windows XP 32-bit settings (1280x1024, no AA; plan/0004-peer-windows-xp-32bit-notes/PLAN.md)	-	not-in-rig
+fear	FEAR.exe	FEAR's built-in performance test, the peer's settings (1024x768, max; plan/0004-peer-windows-xp-32bit-notes/PLAN.md)	-	not-in-rig
+gdi2d	gdi2d-bench.exe	benchmarks/gdi2d-bench.c, built by benchmarks/build-gdi2d-bench.sh	aa870cdd2e347d3473695991799e76ef0b6312e23a80657dc70fec33187eab2e	built-in-rig

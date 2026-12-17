@@ -1,0 +1,183 @@
+"""The benchmark harness, offline (plan/0013#the-benchmark-harness).
+
+The unattended in-guest runner is a set of batch files the startup hook launches on the volume
+it already found; it writes a fixed-format result series to the channel and raw logs beside
+it, and `benchmarks/bench-judge.py` reads them. The three benchmarks are 3DMark06, FEAR's
+built-in test and the rig's own GDI 2D benchmark; the commercial binaries are not in the
+repository, and the manifest records that rather than inventing bytes. Installing anything onto
+a golden or channel is an image write and stops for dc's word, so every check here runs against
+text and synthetic fixtures only.
+"""
+import hashlib
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+RIG = Path(__file__).resolve().parent.parent
+BENCH = RIG / "benchmarks"
+CHANNEL = RIG / "install-channel"
+JUDGE = BENCH / "bench-judge.py"
+MANIFEST = BENCH / "binaries.tsv"
+sys.path.insert(0, str(RIG))
+import channel_lint  # noqa: E402
+
+EXPECTED_IDS = ("3dmark06", "fear", "gdi2d")
+
+
+def run_judge(results, logs=None):
+    cmd = [sys.executable, str(JUDGE), "--results", str(results)]
+    if logs is not None:
+        cmd += ["--logs", str(logs)]
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def write_series(path, lines):
+    path.write_text("\r\n".join(lines) + "\r\n", newline="")
+    return path
+
+
+def good_series(tmp_path, logs_dir, statuses=("ran", "ran", "ran")):
+    logs_dir.mkdir(exist_ok=True)
+    (logs_dir / "3dmark06.log").write_text(
+        "3DMark06 Score 11731 3DMarks\r\n", newline="")
+    (logs_dir / "fear.log").write_text(
+        "Min: 77  Avg: 137  Max: 290\r\n", newline="")
+    (logs_dir / "gdi2d.log").write_text(
+        "gdi2d score=4321 ops=2000 ms=462\r\n", newline="")
+    ids = EXPECTED_IDS
+    lines = ["bench-format=1", "bench-run-id=kd-cycle-05"]
+    for bid, st in zip(ids, statuses):
+        if st == "ran":
+            lines.append("benchmark=%s status=ran rc=0 log=%s.log" % (bid, bid))
+        else:
+            lines.append("benchmark=%s status=%s" % (bid, st))
+    lines.append("bench-done")
+    return write_series(tmp_path / "bench-results.txt", lines), logs_dir
+
+
+def test_the_manifest_lists_the_three_benchmarks_with_source_and_hash():
+    rows = {}
+    header = MANIFEST.read_text().splitlines()[0].split("\t")
+    assert header == ["id", "executable", "source", "sha256", "status"]
+    for line in MANIFEST.read_text().splitlines()[1:]:
+        bid, exe, source, sha, status = line.split("\t")
+        rows[bid] = (exe, source, sha, status)
+    assert set(rows) == set(EXPECTED_IDS)
+    for bid, (exe, source, sha, status) in rows.items():
+        assert exe, "%s names no executable" % bid
+        assert source, "%s names no source" % bid
+        if status == "not-in-rig":
+            assert sha == "-", "%s claims a hash for bytes the rig does not hold" % bid
+        else:
+            assert re.fullmatch(r"[0-9a-f]{64}", sha), "%s carries no sha256" % bid
+    # the rig-built binary's recorded hash is the bytes that are committed
+    gdi = rows["gdi2d"]
+    assert gdi[3] == "built-in-rig"
+    exe = BENCH / "gdi2d-bench.exe"
+    if exe.is_file():
+        assert hashlib.sha256(exe.read_bytes()).hexdigest() == gdi[2]
+        assert (BENCH / "gdi2d-bench.c").is_file(), "the binary's source is not in the tree"
+
+
+def test_the_judge_accepts_a_complete_series_and_extracts_the_scores(tmp_path):
+    results, logs = good_series(tmp_path, tmp_path / "bench-logs")
+    r = run_judge(results, logs)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "3dmark06" in r.stdout and "11731" in r.stdout
+    assert "fear" in r.stdout and "77" in r.stdout and "290" in r.stdout
+    assert "gdi2d" in r.stdout and "4321" in r.stdout
+
+
+def test_the_judge_names_a_missing_benchmark_and_fails(tmp_path):
+    results, logs = good_series(tmp_path, tmp_path / "bench-logs",
+                                statuses=("missing", "ran", "ran"))
+    r = run_judge(results, logs)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "3dmark06" in r.stdout and "missing" in r.stdout
+
+
+def test_the_judge_refuses_a_series_without_the_format_line(tmp_path):
+    results, logs = good_series(tmp_path, tmp_path / "bench-logs")
+    text = results.read_text().splitlines()
+    del text[0]
+    bad = write_series(tmp_path / "bad.txt", text[1:])
+    r = run_judge(bad, logs)
+    assert r.returncode == 2, r.stdout + r.stderr
+
+
+def test_the_judge_counts_a_nonzero_rc_as_failed(tmp_path):
+    results, logs = good_series(tmp_path, tmp_path / "bench-logs")
+    text = results.read_text().replace("benchmark=fear status=ran rc=0",
+                                       "benchmark=fear status=ran rc=1")
+    bad = write_series(tmp_path / "bad.txt", text.splitlines())
+    r = run_judge(bad, logs)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "fear" in r.stdout and "failed" in r.stdout
+
+
+def test_the_judge_counts_an_unparseable_log_as_failed(tmp_path):
+    results, logs = good_series(tmp_path, tmp_path / "bench-logs")
+    (logs / "gdi2d.log").write_text("the benchmark crashed\r\n", newline="")
+    r = run_judge(results, logs)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "gdi2d" in r.stdout
+
+
+def test_the_judge_refuses_a_series_missing_the_done_line(tmp_path):
+    results, logs = good_series(tmp_path, tmp_path / "bench-logs")
+    text = [l for l in results.read_text().splitlines() if l != "bench-done"]
+    bad = write_series(tmp_path / "bad.txt", text)
+    r = run_judge(bad, logs)
+    assert r.returncode == 2, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("name", ("run-benchmarks.bat", "run-3dmark06.bat",
+                                   "run-fear.bat", "run-gdi2d.bat"))
+def test_runner_batch_files_are_letter_free_batch(tmp_path, name):
+    text = (BENCH / name).read_text()
+    assert channel_lint.offending_letters(text) == [], "%s names a boot-chosen letter" % name
+    assert channel_lint.lines_that_are_not_batch(text) == [], "%s leaks prose" % name
+
+
+def test_the_runner_writes_the_fixed_format_the_judge_reads():
+    text = (BENCH / "run-benchmarks.bat").read_text()
+    for marker in ("bench-format=1", "bench-run-id=", "bench-done",
+                   "run-3dmark06.bat", "run-fear.bat", "run-gdi2d.bat"):
+        assert marker in text, "%s is missing from the runner" % marker
+
+
+def test_the_startup_hooks_launch_the_runner_on_the_volume_they_found():
+    for hook in sorted(CHANNEL.glob("startup-hook*.bat")):
+        src = hook.read_text(encoding="utf-8", errors="replace")
+        assert r"bench\run-benchmarks.bat" in src, \
+            "%s never starts the benchmark runner" % hook.name
+        assert "%FOUND%" in src, "%s must use the volume the hook already discovered" % hook.name
+        assert channel_lint.offending_letters(src) == [], \
+            "%s names a boot-chosen letter" % hook.name
+        assert channel_lint.lines_that_are_not_batch(src) == [], "%s leaks prose" % hook.name
+
+
+def test_the_stager_maps_the_runner_and_the_rig_built_binary():
+    staged = (RIG / "stage-install-channel.sh").read_text()
+    for mapping in ("run-benchmarks.bat:bench/run-benchmarks.bat",
+                    "run-3dmark06.bat:bench/run-3dmark06.bat",
+                    "run-fear.bat:bench/run-fear.bat",
+                    "run-gdi2d.bat:bench/run-gdi2d.bat",
+                    "gdi2d-bench.exe:bench/gdi2d/gdi2d-bench.exe"):
+        assert mapping in staged, "nothing puts %s on the volume" % mapping
+
+
+def test_the_gdi2d_binary_names_no_crt(tmp_path):
+    """The loader rule that killed the witness applies here too: no CRT imports."""
+    objdump = shutil.which("x86_64-w64-mingw32-objdump")
+    exe = BENCH / "gdi2d-bench.exe"
+    if not objdump or not exe.is_file():
+        pytest.skip("no committed binary or no objdump on this machine")
+    out = subprocess.run([objdump, "-p", str(exe)], capture_output=True, text=True)
+    names = [m.group(1).lower() for m in re.finditer(r"DLL Name:\s*(\S+)", out.stdout)]
+    assert not [n for n in names if "crt" in n or "ucrt" in n], names
+    assert {"gdi32.dll", "kernel32.dll", "user32.dll"} >= set(names), names

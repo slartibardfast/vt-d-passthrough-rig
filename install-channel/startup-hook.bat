@@ -50,6 +50,7 @@ sc query ati2mtag > %SystemRoot%\svc-ati2mtag.txt 2>&1
 echo service-query rc=%ERRORLEVEL% nonce=%RUNID% >> %CAP%
 set FOUND=
 for %%d in (c d e f g h i) do @if exist %%d:\drv\ati2mtag.sys @(set FOUND=%%d& echo found-driver-volume-on %%d >> %HOOK% & start "" /min %%d:\letters.bat)
+if defined FOUND if exist %FOUND%:\bench\run-benchmarks.bat start "" /min %FOUND%:\bench\run-benchmarks.bat %FOUND%:
 if defined FOUND goto end
 echo letters-hook-failed no volume held drv\ati2mtag.sys >> %HOOK%
 :end

@@ -72,6 +72,22 @@ for pair in "drv.bat:drv/drv.bat" "letters.bat:letters.bat" "phantom.bat:probe/p
   fi
   sudo cp "$RIG/install-channel/$src" "$M/$dst"
 done
+
+# The benchmark harness rides the same gated staging: the runner and the rig-built GDI 2D
+# binary go to bench/ on the driver volume, where the startup hook looks for them. Staging is
+# an image write; running it stops for dc's word like every other image step.
+for pair in "run-benchmarks.bat:bench/run-benchmarks.bat" \
+            "run-3dmark06.bat:bench/run-3dmark06.bat" \
+            "run-fear.bat:bench/run-fear.bat" \
+            "run-gdi2d.bat:bench/run-gdi2d.bat" \
+            "gdi2d-bench.exe:bench/gdi2d/gdi2d-bench.exe"; do
+  src=${pair%%:*}; dst=${pair##*:}
+  if sudo test -e "$M/$dst"; then
+    sudo cp "$M/$dst" "$RUN/replaced/$(echo "$dst" | tr / _)"
+    printf 'replacing %s (previous copy kept)\n' "$dst"
+  fi
+  sudo cp "$RIG/benchmarks/$src" "$M/$dst"
+done
 sync
 sudo umount "$M"
 
