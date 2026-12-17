@@ -72,11 +72,6 @@ def test_run_experiment_refuses_allow_guest_s3():
     assert "ALLOW_GUEST_S3" in r.stderr and "S3" in r.stderr, r.stderr
 
 
-if not all(p.exists() for p in ASSETS):
-    pytest.skip("the reference launcher's assets exist on the build host only",
-                allow_module_level=True)
-
-
 def reference_argv(*flags, extra_env=None):
     env = dict(os.environ)
     env.pop("ALLOW_GUEST_S3", None)
@@ -88,6 +83,8 @@ def reference_argv(*flags, extra_env=None):
 
 
 def test_the_machine_type_selects_the_acpi_controller_global():
+    if not all(p.exists() for p in ASSETS):
+        pytest.skip("the reference launcher's assets exist on the build host only")
     r = reference_argv()
     assert r.returncode == 0, r.stdout + r.stderr
     pc = argv_of(r)

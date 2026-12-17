@@ -86,7 +86,7 @@ Two handlers registered on every reset, including `RESET_TYPE_WAKEUP`:
    device in the dependent set, `single=false` does nothing: both implementations set `multi`
    only for a dependent device that is a realized VFIO device other than the calling one
    (`hw/vfio/container-legacy.c:1076-1092` and the `if (!single && !multi) ret = -EINVAL` at
-   `1099-1103`; `hw/vfio/iommufd.c:820-837, 900-911` and `918-921`). The audio function
+   `1096-1099`; `hw/vfio/iommufd.c:820-837, 900-911` and `914-916`). The audio function
    `0000:02:00.1` is held driverless, not vfio-owned, so this handler does **not** issue the
    hot-reset ioctl for the card. (`single=true`, the device's own bus rung, is a different path -
    see below.)
@@ -111,10 +111,10 @@ Two handlers registered on every reset, including `RESET_TYPE_WAKEUP`:
   (`hw/vfio/device.c:488`).
 - The XP launcher attaches the card as
   `vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=...,x-vga=on`
-  (`run-driver.sh:113`): no `x-no-bus-reset`, no `x-radeon-sysfs-reset`, no
+  (`run-driver.sh:129`): no `x-no-bus-reset`, no `x-radeon-sysfs-reset`, no
   `x-radeon-force-config-reset`, no `x-radeon-smc-firmware` (those properties are the
   experiment switches; the linux-reference launcher sets the firmware one,
-  `run-linux-reference.sh:131`).
+  `run-linux-reference.sh:138`).
 
 ## 5. The wake reset on this card, by rung
 
@@ -137,7 +137,7 @@ On `RESET_TYPE_WAKEUP`, `vfio_pci_reset` runs first with `reset_works=false` and
     `vfio_pci_reset`, the test `if (vdev->resetfn && !vdev->resetfn(vdev))` is false because the
     return is non-zero, so the quirk rung is **not** taken (`hw/vfio/pci.c:3789-3792`).
   - If the SMC is **running** the action is `CONFIG`: the config reset magic is written (`0x7c` =
-    `0x39d5e86b`, `hw/vfio/pci-quirks.c:1444-1452, 1560-1571`) either through the sysfs config
+    `0x39d5e86b`, `hw/vfio/pci-quirks.c:1447-1454, 1567-1575`) either through the sysfs config
     file (only with `x-radeon-sysfs-reset`) or through `vfio_pci_write_config`, which the comment
     at `1444-1448` records is dropped by the host's vfio-pci while reporting success; the quirk
     returns 0, the `"quirk"` rung is taken and `goto post_reset` skips the later rungs.
@@ -151,7 +151,7 @@ On `RESET_TYPE_WAKEUP`, `vfio_pci_reset` runs first with `reset_works=false` and
     (`hw/vfio/container-legacy.c:1115-1133`, `hw/vfio/iommufd.c:923-929`): a **bus/hot reset**.
     The single-device call does proceed to the ioctl even though the audio function is not vfio
     owned: the loop over dependent devices only fails `single` when another *realized VFIO*
-    dependent device is present (`hw/vfio/container-legacy.c:1089-1093`,
+    dependent device is present (`hw/vfio/container-legacy.c:1084-1087`,
     `hw/vfio/iommufd.c:905-908`);
   - the PM rung is skipped because `reset_works` is false (`hw/vfio/pci.c:3813-3818`).
 - The global `vfio_device_reset_handler` does not issue its hot reset on this topology:
@@ -166,7 +166,7 @@ A guest S3 entry and wake with the SMC stopped and the launcher's current proper
 reset the protocol forbids on this card (AGENTS.md "Project specifics"; `call/0042`, `call/0043`).
 The SMC-running path is also not safe by the quirk's own comment: without `x-radeon-sysfs-reset`
 the config magic goes through `vfio_pci_write_config`, which the comment
-(`hw/vfio/pci-quirks.c:1444-1448`) says the host's vfio-pci drops while reporting success.
+(`hw/vfio/pci-quirks.c:1447-1448`) says the host's vfio-pci drops while reporting success.
 
 Proposed call (for dc, not taken here): until a protocol call decides, the XP launcher should
 pass `x-no-bus-reset=on` on the vfio device (turning the fall-through into `"bus-skipped"`), and
