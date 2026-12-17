@@ -12,8 +12,11 @@ the harness already showed.
 
 Usage (tests): tests/test_emulate_upload_guard.py, tests/test_emulate_harness.py
 """
+import bisect
+import hashlib
 import struct
 
+import capstone
 import unicorn
 import unicorn.x86_const
 
@@ -120,7 +123,7 @@ def load_vbios(rom):
 class Harness:
     """One emulation run against one PE image's mapped sections."""
 
-    def __init__(self, image, base=None, smc_bus=None):
+    def __init__(self, image, base=None, smc_bus=None, coverage=False):
         self.image = image
         self.pe, nsec, opt, optsz, magic = self._pe_header(image)
         self.base = base if base is not None else struct.unpack_from(
@@ -132,6 +135,20 @@ class Harness:
         self.stop_reason = None
         self.stop_regs = None
         self.smc_bus = smc_bus
+        self.coverage_on = bool(coverage)
+        self.cov_blocks = set()
+        self.cov_functions = set()
+        self.cov_edges = set()
+        self.cov_calls = set()      # (from_block, site, target, kind)
+        self.cov_indirect = set()   # (from_block, site, target)
+        self._cov_prev = None
+        self._cov_terms = {}
+        self._cov_md = None
+        self._cov_pdata = []
+        self._cov_pdata_starts = []
+        if self.coverage_on:
+            self._cov_pdata = self._parse_pdata(image, opt, optsz, magic)
+            self._cov_pdata_starts = [f[0] for f in self._cov_pdata]
         self._mapped_sections(image, nsec, opt, optsz)
         self.uc.mem_map(STACK_BASE, STACK_SIZE)
         self.uc.mem_map(SCRATCH_BASE, SCRATCH_SIZE)
@@ -153,6 +170,8 @@ class Harness:
         self.uc.hook_add(unicorn.UC_HOOK_CODE, self._on_cap)
         self.uc.hook_add(unicorn.UC_HOOK_MEM_READ_UNMAPPED | unicorn.UC_HOOK_MEM_WRITE_UNMAPPED |
                          unicorn.UC_HOOK_MEM_FETCH_UNMAPPED, self._on_invalid)
+        if self.coverage_on:
+            self.uc.hook_add(unicorn.UC_HOOK_BLOCK, self._on_block)
 
     # -- PE mapping ---------------------------------------------------------
     @staticmethod
@@ -345,6 +364,110 @@ class Harness:
         self._stub_names = bound
         return bound
 
+    # -- coverage -----------------------------------------------------------
+    @staticmethod
+    def _parse_pdata(image, opt, optsz, magic):
+        dd = opt + (112 if magic == 0x20B else 96)
+        rva, sz = struct.unpack_from("<II", image, dd + 3 * 8)
+        if not rva or not sz:
+            return []
+        e_lfanew = struct.unpack_from("<I", image, 0x3C)[0]
+        nsec = struct.unpack_from("<H", image, e_lfanew + 6)[0]
+        base = struct.unpack_from("<Q" if magic == 0x20B else "<I", image, opt + 24)[0]
+        secs = []
+        for i in range(nsec):
+            o = opt + optsz + i * 40
+            vsz, va, rsz, ro = struct.unpack_from("<IIII", image, o + 8)
+            secs.append((va, vsz, ro, rsz))
+
+        def r2o(r):
+            for va, vsz, ro, rsz in secs:
+                if va <= r < va + max(vsz, rsz):
+                    return ro + (r - va)
+            return None
+
+        off = r2o(rva)
+        if off is None:
+            return []
+        out = []
+        for i in range(sz // 12):
+            b, e, _u = struct.unpack_from("<III", image, off + i * 12)
+            out.append((base + b, base + e))
+        out.sort()
+        return out
+
+    def function_of(self, va):
+        i = bisect.bisect_right(self._cov_pdata_starts, va) - 1
+        if i >= 0:
+            b, e = self._cov_pdata[i]
+            if b <= va < e:
+                return b
+        return None
+
+    def _cov_block_term(self, block):
+        addr, size = block
+        if addr in self._cov_terms:
+            return self._cov_terms[addr]
+        if self._cov_md is None:
+            self._cov_md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+            self._cov_md.detail = True
+        try:
+            data = bytes(self.uc.mem_read(addr, size))
+        except Exception:
+            data = b""
+        last = None
+        for ins in self._cov_md.disasm(data, addr):
+            last = ins
+        if last is not None and last.mnemonic == "call" and last.operands:
+            op = last.operands[0]
+            kind = "direct" if op.type == 2 else "indirect"
+            term = ("call", last.address, kind)
+        else:
+            term = (None, None, None)
+        self._cov_terms[addr] = term
+        return term
+
+    def _on_block(self, uc, address, size, _user):
+        self.cov_blocks.add(address)
+        fn = self.function_of(address)
+        if fn is not None:
+            self.cov_functions.add(fn)
+        if self._cov_prev is not None:
+            prev = self._cov_prev
+            self.cov_edges.add((prev[0], address))
+            kind, site, ck = self._cov_block_term(prev)
+            if kind == "call":
+                self.cov_calls.add((prev[0], site, address, ck))
+                if ck == "indirect":
+                    self.cov_indirect.add((prev[0], site, address))
+        self._cov_prev = (address, size)
+
+    def coverage_data(self):
+        return {
+            "blocks": sorted(self.cov_blocks),
+            "functions": sorted(self.cov_functions),
+            "edges": sorted(self.cov_edges),
+            "calls": sorted(self.cov_calls),
+            "indirect": sorted(self.cov_indirect),
+        }
+
+    def write_coverage(self, path):
+        data = self.coverage_data()
+        lines = []
+        lines.append("# coverage image sha256 %s" % hashlib.sha256(
+            self.image).hexdigest())
+        for b in data["blocks"]:
+            lines.append("block\t0x%x" % b)
+        for f in data["functions"]:
+            lines.append("function\t0x%x" % f)
+        for a, b in data["edges"]:
+            lines.append("edge\t0x%x\t0x%x" % (a, b))
+        for frm, site, tgt, kind in data["calls"]:
+            lines.append("call\t0x%x\t0x%x\t0x%x\t%s" % (frm, site, tgt, kind))
+        with open(path, "w") as fh:
+            fh.write("\n".join(lines) + "\n")
+        return data
+
     # -- the run ------------------------------------------------------------
     def call_function(self, va, rcx=None, rdx=None, r8=None, r9=None,
                       stop_at=(), instruction_cap=None):
@@ -390,3 +513,56 @@ class Harness:
 
     def write_bytes(self, va, data):
         self.uc.mem_write(va, bytes(data))
+
+
+def read_coverage(path):
+    """Read a coverage TSV written by Harness.write_coverage into its sets."""
+    data = {"blocks": set(), "functions": set(), "edges": set(), "calls": set(),
+            "indirect": set()}
+    with open(path) as fh:
+        for line in fh:
+            if line.startswith("#") or not line.strip():
+                continue
+            p = line.rstrip("\n").split("\t")
+            if p[0] == "block":
+                data["blocks"].add(int(p[1], 16))
+            elif p[0] == "function":
+                data["functions"].add(int(p[1], 16))
+            elif p[0] == "edge":
+                data["edges"].add((int(p[1], 16), int(p[2], 16)))
+            elif p[0] == "call":
+                rec = (int(p[1], 16), int(p[2], 16), int(p[3], 16), p[4])
+                data["calls"].add(rec)
+                if p[4] == "indirect":
+                    data["indirect"].add(rec[:3])
+    return data
+
+
+def diff_coverage(a, b):
+    """Diff two coverage files (or data dicts): what run b has that run a lacks and vice versa."""
+    if isinstance(a, str):
+        a = read_coverage(a)
+    if isinstance(b, str):
+        b = read_coverage(b)
+    kinds = ("blocks", "functions", "edges", "calls", "indirect")
+    out = {}
+    def norm(items):
+        return {tuple(x) if isinstance(x, (list, tuple)) else x for x in items}
+    for k in kinds:
+        sa = norm(a.get(k, ()))
+        sb = norm(b.get(k, ()))
+        out[k + "_added"] = sorted(sb - sa)
+        out[k + "_removed"] = sorted(sa - sb)
+    return out
+
+
+def coverage_diff_text(diff):
+    lines = []
+    for k in ("blocks", "functions", "edges", "calls", "indirect"):
+        for x in diff.get(k + "_added", []):
+            lines.append("+%s\t%s" % (k, "\t".join("0x%x" % v if isinstance(v, int) else str(v)
+                                                  for v in (x if isinstance(x, tuple) else (x,)))))
+        for x in diff.get(k + "_removed", []):
+            lines.append("-%s\t%s" % (k, "\t".join("0x%x" % v if isinstance(v, int) else str(v)
+                                                  for v in (x if isinstance(x, tuple) else (x,)))))
+    return "\n".join(lines) + ("\n" if lines else "")
