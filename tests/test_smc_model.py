@@ -8,6 +8,7 @@ index write, data read and data write carrying the state at the time.
 Unit tests per state and per policy; the existing emulation tests pass unchanged with SMCBus and
 with the model in its default state.
 """
+import hashlib
 import os
 import struct
 
@@ -206,6 +207,10 @@ def test_existing_upload_emulation_passes_unchanged_with_the_model_default():
         pytest.skip("candidate smc-load.sys or hawaii_smc.bin not present; the copy is not faked")
     img = open(CANDIDATE, "rb").read()
     hsb = open(HSB, "rb").read()
+    assert hashlib.sha256(img).hexdigest() == \
+        "dc8d2651475a6b3c9c0c0b5845725df1facf9d51c727bfbd42091a70e0179d09"
+    assert hashlib.sha256(hsb).hexdigest() == \
+        "a281f69e608fe0492458164380729655d86abd34280fe9d1cd35f07f7fb57236"
     size, offset, _load = struct.unpack_from("<III", hsb, 20)
     uc = hsb[offset:offset + size]
     bus = smc_model.SMCModel()   # default state

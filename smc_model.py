@@ -121,7 +121,7 @@ class SMCModel(emulate.SMCBus):
         self.policies[message_id] = policy
 
     def load_image(self, data, start=SRAM_BASE):
-        """Load a firmware image (bytes) into SMC SRAM; words are big-endian (ci_smc.c:67)."""
+        """Load a firmware image (bytes) into SMC SRAM; words are big-endian (ci_smc.c:66)."""
         self.image_loaded = True
         self.regfile[start] = 0
         for i in range(0, len(data) - (len(data) % 4), 4):
