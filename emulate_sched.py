@@ -98,6 +98,8 @@ class Context:
         self.sync_event = None
         self.stack_base = None
         self.stack_top = None
+        self.stop_at = set()
+        self.stopped_at = None
 
     def wait_object_label(self):
         if not self.wait:
@@ -118,6 +120,8 @@ class Context:
             "wait_object": self.wait_object_label(),
             "tid": self.tid,
         }
+        if self.stopped_at is not None:
+            out["stopped_at"] = "0x%x" % self.stopped_at
         if self.wait_rip is not None:
             out["wait_rip"] = "0x%x" % self.wait_rip
             if base is not None:
@@ -220,7 +224,10 @@ class Scheduler:
         Each matching IAT slot is registered with Harness.stub_import(full_name, va, handler).
         """
         if bound is None:
-            bound = self.h.bind_imports()
+            if getattr(self.h, "_stub_names", None):
+                bound = self.h._stub_names
+            else:
+                bound = self.h.bind_imports()
         for va, full_name in bound.items():
             api = full_name.split("!")[-1]
             if api in self._handlers:
@@ -263,19 +270,25 @@ class Scheduler:
         self.next_tid += 4
         return tid
 
-    def create_context(self, kind, entry, args=(), name=None, tid=None):
-        if self._stack_slot * SCHED_STACK_SLOT >= SCHED_STACK_POOL:
-            raise SchedulerError("scheduler stack pool exhausted")
-        stack_base = SCHED_BASE + self._stack_slot * SCHED_STACK_SLOT
-        self._stack_slot += 1
-        self.uc.mem_write(stack_base, bytes(SCHED_STACK_SLOT))
-        rsp = stack_base + SCHED_STACK_SLOT - 0x100
-        self._write_u64(rsp, emulate.RETURN_SENTINEL)
+    def create_context(self, kind, entry, args=(), name=None, tid=None,
+                       stack_top=None, stop_at=()):
+        if stack_top is None:
+            if self._stack_slot * SCHED_STACK_SLOT >= SCHED_STACK_POOL:
+                raise SchedulerError("scheduler stack pool exhausted")
+            stack_base = SCHED_BASE + self._stack_slot * SCHED_STACK_SLOT
+            self._stack_slot += 1
+            self.uc.mem_write(stack_base, bytes(SCHED_STACK_SLOT))
+            rsp = stack_base + SCHED_STACK_SLOT - 0x100
+            self._write_u64(rsp, emulate.RETURN_SENTINEL)
+        else:
+            stack_base = None
+            rsp = stack_top
         if name is None:
             name = "%s 0x%x" % (kind, entry)
         ctx = Context(kind, name, entry, tid=tid)
         ctx.stack_base = stack_base
         ctx.stack_top = rsp
+        ctx.stop_at = set(stop_at)
         # set the initial register file, then save it as this context's starting uc context
         save_ctx = self.uc.context_save()
         self.uc.reg_write(xc.UC_X86_REG_RIP, entry)
@@ -642,6 +655,7 @@ class Scheduler:
         self.current = ctx
         ctx.state = "running"
         self.h.stop_reason = None
+        self.h.stop_at_addrs = set(ctx.stop_at)
         self.h._count = 0
         self.uc.context_restore(ctx.uc_ctx)
         if ctx.resume_rax is not None:
@@ -667,7 +681,11 @@ class Scheduler:
             ctx.uc_ctx = self.uc.context_save()
             ctx.rip = rip
             if ctx.state == "running":
-                if (rip in (emulate.RETURN_SENTINEL, emulate.RETURN_SENTINEL + 1)
+                if self.h.stop_reason == "stopped_at":
+                    ctx.stopped_at = rip
+                    self.trace.append(("stopped", ctx.name, hex(rip), self.tick))
+                    self._mark_done(ctx, self.uc.reg_read(xc.UC_X86_REG_RAX))
+                elif (rip in (emulate.RETURN_SENTINEL, emulate.RETURN_SENTINEL + 1)
                         or self.h.stop_reason == "returned"):
                     self._mark_done(ctx, self.uc.reg_read(xc.UC_X86_REG_RAX))
                 elif self.h.stop_reason == "capped":

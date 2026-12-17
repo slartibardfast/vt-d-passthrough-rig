@@ -161,6 +161,7 @@ class Harness:
         self._count = 0
         self.instruction_cap = 200000
         self._stub_names = {}
+        self.iat_slots = {}
         if smc_bus is not None:
             self.uc.mmio_map(MMIO_BASE, MMIO_SIZE,
                              self._mmio_read, None, self._mmio_write, None)
@@ -346,12 +347,15 @@ class Harness:
             return bytes(out).decode("ascii", "replace")
 
         while imp_rva and rd(desc) != 0:
-            _oft, _t, _f, name_rva, thunk_rva = struct.unpack_from(
+            oft_rva, _t, _f, name_rva, iat_rva = struct.unpack_from(
                 "<IIIII", self.uc.mem_read(self.base + desc, 20), 0)
-            if name_rva == 0 or thunk_rva == 0:
+            if name_rva == 0 or iat_rva == 0:
                 break
             dll = cstr(name_rva)
-            t = thunk_rva
+            # Read names from the ILT (OriginalFirstThunk) when present; a loaded image's IAT
+            # holds resolved kernel addresses, not the name thunks the file carries.
+            t = oft_rva or iat_rva
+            slot = iat_rva
             while True:
                 v = rq(t)
                 if v == 0:
@@ -363,12 +367,12 @@ class Harness:
                 else:
                     fname = cstr(v + 2)
                 bound[stub_va] = "%s!%s" % (dll, fname)
-                self.uc.mem_write(self.base + t, struct.pack("<Q", stub_va))
+                self.iat_slots[self.base + slot] = stub_va
+                self.uc.mem_write(self.base + slot, struct.pack("<Q", stub_va))
                 n += 1
                 t += 8
+                slot += 8
             desc += 20
-        for stub_va in bound:
-            pass
         self._stub_names = bound
         return bound
 
