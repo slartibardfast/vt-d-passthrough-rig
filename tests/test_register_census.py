@@ -214,4 +214,22 @@ def test_unresolved_sites_are_listed_with_a_reason_never_dropped(census):
         rows = [r for r in census["rows"] if r["access"] == access]
         assert rows, access
         for r in rows:
-            assert r["res"] == "resolved" or r["res"].startswith("unresolved: ")
+            assert r["res"] == "resolved" or "unresolved" in r["res"], r
+
+
+def test_tail_jmp_sites_and_branch_merged_spaces_are_named(census):
+    sites = {r["site"]: r for r in census["rows"]}
+    # tail-jmp calls into the accessors are enumerated too (not only `call` sites)
+    for site, access in (("0x1204df", "slot-write"), ("0x12045d", "slot-write"),
+                         ("0x11ff40", "slot-read"), ("0x10955a", "write-indirect")):
+        assert site in sites, "tail-jmp site %s dropped" % site
+        assert sites[site]["access"] == access, sites[site]
+    # FUN_0012b09c reaches the same call with edx 0x80 (SMC) or 0x3280 (other) by path: the
+    # space is unresolved by path rather than labelled from the linear neighbour
+    row = sites["0x12b138"]
+    assert row["space"] == "unresolved", row
+    assert "unresolved" in row["res"] and "varies by path" in row["res"], row["res"]
+    # an index that resolves while the space does not is not reported as plain resolved
+    row = sites["0x12cc07"]
+    assert row["offset"] == "0x80000068"
+    assert "unresolved space" in row["res"], row["res"]

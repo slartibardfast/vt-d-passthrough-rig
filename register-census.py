@@ -26,6 +26,11 @@ Unresolved sites are listed with the reason, never dropped. It also reports:
   * every compare against a PowerPlay family bracket constant (0x14, 0x28, 0x78, 0x79), the
     family-value readers call/0058 asks for.
 
+The image carries no slot-to-aperture table of its own: the slot numbers are the SMU7 mm
+register offsets of `smu_7_0_1_d.h` and their aperture offsets are the matching CIK
+`SMC_IND_INDEX_0` / `SMC_IND_DATA_0` / ... registers of `cikd.h`; the slot table is built from
+those two headers, and the output header states the provenance (path and sha256) of each source.
+
 Register names come from `fixtures/reg-names/names.tsv` and the slot-to-aperture table
 `fixtures/reg-names/slots.tsv`, built from the kernel headers listed with path and sha256 in
 `fixtures/reg-names/sources.tsv` (regenerate with --build-fixtures <linux drivers/gpu/drm tree>).
@@ -72,6 +77,7 @@ MMIO_IMPORTS = {
     "VideoPortWriteRegisterUlong": "mmio-write",
     "VideoPortReadRegisterUshort": "mmio-read",
     "VideoPortReadRegisterUchar": "mmio-read",
+    "VideoPortReadRegisterBufferUchar": "mmio-read",
     "VideoPortWritePortUchar": "mmio-write",
     "VideoPortReadPortUlong": "mmio-read",
     "VideoPortWritePortUlong": "mmio-write",
@@ -303,8 +309,13 @@ def regs_written(ins):
         return set()
 
 
-def resolve_const(insns, idx, reg, depth=0):
-    """Resolve the constant value of `reg` at index `idx`, or (None, reason)."""
+def resolve_const(insns, idx, reg, depth=0, targets=None):
+    """Resolve the constant value of `reg` at index `idx`, or (None, reason).
+
+    `targets` is the set of instruction addresses in the function that are jump destinations.
+    A write not found before crossing one is path-dependent and is reported unresolved rather
+    than guessed from the linear neighbour.
+    """
     reg = canon_reg(reg)
     if depth > 8:
         return None, "register chain too deep"
@@ -312,6 +323,9 @@ def resolve_const(insns, idx, reg, depth=0):
         ins = insns[j]
         ops = ins.operands or []
         if reg not in regs_written(ins):
+            if targets and ins.address in targets:
+                return None, "varies by path: no write to %s before branch target 0x%x" % (
+                    reg, ins.address)
             continue
         if ins.mnemonic == "xor" and len(ops) == 2 and ops[0].type == 1 and ops[1].type == 1 \
                 and canon_reg(ins.reg_name(ops[0].reg)) == reg \
@@ -325,7 +339,7 @@ def resolve_const(insns, idx, reg, depth=0):
                 src = canon_reg(ins.reg_name(ops[1].reg))
                 if src == reg:
                     return None, "self-move at 0x%x" % ins.address
-                return resolve_const(insns, j - 1, src, depth + 1)
+                return resolve_const(insns, j - 1, src, depth + 1, targets)
             return None, "loaded at 0x%x (%s %s)" % (ins.address, ins.mnemonic, ins.op_str)
         if ins.mnemonic == "lea" and len(ops) == 2 and ops[0].type == 1 \
                 and canon_reg(ins.reg_name(ops[0].reg)) == reg and ops[1].type == 3:
@@ -336,7 +350,7 @@ def resolve_const(insns, idx, reg, depth=0):
                 bname = canon_reg(ins.reg_name(m.base))
                 if bname == reg:
                     return None, "lea self at 0x%x" % ins.address
-                bval, _r = resolve_const(insns, j - 1, bname, depth + 1)
+                bval, _r = resolve_const(insns, j - 1, bname, depth + 1, targets)
                 if bval is not None:
                     return (bval + m.disp) & 0xFFFFFFFF, None
             return None, "lea %s at 0x%x" % (ins.op_str, ins.address)
@@ -380,7 +394,7 @@ class Census:
     def _calls(self, insns):
         out = []
         for i, ins in enumerate(insns):
-            if ins.mnemonic == "call" and ins.operands:
+            if ins.mnemonic in ("call", "jmp") and ins.operands:
                 op = ins.operands[0]
                 if op.type == 2:
                     out.append((i, op.imm - self.base))
@@ -532,8 +546,21 @@ class Census:
                 out.append(ins.operands[0].imm - self.base)
         return out
 
+    def _branch_targets(self, insns):
+        if not hasattr(self, "_targets_cache"):
+            self._targets_cache = {}
+        key = id(insns)
+        if key not in self._targets_cache:
+            tg = set()
+            for ins in insns:
+                if ins.mnemonic.startswith("j") and ins.operands \
+                        and ins.operands[0].type == 2:
+                    tg.add(ins.operands[0].imm)
+            self._targets_cache[key] = tg
+        return self._targets_cache[key]
+
     def _arg(self, insns, idx, reg):
-        return resolve_const(insns, idx - 1, reg)
+        return resolve_const(insns, idx - 1, reg, targets=self._branch_targets(insns))
 
     def _offset_from(self, insns, idx, reg, depth=0):
         """The constant displacement off an (unknown) base register: lea [base+disp]."""
@@ -581,7 +608,8 @@ class Census:
                     sp, spwhy = self._arg(insns, idx, "rdx")
                     val, why = self._arg(insns, idx, "r8")
                     space = self._space(sp, spwhy)
-                    rows.append(self._row(site, b, kind, space, val, why))
+                    rows.append(self._row(site, b, kind, space, val, why,
+                                          space_why=None if sp is not None else spwhy))
                 elif kind in ("wait-on-register", "wait-unequal"):
                     val, why = self._arg(insns, idx, "rdx")
                     rows.append(self._row(site, b, kind, "slot", val, why, slot=True))
@@ -589,7 +617,8 @@ class Census:
                     sp, spwhy = self._arg(insns, idx, "rdx")
                     val, why = self._arg(insns, idx, "r8")
                     space = self._space(sp, spwhy)
-                    rows.append(self._row(site, b, kind, space, val, why))
+                    rows.append(self._row(site, b, kind, space, val, why,
+                                          space_why=None if sp is not None else spwhy))
         # 2. direct MMIO call sites through VideoPort register/port accessors
         for b in self.starts:
             insns = self.insns[b]
@@ -673,11 +702,16 @@ class Census:
             return "unresolved"
         return "0x%x" % sp
 
-    def _row(self, site, b, kind, space, val, why, slot=False):
+    def _row(self, site, b, kind, space, val, why, slot=False, space_why=None):
         if val is None:
-            return (site, self.name(b), kind, space, "-", "",
-                    "unresolved: %s" % why)
+            reason = "unresolved: %s" % why
+            if space_why:
+                reason += "; space: %s" % space_why
+            return (site, self.name(b), kind, space, "-", "", reason)
         name = self.names.slot_name(val) if slot else (self.names.name_of(val) or "")
+        if space_why:
+            return (site, self.name(b), kind, space, "0x%x" % val, name,
+                    "index resolved; unresolved space: %s" % space_why)
         return (site, self.name(b), kind, space, "0x%x" % val, name, "resolved")
 
 
