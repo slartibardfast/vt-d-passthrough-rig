@@ -136,6 +136,25 @@ def test_unnamed_ids_are_listed_as_unnamed(mapped):
     assert any(r["site"] == "0xf8f92" and r["id"] == "0x59" for r in unnamed)
 
 
+def test_pdata_less_tail_jmp_thunks_are_listed(mapped):
+    # the senders are also called from tiny thunks outside every .pdata range
+    assert len(mapped["rows"]) == 207
+    thunks = [r for r in mapped["rows"] if r["caller"].startswith("THUNK_")]
+    assert len(thunks) == 48, len(thunks)
+    hit = by_site(mapped, "0x12584d")[0]
+    assert hit["caller"] == "THUNK_00125848"
+    assert hit["id"] == "0x124"
+    assert "PPSMC_MSG_UVD_DPM_Config" in hit["name"] and "PPSMC_MSG_LCLK_DPM_Config" in hit["name"]
+    assert hit["res"] == "resolved"
+    # a conditional-ID thunk (dl picks 0x14e or 0x14f) is listed unresolved with its reason
+    cond = by_site(mapped, "0x12ceb6")[0]
+    assert cond["caller"] == "THUNK_0012cea8"
+    assert cond["res"].startswith("unresolved: ") and "varies by path" in cond["res"]
+    # a computed-ID thunk (neg dl; sbb edx, edx; add edx, 0x155) carries its reason
+    comp = by_site(mapped, "0x12d6d2")[0]
+    assert comp["caller"] == "THUNK_0012d6c8" and "sbb edx, edx" in comp["res"]
+
+
 def test_every_site_is_resolved_or_carries_a_reason(mapped):
     unresolved = [r for r in mapped["rows"] if r["res"].startswith("unresolved: ")]
     assert unresolved, "unresolved message-ID sites are listed with a reason"

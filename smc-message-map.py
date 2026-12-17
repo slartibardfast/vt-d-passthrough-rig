@@ -144,9 +144,81 @@ class MessageMap:
     def _rva(self, fn_name):
         return int(fn_name.split("_")[-1], 16) - self.base
 
+    def _raw_sites(self, targets):
+        """Call/jmp (E8/E9 rel32) sites anywhere in the image that target a sender.
+
+        The image carries many tiny tail-jump thunks outside every .pdata range; a pdata-only
+        scan drops their message sends. Each candidate is accepted only when disassembling
+        into it lands exactly on the instruction at the site.
+        """
+        pe = self.c.pe
+        found = []
+        for name, va, vsz, ro, rsz in pe.secs:
+            data = pe.img[ro:ro + rsz]
+            for i in range(len(data) - 5):
+                op = data[i]
+                if op not in (0xE8, 0xE9):
+                    continue
+                rel = int.from_bytes(data[i + 1:i + 5], "little", signed=True)
+                target_rva = va + i + 5 + rel
+                if target_rva not in targets:
+                    continue
+                site_va = self.base + va + i
+                found.append((site_va, target_rva, op))
+        return found
+
+    def _thunk_context(self, site_va, target_rva):
+        """Decode a pdata-less thunk ending at `site_va`: (start_va, insns, idx).
+
+        Thunks sit on cc padding; the start is the byte after the last run of 0xCC before the
+        site (or a scanned start when there is no padding).
+        """
+        img = self.c.pe.img
+        md = self.c.md
+        off = self.c.pe.rva2off(site_va - self.base)
+        if off is None:
+            return None
+
+        def try_start(start):
+            rva = self.c.pe.off2rva(start)
+            if rva is None:
+                return None
+            insns = list(md.disasm(img[start:off + 8], self.base + rva))
+            for idx, ins in enumerate(insns):
+                if ins.address != site_va:
+                    continue
+                if ins.mnemonic not in ("call", "jmp") or not ins.operands \
+                        or ins.operands[0].type != 2:
+                    return None
+                if ins.operands[0].imm - self.base != target_rva:
+                    return None
+                if insns[0].address + sum(len(x.bytes) for x in insns[:idx]) != site_va:
+                    return None
+                return (insns[0].address, insns, idx)
+            return None
+
+        lo = max(0, off - 128)
+        k = off - 1
+        while k >= lo and img[k] != 0xCC:
+            k -= 1
+        if k >= lo:
+            s = k + 1
+            while s < off and img[s] == 0xCC:
+                s += 1
+            cand = try_start(s)
+            if cand:
+                return cand
+        best = None
+        for start in range(max(0, off - 64), off + 1):
+            cand = try_start(start)
+            if cand is not None and (best is None or cand[0] < best[0]):
+                best = cand
+        return best
+
     def _calls_to(self, targets):
         """[(caller_fn, site_va, target_rva, msg_val, why, insns, idx)]."""
         out = []
+        seen_sites = set()
         for b in self.c.starts:
             insns = self.c.insns[b]
             for i, ins in enumerate(insns):
@@ -156,6 +228,23 @@ class MessageMap:
                     if tgt in targets:
                         val, why = self.c._arg(insns, i, "rdx", width=2)
                         out.append((self.c.name(b), ins.address, tgt, val, why, insns, i))
+                        seen_sites.add(ins.address)
+        # pdata-less tail-jmp thunks (and any other direct call/jmp not inside a fragment)
+        for site_va, tgt_rva, _op in self._raw_sites(targets):
+            if site_va in seen_sites:
+                continue
+            ctx = self._thunk_context(site_va, tgt_rva)
+            if ctx is None:
+                out.append(("THUNK_%08x(indecodable)" % site_va, site_va, tgt_rva, None,
+                            "thunk context not decodable", [], 0))
+                seen_sites.add(site_va)
+                continue
+            start_va, insns, idx = ctx
+            cp = self.rc.ConstProp(insns, self.rc.canon_reg)
+            val, why = cp.value_before(idx, "rdx", width=2)
+            caller = "THUNK_%08x" % start_va
+            out.append((caller, site_va, tgt_rva, val, why, insns, idx))
+            seen_sites.add(site_va)
         return out
 
     def discover_senders(self):
