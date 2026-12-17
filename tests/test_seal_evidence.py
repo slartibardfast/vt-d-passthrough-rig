@@ -65,6 +65,11 @@ text = "\\r\\n".join(["Loaded driver \\\\SystemRoot\\\\system32\\\\DRIVERS\\\\mo
                      "Did not load driver \\\\SystemRoot\\\\system32\\\\DRIVERS\\\\ipnat.sys"]) + "\\r\\n"
 open(sys.argv[1], "wb").write(text.encode("utf-16-le"))
 PY
+mkdir -p "$run/feed"
+printf '{"frame": 1}\\n' > "$run/feed/feed.jsonl"
+printf 'png-feed\\n' > "$run/feed/feed-120000.png"
+printf 'png-frame\\n' > "$run/feed/frame-120000.png"
+printf 'png-snap\\n' > "$run/snapshot-feed-120000.png"
 sleep 2
 echo "boot-end t=$(date +%s.%N)"
 exit 0
@@ -126,13 +131,21 @@ def judge_cli(run_dir, legacy=False):
 def test_seal_copies_the_census_and_writes_a_verifiable_manifest(tmp_path):
     run_dir, guard = make_run(tmp_path)
     (run_dir / "intx-60s.json").write_text('{"sixty": 1}\n')
+    (run_dir / "feed").mkdir()
+    (run_dir / "feed" / "feed.jsonl").write_text('{"frame": 1}\n')
+    (run_dir / "feed" / "feed-120000.png").write_bytes(b"png-feed")
+    (run_dir / "feed" / "frame-120000.png").write_bytes(b"png-frame")
+    (run_dir / "feed" / "ready").write_text("2026-12-16T00:00:00Z\n")
+    (run_dir / "snapshot-feed-120000.png").write_bytes(b"png-snap")
     row_log = tmp_path / "row-1.log"
     row_log.write_text("launcher stdout\n")
     r = seal(run_dir, guard_log=guard, extras=[row_log])
     assert r.returncode == 0, r.stderr
     sealed = run_dir / "sealed"
     for rel in ("run.json", "kdc-live.log", "evidence/WINDOWS/ntbtlog.txt",
-                "hw-state/hold.txt", "intx-before.json", "intx-60s.json"):
+                "hw-state/hold.txt", "intx-before.json", "intx-60s.json",
+                "feed/feed.jsonl", "feed/feed-120000.png", "feed/frame-120000.png",
+                "feed/ready", "snapshot-feed-120000.png"):
         assert (sealed / rel).read_bytes() == (run_dir / rel).read_bytes(), rel
     assert (sealed / "guard.log").read_text() == ARMED
     assert (sealed / "row-1.log").read_text() == "launcher stdout\n"
@@ -162,6 +175,16 @@ def test_seal_refuses_to_overwrite_an_existing_seal(tmp_path):
     again = seal(run_dir, guard_log=guard)
     assert again.returncode == 2
     assert "refusing to re-seal" in again.stderr
+
+
+def test_an_extra_whose_name_collides_is_refused_with_no_partial_seal(tmp_path):
+    run_dir, guard = make_run(tmp_path)
+    impostor = tmp_path / "run.json"
+    impostor.write_text("not the run's run.json\n")
+    r = seal(run_dir, guard_log=guard, extras=[impostor])
+    assert r.returncode == 2
+    assert "collides" in r.stderr, r.stderr
+    assert not (run_dir / "sealed").exists(), "a failed seal left a partial sealed/ behind"
 
 
 def test_judge_reads_the_sealed_bytes_not_the_live_file(tmp_path):
@@ -208,21 +231,20 @@ def test_ce_run_seals_its_judged_run():
         "ce-run.sh no longer seals its judged run (plan/0013#evidence-sealed-at-guest-end)"
 
 
-def test_ladder_seals_the_row_at_guest_end(tmp_path):
-    if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
-        pytest.skip("passwordless sudo is not available to this user; the guard cannot be "
-                    "run as the ladder runs it")
+def stage_ladder(tmp_path, seal_text=None, judge_text=None):
+    """A staged rig tree: the ladder copy, a fake boot, a fake guard, a fake date, optionally a
+    failing seal_evidence.py and a judge recorder. Nothing here touches the real rig."""
     rig = tmp_path / "rig"
     rig.mkdir()
-    boot = rig / "run-experiment.sh"
-    boot.write_text(FAKE_BOOT)
-    boot.chmod(0o755)
-    guard = rig / "sensor-guard.py"
-    guard.write_text(FAKE_GUARD)
-    guard.chmod(0o755)
-    (rig / "seal_evidence.py").write_text(SEAL.read_text())
-    (rig / "attribution-ladder.sh").write_text(LADDER.read_text())
-    (rig / "attribution-ladder.sh").chmod(0o755)
+    files = [("run-experiment.sh", FAKE_BOOT), ("sensor-guard.py", FAKE_GUARD),
+             ("attribution-ladder.sh", LADDER.read_text()),
+             ("seal_evidence.py", seal_text if seal_text is not None else SEAL.read_text())]
+    if judge_text is not None:
+        files.append(("attribution-row-judge.py", judge_text))
+    for name, text in files:
+        p = rig / name
+        p.write_text(text)
+        p.chmod(0o755)
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     (bin_ / "date").write_text(FAKE_DATE)
@@ -240,6 +262,14 @@ def test_ladder_seals_the_row_at_guest_end(tmp_path):
                ATTR_GOLDEN=str(tmp_path / "golden.qcow2"),
                ATTR_PYTHON=sys.executable,
                PRINT_ONLY="1")
+    return rig, runs, evidence, env
+
+
+def test_ladder_seals_the_row_at_guest_end(tmp_path):
+    if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
+        pytest.skip("passwordless sudo is not available to this user; the guard cannot be "
+                    "run as the ladder runs it")
+    rig, runs, evidence, env = stage_ladder(tmp_path)
     proc = subprocess.run(["bash", str(rig / "attribution-ladder.sh"), "1"],
                           env=env, capture_output=True, text=True, timeout=90)
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -250,7 +280,9 @@ def test_ladder_seals_the_row_at_guest_end(tmp_path):
     sealed = run_dir / "sealed"
     assert (sealed / "SHA256SUMS").exists(), "the ladder sealed no copy of the run"
     for rel in ("run.json", "kdc-live.log", "evidence/WINDOWS/ntbtlog.txt",
-                "hw-state/hold.txt", "intx-before.json", "guard.log", "row-1.log"):
+                "hw-state/hold.txt", "intx-before.json", "guard.log", "row-1.log",
+                "feed/feed.jsonl", "feed/feed-120000.png", "feed/frame-120000.png",
+                "snapshot-feed-120000.png"):
         assert (sealed / rel).exists(), "missing from the seal: %s" % rel
     assert "armed:" in (sealed / "guard.log").read_text()
     assert subprocess.run([sys.executable, str(SEAL), "--verify", str(run_dir)]).returncode == 0
@@ -261,3 +293,48 @@ def test_ladder_seals_the_row_at_guest_end(tmp_path):
     doc = json.loads(r.stdout)
     assert doc["outcome"] == "PASS", r.stdout
     assert "judged-sealed" in doc["flags"]
+
+
+JUDGE_RECORDER = """\
+#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_JUDGE_ARGV"], "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+print(json.dumps({"outcome": "UNJUDGED", "reason": "staged refusal"}))
+sys.exit(1)
+"""
+
+FAILING_SEAL = """\
+#!/usr/bin/env python3
+import sys
+print("refused: staged seal failure", file=sys.stderr)
+sys.exit(2)
+"""
+
+
+def test_ladder_marks_a_failed_seal_unsealed_and_row_outcome_gives_no_legacy(tmp_path):
+    if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
+        pytest.skip("passwordless sudo is not available to this user; the guard cannot be "
+                    "run as the ladder runs it")
+    argv_log = tmp_path / "judge-argv.txt"
+    rig, runs, evidence, env = stage_ladder(tmp_path, seal_text=FAILING_SEAL,
+                                            judge_text=JUDGE_RECORDER)
+    env["FAKE_JUDGE_ARGV"] = str(argv_log)
+    p1 = subprocess.run(["bash", str(rig / "attribution-ladder.sh"), "1"],
+                        env=env, capture_output=True, text=True, timeout=90)
+    assert p1.returncode == 0, p1.stdout + p1.stderr
+    assert "marked UNSEALED" in p1.stderr, p1.stderr
+    run_dirs = [p for p in runs.iterdir() if p.is_dir() and p.name.startswith("attr-r1-bare-")]
+    assert len(run_dirs) == 1
+    assert (run_dirs[0] / "UNSEALED").exists()
+    assert not (run_dirs[0] / "sealed").exists()
+
+    # A second invocation grades the existing unsealed run: the UNSEALED marker forbids the
+    # legacy exemption, so the judge is invoked without --legacy and refuses.
+    p2 = subprocess.run(["bash", str(rig / "attribution-ladder.sh"), "1"],
+                        env=env, capture_output=True, text=True, timeout=90)
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    assert argv_log.exists(), "the judge was never invoked on the existing run"
+    for line in argv_log.read_text().splitlines():
+        assert "--legacy" not in line, line
+    assert "re-running it" in p2.stdout, p2.stdout

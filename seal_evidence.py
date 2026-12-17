@@ -24,7 +24,12 @@ THE CENSUS: every file a boot's processes write into a run directory, with its w
     kd-hang.txt             the hung-KD command set (monq.py / the timeout path)
     feed-capture.log        feed-capture.py (redirect)
     feed-bind.log           feed-capture.py --bind-snapshot (redirect)
-    feed/ready              feed-capture.py
+    feed/ready              feed-capture.py --ready-file
+    feed/feed.jsonl         feed-capture.py, the frame ledger (append)
+    feed/feed-*.png         feed-capture.py, every photographed frame carrying signal
+    feed/frame-*.png        feed-capture.py, the same frame as the stream's own pixels
+    snapshot-feed-*.png     feed-capture.py --snapshot / --bind-snapshot (place_snapshot) at the
+                            run directory's top level
     hw-state/hold.txt       read-hw-state.py --out
     hw-state/hold.log       read-hw-state.py stdout/stderr redirect
     hw-state/close.txt      read-hw-state.py --out
@@ -54,8 +59,9 @@ THE CENSUS: every file a boot's processes write into a run directory, with its w
     row-N.guard.log         attribution-ladder.sh redirect of sensor-guard.py (sealed first, as
                             sealed/guard.log)
     row-N.log               attribution-ladder.sh redirect of run-experiment.sh
-    ce-run.sh's $S/<row>/:  progress.log, state.txt, state-evidence.txt, verdict.txt, judged.txt,
-                            smc-sram-before.json, smc-after.txt, replacing replaced.log, intx-*.json
+    ce-run.sh's $S/progress.log: the shared, row-spanning progress log
+    ce-run.sh's $S/<row>/:  state.txt, state-evidence.txt, verdict.txt, judged.txt,
+                            smc-sram-before.json, smc-after.txt, replaced.log, intx-*.json
                             - ce-run.sh's own row trail; the judged run it seals is work/runs/<row>
 
 The sealed manifest, `sealed/SHA256SUMS`, is a comment line `# sealed <UTC>` followed by
@@ -93,8 +99,8 @@ CENSUS = [
     "smc-after.bin", "smc-after.json", "smc-after.stdout.json", "smc-after.err",
     "evidence-list.txt", "channel-manifest.json",
 ]
-GLOBS = ["intx-*.json"]
-TREES = ["evidence"]
+GLOBS = ["intx-*.json", "snapshot-feed-*.png"]
+TREES = ["evidence", "feed"]
 
 
 class SealError(Exception):
@@ -109,7 +115,7 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def _copy(src, run_dir, sealed_dir, rel):
+def _copy(src, sealed_dir, rel):
     dst = os.path.join(sealed_dir, rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copy2(src, dst)
@@ -117,45 +123,66 @@ def _copy(src, run_dir, sealed_dir, rel):
 
 
 def seal(run_dir, guard_log=None, extras=(), when=None):
-    """Seal run_dir into run_dir/sealed/; returns the manifest path. Refuses an existing seal."""
+    """Seal run_dir into run_dir/sealed/; returns the manifest path. Refuses an existing seal.
+
+    The copy plan is built and validated before anything is written, and a failed copy removes
+    the sealed directory, so no partial seal is left behind to block a retry.
+    """
     run_dir = os.path.normpath(run_dir)
     if not os.path.isdir(run_dir):
         raise SealError("%s is not a run directory" % run_dir)
     sealed_dir = os.path.join(run_dir, SEALED)
     if os.path.exists(sealed_dir):
         raise SealError("refusing to re-seal: %s already exists" % sealed_dir)
+    plan = []
+    seen = set()
+    extra_names = set()
+
+    def propose(src, rel, name_clash=False):
+        if rel in seen:
+            if name_clash or rel in extra_names:
+                raise SealError("extra named %s collides with a sealed path" % rel)
+            return
+        seen.add(rel)
+        plan.append((src, rel))
+
+    if guard_log and os.path.exists(guard_log):
+        propose(guard_log, "guard.log")
     for extra in extras:
         if not os.path.exists(extra):
             raise SealError("extra file does not exist: %s" % extra)
-    os.makedirs(sealed_dir)
-    when = when or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    entries = []
-    if guard_log and os.path.exists(guard_log):
-        entries.append(_copy(guard_log, run_dir, sealed_dir, "guard.log"))
-    for extra in extras:
-        entries.append(_copy(extra, run_dir, sealed_dir, os.path.basename(extra)))
+        rel = os.path.basename(extra)
+        if rel == "guard.log":
+            raise SealError("extra named %s collides with the sealed guard log" % rel)
+        extra_names.add(rel)
+        propose(extra, rel, name_clash=True)
     for rel in CENSUS:
         src = os.path.join(run_dir, rel)
         if os.path.isfile(src):
-            entries.append(_copy(src, run_dir, sealed_dir, rel))
+            propose(src, rel)
     for pat in GLOBS:
         for src in sorted(__import__("glob").glob(os.path.join(run_dir, pat))):
-            rel = os.path.relpath(src, run_dir)
-            if os.path.isfile(src) and all(rel != e[0] for e in entries):
-                entries.append(_copy(src, run_dir, sealed_dir, rel))
+            if os.path.isfile(src):
+                propose(src, os.path.relpath(src, run_dir))
     for tree in TREES:
         src_tree = os.path.join(run_dir, tree)
         if os.path.isdir(src_tree):
             for dirpath, _, names in os.walk(src_tree):
                 for name in sorted(names):
                     src = os.path.join(dirpath, name)
-                    rel = os.path.relpath(src, run_dir)
-                    entries.append(_copy(src, run_dir, sealed_dir, rel))
-    manifest = os.path.join(sealed_dir, MANIFEST)
-    with open(manifest, "w") as f:
-        f.write("# sealed %s\n" % when)
-        for rel, digest in entries:
-            f.write("%s  %s\n" % (digest, rel))
+                    propose(src, os.path.relpath(src, run_dir))
+    when = when or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    os.makedirs(sealed_dir)
+    try:
+        entries = [_copy(src, sealed_dir, rel) for src, rel in plan]
+        manifest = os.path.join(sealed_dir, MANIFEST)
+        with open(manifest, "w") as f:
+            f.write("# sealed %s\n" % when)
+            for rel, digest in entries:
+                f.write("%s  %s\n" % (digest, rel))
+    except BaseException:
+        shutil.rmtree(sealed_dir, ignore_errors=True)
+        raise
     return manifest
 
 

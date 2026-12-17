@@ -41,9 +41,11 @@ in_window() {
 row_outcome() {
   local dir=$1 guard_log=$2
   # A sealed run is judged from its sealed copy; an unsealed recorded row only through the
-  # explicit legacy flag, which the verdict names (plan/0013#evidence-sealed-at-guest-end).
+  # explicit legacy flag, which the verdict names. A run the ladder marked UNSEALED after a
+  # failed seal is NOT a recorded row: it is refused by the judge, never read live
+  # (plan/0013#evidence-sealed-at-guest-end).
   local legacy=""
-  [ -d "$dir/sealed" ] || legacy="--legacy"
+  if [ ! -d "$dir/sealed" ] && [ ! -f "$dir/UNSEALED" ]; then legacy="--legacy"; fi
   "$PY" "$JUDGE" "$dir" --guard-log "$guard_log" $legacy 2>/dev/null | \
     "$PY" -c 'import json,sys
 try: print(json.load(sys.stdin).get("outcome","UNJUDGED"))
@@ -128,7 +130,8 @@ run_row() {
     [ -f "$guard_log" ] && seal_args+=(--guard-log "$guard_log")
     [ -f "$EVID/row-$row.log" ] && seal_args+=(--extra "$EVID/row-$row.log")
     if ! "$PY" "$RIG/seal_evidence.py" "${seal_args[@]}" >/dev/null; then
-      printf 'row %s: sealing the run failed; the judge will refuse the unsealed run\n' "$row" >&2
+      printf 'row %s: sealing the run failed; marked UNSEALED so the judge refuses it\n' "$row" >&2
+      touch "$run_dir/UNSEALED"
     fi
   fi
   printf 'row %s done (launcher exit %s)\n' "$row" "$code"
