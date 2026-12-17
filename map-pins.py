@@ -47,7 +47,9 @@ def pe_base(image_bytes):
     pe = struct.unpack_from("<I", image_bytes, 0x3C)[0]
     opt = pe + 24
     magic = struct.unpack_from("<H", image_bytes, opt)[0]
-    return struct.unpack_from("<Q" if magic == 0x20B else "<I", image_bytes, opt + 24)[0]
+    if magic == 0x20B:
+        return struct.unpack_from("<Q", image_bytes, opt + 24)[0]
+    return struct.unpack_from("<I", image_bytes, opt + 28)[0]
 
 
 def rva2off_file(image_bytes, va):
@@ -98,7 +100,6 @@ def map_rows(kind, map_path):
     if kind == "xpdm":
         if base is None:
             raise SystemExit("xpdm map header carries no base")
-        img = open(map_path)  # base comes from the map's own header
         rows = [(base + rva, name) for rva, name in rows]
     return rows
 

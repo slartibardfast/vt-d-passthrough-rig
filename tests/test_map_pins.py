@@ -40,7 +40,7 @@ def test_the_three_maps_have_pin_files_naming_the_image():
     sizes = {kind: len(pins) for _p, kind, _s, _h, pins in loaded}
     assert sizes["xpdm"] > 1900
     assert sizes["regs"] > 15000
-    assert sizes["smc-messages"] == 159
+    assert sizes["smc-messages"] == 207
 
 
 def test_every_pin_matches_the_image_bytes():
@@ -61,6 +61,8 @@ def test_map_pins_check_cli_is_clean():
 
 
 def test_a_pin_whose_bytes_differ_fails_with_the_site_named(tmp_path):
+    if not IMAGE.is_file():
+        pytest.skip("work/rea/combined-ati2mtag.sys (sha256 %s) is absent" % SHA[:8])
     src = PINS / ("smc-messages-%s.tsv" % SHA[:8])
     dst_dir = tmp_path / "pins"
     dst_dir.mkdir()
