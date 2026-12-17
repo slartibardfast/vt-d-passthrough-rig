@@ -1,0 +1,88 @@
+"""Map pins exported to tests (plan/0013#map-pins-exported-to-tests).
+
+map-pins.py turns a map row (image sha256, address, expected bytes, name) into a pin file under
+fixtures/map-pins/, and the generic check here loads every pin file and checks the bytes at each
+address in the image named by sha256 (skipping with a named reason if the image is absent). The
+three maps (xpdm-map, register-census, smc-message-map) have their pins under fixtures/map-pins/,
+so a map and its tests cannot drift: regenerating a map and its pins makes a moved site fail.
+"""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+RIG = Path(__file__).resolve().parent.parent
+TOOL = RIG / "map-pins.py"
+PINS = RIG / "fixtures" / "map-pins"
+IMAGE = RIG / "work" / "rea" / "combined-ati2mtag.sys"
+SHA = "f6f2e68668927610a116ebd912b633e57b7a24fb8894de48ac4324218804b666"
+
+spec = __import__("importlib.util").util.spec_from_file_location("map_pins", TOOL)
+mp = __import__("importlib.util").util.module_from_spec(spec)
+spec.loader.exec_module(mp)
+
+
+def test_the_three_maps_have_pin_files_naming_the_image():
+    files = {p.name: p for p in PINS.glob("*.tsv")}
+    for kind in ("xpdm", "regs", "smc-messages"):
+        name = "%s-%s.tsv" % (kind, SHA[:8])
+        assert name in files, "no pin file for %s: %s" % (kind, sorted(files))
+    loaded = mp.load_pins(str(PINS))
+    kinds = {entry[1] for entry in loaded}
+    assert {"xpdm", "regs", "smc-messages"} <= kinds
+    for path, kind, sha, hint, pins in loaded:
+        assert sha == SHA, (path, sha)
+        assert hint == "work/rea/combined-ati2mtag.sys", hint
+        assert pins, path
+    sizes = {kind: len(pins) for _p, kind, _s, _h, pins in loaded}
+    assert sizes["xpdm"] > 1900
+    assert sizes["regs"] > 15000
+    assert sizes["smc-messages"] == 159
+
+
+def test_every_pin_matches_the_image_bytes():
+    checked, skipped, problems = mp.verify_pins(str(PINS), str(RIG))
+    if skipped:
+        pytest.skip("; ".join(w for _p, _s, w in skipped))
+    assert not problems, problems[:5]
+    assert checked == sum(len(e[4]) for e in mp.load_pins(str(PINS)))
+
+
+def test_map_pins_check_cli_is_clean():
+    if not IMAGE.is_file():
+        pytest.skip("work/rea/combined-ati2mtag.sys (sha256 %s) is absent" % SHA[:8])
+    r = subprocess.run([sys.executable, str(TOOL), "check", "--pins-dir", str(PINS)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "0 problems" in r.stdout
+
+
+def test_a_pin_whose_bytes_differ_fails_with_the_site_named(tmp_path):
+    src = PINS / ("smc-messages-%s.tsv" % SHA[:8])
+    dst_dir = tmp_path / "pins"
+    dst_dir.mkdir()
+    dst = dst_dir / src.name
+    lines = src.read_text().splitlines()
+    header, rows = lines[:2], lines[2:]
+    assert rows
+    # corrupt one pinned site's expected bytes
+    p = rows[5].split("\t")
+    bad = bytearray.fromhex(p[3])
+    bad[0] ^= 0xFF
+    p[3] = bad.hex()
+    rows[5] = "\t".join(p)
+    dst.write_text("\n".join(header + rows) + "\n")
+
+    r = subprocess.run([sys.executable, str(TOOL), "check", "--pins-dir", str(dst_dir)],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout
+    addr = "0x%x" % int(p[1], 16)
+    assert addr in r.stdout, r.stdout
+    assert p[2] in r.stdout, r.stdout
+    assert "bytes differ" in r.stdout
+    checked, _skipped, problems = mp.verify_pins(str(dst_dir), str(RIG))
+    assert len(problems) == 1
+    assert problems[0][1] == int(p[1], 16) and problems[0][2] == p[2]
