@@ -9,6 +9,13 @@ table") has something checkable behind it.
 import os
 import struct
 
+import pytest
+
+ROM_SHA256 = "e185ed8722af6d47920ce35dab47d7ecf661141a2e6ec02ea9908bf8ea586440"
+pytestmark = pytest.mark.skipif(
+    not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "290x-vbios.rom")),
+    reason="the real VBIOS 290x-vbios.rom (sha256 %s) is absent; the run is not faked" % ROM_SHA256)
+
 RIG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ROM = os.path.join(RIG, "290x-vbios.rom")
 PP = 0xA582

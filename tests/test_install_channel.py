@@ -162,6 +162,9 @@ def error_mode_values(hive):
 
 
 def test_harderror_writes_the_documented_error_mode_and_reads_it_back(tmp_path):
+    if not BANKED_HIVE.exists():
+        pytest.skip("the banked SYSTEM hive work/evidence/system-hive-before-the-graft is absent; "
+                    "real hives are not committed")
     # The value Windows reads for the No Disk dialog is Control\Windows\ErrorMode.
     # The banked pre-graft hive carries ErrorMode=0 beside HardErrorMode=2, which is
     # the state that still raised the modal, so this starts from that real state.

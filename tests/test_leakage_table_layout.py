@@ -43,6 +43,10 @@ def test_the_patch_reads_its_table_at_the_pinned_offsets():
         assert pattern in body, name
 
 
+@pytest.mark.skipif(
+    not os.path.exists(VBios),
+    reason="the real VBIOS 290x-vbios.rom (sha256 %s) is absent; the run is not faked"
+           % "e185ed8722af6d47920ce35dab47d7ecf661141a2e6ec02ea9908bf8ea586440")
 def test_the_powerplay_table_is_a_v5_and_names_a_cac_leakage_table():
     """0x58 bytes is POWERPLAYTABLE5, whose +0x4E is usCACLeakageTableOffset, not a PowerTune
     pointer. The earlier note called that read a dead end; it was the wrong struct, not a wrong

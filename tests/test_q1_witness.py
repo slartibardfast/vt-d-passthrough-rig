@@ -11,6 +11,14 @@ TOOL = os.path.join(RIG, "q1-witness.py")
 JUDGE = os.path.join(RIG, "smc-load-verdict.py")
 UCODE = os.path.join(RIG, "work", "linux-reference", "hawaii_smc.bin")
 
+# The collector binds the card's own ucode (sha256 a281f69e608fe0492458164380729655
+# d86abd34280fe9d1cd35f07f7fb57236); real firmware is not committed.
+UCODE_SHA256 = "a281f69e608fe0492458164380729655d86abd34280fe9d1cd35f07f7fb57236"
+pytestmark = pytest.mark.skipif(
+    not os.path.exists(UCODE),
+    reason="the real ucode work/linux-reference/hawaii_smc.bin (sha256 %s) is absent; "
+           "real firmware is not committed" % UCODE_SHA256)
+
 
 def build(tmp_path, fw=True, flags=1, log="", pad=True):
     d = tmp_path / "run"

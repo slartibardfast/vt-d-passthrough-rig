@@ -10,6 +10,8 @@ RIG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 JUDGE = os.path.join(RIG, "smc-load-verdict.py")
 UCODE = os.path.join(RIG, "work", "linux-reference", "hawaii_smc.bin")
 
+UCODE_SHA256 = "a281f69e608fe0492458164380729655d86abd34280fe9d1cd35f07f7fb57236"
+
 
 def run(d):
     return subprocess.run([sys.executable, JUDGE, str(d)], capture_output=True, text=True)
@@ -22,6 +24,14 @@ EVIDENCE = {
     "emulation": {"ucode_sha256": "9eac7983d0a96d60a887b1da00874968e85191bdddea8d2da5dbae6e44990503",
                   "equal": True},
 }
+
+
+def ucode_bound(fn):
+    """The test binds the card's own ucode; name the hash, skip when it is absent."""
+    return pytest.mark.skipif(
+        not os.path.exists(UCODE),
+        reason="the real ucode work/linux-reference/hawaii_smc.bin (sha256 %s) is absent; "
+               "real firmware is not committed" % UCODE_SHA256)(fn)
 
 
 def make(d, fw=True, flags=1, sram=b"", census="", event=None, evidence="ok"):
@@ -41,30 +51,35 @@ def make(d, fw=True, flags=1, sram=b"", census="", event=None, evidence="ok"):
     return d
 
 
+@ucode_bound
 def test_pass(tmp_path):
     r = run(make(tmp_path / "r", sram="ucode"))
     assert r.returncode == 0, r.stdout
     assert "LOADED" in r.stdout
 
 
+@ucode_bound
 def test_not_from_firmware(tmp_path):
     r = run(make(tmp_path / "r", fw=False, sram="ucode"))
     assert r.returncode == 1
     assert "not running from firmware" in r.stdout
 
 
+@ucode_bound
 def test_interrupts_disabled(tmp_path):
     r = run(make(tmp_path / "r", flags=0, sram="ucode"))
     assert r.returncode == 1
     assert "interrupts-enabled bit is not set" in r.stdout
 
 
+@ucode_bound
 def test_smc_failure_assert_census(tmp_path):
     r = run(make(tmp_path / "r", sram="ucode", census="cislands_hwmgr.c[2660] No proper smc firmware"))
     assert r.returncode == 1
     assert "2660" in r.stdout
 
 
+@ucode_bound
 def test_debug_arm_event(tmp_path):
     r = run(make(tmp_path / "r", sram="ucode", event=False))
     assert r.returncode == 1
@@ -91,6 +106,7 @@ def test_existing_runs_grade_no(run_name):
     assert "not witnessed" in r.stdout or "no smc-witness" in r.stdout
 
 
+@ucode_bound
 def test_a_run_without_the_evidence_chain_is_not_loaded(tmp_path):
     """dc's ruling (2026-12-14): the SRAM snapshot is unattainable, so the load is
     carried by the evidence chain. A run that does not carry it is a No, named."""
@@ -99,6 +115,7 @@ def test_a_run_without_the_evidence_chain_is_not_loaded(tmp_path):
     assert "no smc-load-evidence.json" in r.stdout
 
 
+@ucode_bound
 def test_a_descriptor_that_does_not_name_the_ucode_is_not_loaded(tmp_path):
     ev = dict(EVIDENCE)
     ev["descriptor"] = dict(EVIDENCE["descriptor"], size=0x1000)
@@ -107,6 +124,7 @@ def test_a_descriptor_that_does_not_name_the_ucode_is_not_loaded(tmp_path):
     assert "descriptor" in r.stdout
 
 
+@ucode_bound
 def test_an_emulation_that_is_not_equal_is_not_loaded(tmp_path):
     ev = dict(EVIDENCE)
     ev["emulation"] = dict(EVIDENCE["emulation"], equal=False)

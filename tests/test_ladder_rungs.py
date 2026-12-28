@@ -20,6 +20,14 @@ import graft
 RIG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SECTIONS = {1: None, 2: ".ptstub", 3: ".lkstub", 4: ".lkstub"}
 
+# The rungs are built from the real stage-E candidate (sha256 8a77818ca9aeea19e6d5e
+# cebcde789211fcc6d54ee4966e265092bce7bd69a5); real driver images are not committed.
+BASE_SHA256 = "8a77818ca9aeea19e6d5ece6bcde789211fcc6d54ee4966e265092bce7bd69a5"
+pytestmark = pytest.mark.skipif(
+    not os.path.exists(compose_superset.BASE),
+    reason="the real candidate work/rea/stageE-ati2mtag.sys (sha256 %s) is absent; "
+           "real driver images are not committed" % BASE_SHA256)
+
 
 def section_names(image):
     _pe, nsec, opt, _so, _fa, _sa, _h, _si, _sections = graft._pe_layout(image)

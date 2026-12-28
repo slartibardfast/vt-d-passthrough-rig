@@ -9,6 +9,16 @@ through the firmware header (`DpmTable` = 0x3F000), which the driver already rea
 import os
 import struct
 
+import pytest
+
+# The ROM is a real input, never committed (ground rule): the tests bind the card's
+# own bytes, and a fixture would fake them. The skip names the hash so a successor
+# knows which bytes the run owed.
+ROM_SHA256 = "e185ed8722af6d47920ce35dab47d7ecf661141a2e6ec02ea9908bf8ea586440"
+pytestmark = pytest.mark.skipif(
+    not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "290x-vbios.rom")),
+    reason="the real VBIOS 290x-vbios.rom (sha256 %s) is absent; the run is not faked" % ROM_SHA256)
+
 RIG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ROM = os.path.join(RIG, "290x-vbios.rom")
 PP = 0xA582
@@ -64,6 +74,11 @@ def test_the_boot_state_is_the_low_clock():
     assert entries[idx[1]] == (104000, 130000)
 
 
+@pytest.mark.skipif(
+    not os.path.exists(os.path.join(RIG, "work", "linux-reference", "hawaii_smc.bin")),
+    reason="the real ucode work/linux-reference/hawaii_smc.bin (sha256 %s) is absent; "
+           "real firmware is not committed"
+           % "a281f69e608fe0492458164380729655d86abd34280fe9d1cd35f07f7fb57236")
 def test_the_ucode_declares_the_dpm_table_the_driver_programs():
     """The clock table is the input; the DpmTable is where the driver puts it, and the firmware header
     names that address (0x3F000)."""

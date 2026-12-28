@@ -57,6 +57,10 @@ def test_every_value_is_inside_the_assert_bound():
         assert v <= leakage_stub.BOUND
 
 
+@pytest.mark.skipif(
+    not os.path.exists(os.path.join(os.path.dirname(__file__), "..", "290x-vbios.rom")),
+    reason="the real VBIOS 290x-vbios.rom (sha256 %s) is absent; the run is not faked"
+           % "e185ed8722af6d47920ce35dab47d7ecf661141a2e6ec02ea9908bf8ea586440")
 def test_the_values_are_the_roms_cac_first_column():
     rom = open(os.path.join(os.path.dirname(__file__), "..", "290x-vbios.rom"), "rb").read()
     t = 0xA6B4
