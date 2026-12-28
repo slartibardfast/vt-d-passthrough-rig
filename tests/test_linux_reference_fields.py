@@ -39,6 +39,8 @@ def test_the_report_names_the_image_range_and_hash():
 
 
 def test_the_report_marks_the_missing_dpm_and_sclk_fields():
+    if not os.path.exists(UCODE):
+        pytest.skip("the ucode is not on this machine")
     if not os.path.exists(EVIDENCE):
         pytest.skip("the recorded evidence is not on this machine")
     r = run(EVIDENCE, "--fields")
@@ -48,6 +50,8 @@ def test_the_report_marks_the_missing_dpm_and_sclk_fields():
 
 
 def test_the_report_reads_the_smc_state_the_evidence_carries():
+    if not os.path.exists(UCODE):
+        pytest.skip("the ucode is not on this machine")
     if not os.path.exists(EVIDENCE):
         pytest.skip("the recorded evidence is not on this machine")
     r = run(EVIDENCE, "--fields")

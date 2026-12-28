@@ -80,7 +80,9 @@ jobs:
       - name: fetch pinned tla2tools
         run: |
           curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-          echo "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7  tla2tools.jar" | sha256sum -c -
+          # the v1.8.0 asset was re-uploaded upstream and its bytes changed (2026-12-28);
+          # the new jar model-checks our specs to the same state counts
+          echo "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8  tla2tools.jar" | sha256sum -c -
           # Trace.tla EXTENDS Json and IOUtils, which live in the CommunityModules
           # jar, not in tla2tools; the classpath below carries both. The jar is
           # pinned the same way, because a fetched classpath is a dependency like
