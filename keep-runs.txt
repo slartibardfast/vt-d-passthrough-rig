@@ -1,2 +1,5 @@
 # Runs whose raw form survives every release (call/0062); dc edits this list.
 runs/kd-cycle-03-20261213T184320Z
+# the only hang dump whose card-side state was read: the SMC running at 0x305d0, inside the
+# predecessor's ucode range (plan/0012, the SMC starter); the second emulation seed (dc, 2026-12-29)
+runs/ce-07-amdgpu-killed-xp-20261214T011026Z
