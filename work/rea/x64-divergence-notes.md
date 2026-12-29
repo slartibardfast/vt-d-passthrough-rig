@@ -38,3 +38,10 @@ concept.
 What is NOT the plan: cloning the PECI query, copying `< 0x14`, or moving `atikmdag` bytes because
 they sit next to a string we recognise. Every row's last column states the XP form; the deltas cut
 from this table must hold to it.
+
+## Correction (2026-12-29)
+
+The XP driver does have the PECI query: `PECI_SetupInitInfo` at `0xd9d84` asks for the family, the
+ASIC id and the revision, as Win7's does. `chip_family` at `hwmgr+8` in the text above is the
+revision, `0x28` on this card, and the `[0x14, 0x28)` guards select Bonaire's firmware. The device
+table's `0x78` is the family and lands at `hwmgr+0`. See `smc-load-delta-notes.md`, last section.

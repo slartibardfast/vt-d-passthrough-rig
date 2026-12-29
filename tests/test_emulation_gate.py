@@ -8,6 +8,7 @@ alike:
 
   - the family guard executes to its reject on a tag below the low bound;
   - the same guard's accept path reaches the pre-check call with the image table;
+  - each firmware image reaches only the chip it was built for (call/0064);
   - `CIslands_UploadSMCFirmware` copies exactly the source region its descriptor names.
 
 The seeded fault is an invalid opcode at the guard's entry, which is what a slipped patch
@@ -23,7 +24,7 @@ import pytest
 RIG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 GATE = os.path.join(RIG, "emulation-gate.py")
 BASE = os.path.join(RIG, "work", "rea", "stageE-ati2mtag.sys")
-CANDIDATE = os.path.join(RIG, "work", "candidates", "smc-load.sys")
+CANDIDATE = os.path.join(RIG, "work", "candidates", "smc-routing.sys")
 GUARD_ENTRY_FILE = 0xFEEB4        # push rbx
 
 
@@ -40,11 +41,16 @@ def test_the_gate_passes_the_unpatched_base():
     assert "guard-reject" in r.stdout and "smc-copy" in r.stdout
 
 
-def test_the_gate_passes_the_smc_load_candidate():
+def test_the_gate_passes_the_smc_routing_candidate():
     if not os.path.exists(CANDIDATE):
         pytest.skip("the candidate is not built on this machine")
     r = run(CANDIDATE)
     assert r.returncode == 0, r.stdout + r.stderr
+    assert "chip-routing" in r.stdout
+
+
+def failed_checks(stdout):
+    return [line.split()[1] for line in stdout.splitlines() if line.startswith("FAILED")]
 
 
 def test_the_gate_refuses_a_seeded_faulty_candidate(tmp_path):
@@ -166,14 +172,18 @@ def test_the_gate_refuses_a_section_table_outside_the_headers(tmp_path):
     assert "pe-headers" in r.stdout
 
 
-@pytest.mark.parametrize("name", ["ladder-r1", "ladder-r2", "ladder-r3", "superset"])
-def test_the_gate_passes_every_ladder_rung(name):
-    path = os.path.join(RIG, "work", "candidates", "%s.sys" % name)
+@pytest.mark.parametrize("path", [
+    "candidates/smc-load", "candidates/ladder-r1", "candidates/ladder-r2",
+    "candidates/ladder-r3", "candidates/superset", "rea/combined-ati2mtag"])
+def test_the_gate_refuses_the_superseded_0x79_routing(path):
+    """call/0064: these carry the 0x79 bound. Chip routing is the only check each fails; the
+    ladder is rebuilt on the smc-routing delta before it boots again."""
+    path = os.path.join(RIG, "work", "%s.sys" % path)
     if not os.path.exists(path):
-        pytest.skip("the candidate is not built on this machine")
+        pytest.skip("the candidate is not on this machine")
     r = run(path)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert "pe-headers" in r.stdout
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert failed_checks(r.stdout) == ["chip-routing"], r.stdout
 
 
 def test_arm_staging_gates_each_candidate_before_the_image_is_copied():

@@ -48,7 +48,7 @@ The accept path's `lea rdx, [rip+…]` names the descriptor at **`0x34BF10`** (`
 | load address | **`0x20000`** (SMC SRAM) |
 | size | **`0x1FDEC`** |
 | source pointer | **`0x32C120`** |
-| script (at `+0x50`) | `{0x70, 0x04400000}`, `{0x71, 0x80C01803}`, `{0x72, 0x00004004}`, `{0x73, 0x00000100}` |
+| script (at `+0x40`; corrected 2026-12-29: the first pair sits at +0x40 and the pairs run to +0x160, 36 of them, pinned by `tests/test_slot_container.py`) | `{0x70, 0x04400000}`, `{0x71, 0x80C01803}`, `{0x72, 0x00004004}`, `{0x73, 0x00000100}` |
 
 **The source buffer is empty in the file**: at `0x32C120` the first 21 bytes are zero and only a
 short six-byte run (`0B 10 03 00 00 01`) is nonzero before the zeros resume. So the descriptor is
@@ -425,3 +425,29 @@ Two further facts, both measured:
 So Q1's "SRAM hash-equal" clause is unattainable as written. That is a bar question for dc, not a
 research question - and the possible instrument that avoids it, halting the SMC at the clear before
 it fetches, would itself alter the boot it is measuring.
+
+## The routing value is the ASIC revision, and the 0x79 bound was wrong (2026-12-29)
+
+`hwmgr+8` is not the family. The XP driver's own `PECI_SetupInitInfo` (`0xd9d84`) asks three
+questions: selector `0x27` family into InitInfo+0, selector 1 ASIC id into +4, selector 4 revision
+into +8 ("Could not get ASIC Revision."). `PHM_Initialize` copies them to `hwmgr+0`, `+4`, `+8`
+(`0xcff54`..`0xcff76`). The kd-cycle-03 hang dump holds `{0x78, 0x67B0, 0x28}`, and amdgpu reports
+the same board as family 120, external revision 40.
+
+The driver tests that field as `[0x14,0x28)`, `[0x28,0x3C)` and above, choosing a different table
+for each (for example `0xf1564`, `0xe9ea8`, `0x1063b8`). The first range is Bonaire's and the second
+Hawaii's. So the stock guards were right for what they guard:
+
+- The stock SMC image carries version `0x0B1003`. Linux's Bonaire images are `0x0Bxxxx` and its
+  Hawaii images `0x0Fxxxx`. The driver ships no Hawaii SMC image.
+- The second guard, `0x10f8b4`, is `TF_PhwCIslands_UploadMCFirmware`. Its payload at VA `0x34c070`
+  contains `bonaire_mc.bin`'s bytes. With the `0x79` bound, Hawaii reaches that upload whenever
+  `MC_SEQ_SUP_CNTL` bit 0 is clear, and the reset evidence has read that register as zero.
+
+`manifest-smc-routing.json` (candidate `80692cd9...`) sets both guards to `[0x28,0x3C)`, fills
+Hawaii's image, and turns the MC task's not-running branch into the task's own assert path.
+
+Corrections to the passes above: "our family tag `0x78`" is `hwmgr+0`; the guards never saw it.
+The boots that ran with `0x79` passed because the real value, `0x28`, is also below `0x79`.
+The Win7 container at VA `0xd7f280` is Iceland's (version `0x100800`, the size of Linux's
+`topaz` image). Win7's Hawaii container is at VA `0xdb2a90`, version `0x0F0F00`.

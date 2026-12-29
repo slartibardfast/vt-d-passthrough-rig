@@ -21,6 +21,10 @@ is deliberately not Q1's judge - whether the image IS the ucode belongs to
                  image table in RDX (0xA32 in the argument);
   smc-copy       `CIslands_UploadSMCFirmware` writes exactly the source region its own
                  descriptor names, dword for dword, and returns 1.
+  chip-routing   the SMC upload guard admits exactly the revisions of the chip whose image the
+                 candidate carries, and the MC task never reaches its upload for a chip other than
+                 Bonaire, whose microcode is the only one built in (call/0064). hwmgr+8 is the
+                 ASIC revision: [0x14,0x28) Bonaire, [0x28,0x3C) Hawaii.
   powertune-select
                  when the powertune select is patched (the site starts with the far jmp), the
                  select runs for the card's DID 0x67B0 through the after-select block without
@@ -39,9 +43,15 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emulate
+import slot_container
 
 GUARD_ENTRY_FILE = 0xFEEB4       # push rbx
 GUARD_PRECHECK_CALL_FILE = 0xFEECE
+MC_LOW_BOUND_FILE = 0xFEEBD      # the MC guard's low bound immediate
+MC_UPLOAD_CALL = 0x10F91D        # the MC microcode writer's call
+SMC_GUARD, SMC_CALL, SMC_FAIL = 0x10B105, 0x10B122, 0x10B12E
+REVISIONS = {"bonaire": range(0x14, 0x28), "hawaii": range(0x28, 0x3C)}
+REVISION_PROBES = (0x13, 0x14, 0x27, 0x28, 0x3B, 0x3C, 0x50, 0x78)
 IMAGE_BASE_ARG = 0xA32
 DESCRIPTOR_FILE = 0x339D10       # count, ?, load address, size, source; VA 0x34BF10
 SOURCE_REGION_FILE = 0x319F20    # where the descriptor's source pointer lands
@@ -112,16 +122,52 @@ def check_guard_reject(image):
         raise Refused("the guard returned %#x on a below-bound tag, expected 2" % r["regs"]["RAX"])
 
 
+def smc_image(image):
+    size = struct.unpack_from("<I", image, DESCRIPTOR_FILE + 0xC)[0]
+    return image[SOURCE_REGION_FILE:SOURCE_REGION_FILE + size]
+
+
 def check_guard_accept(image):
     h = emulate.Harness(image)
     h.bind_imports()
     call = h.va_of_file(GUARD_PRECHECK_CALL_FILE)
-    r = h.call_function(h.va_of_file(GUARD_ENTRY_FILE), rcx=_hwmgr(h, 0x20), stop_at=(call,))
+    # Bonaire's 0x20 on an unrouted image; Hawaii's 0x28 once the low bound has moved.
+    tag = max(0x20, image[MC_LOW_BOUND_FILE])
+    r = h.call_function(h.va_of_file(GUARD_ENTRY_FILE), rcx=_hwmgr(h, tag), stop_at=(call,))
     if r["reason"] != "stopped_at":
         raise Refused("the accept path did not reach the pre-check call")
     if r["regs"]["RDX"] != IMAGE_BASE_ARG:
         raise Refused("the pre-check argument is %#x, expected %#x"
                       % (r["regs"]["RDX"], IMAGE_BASE_ARG))
+
+
+def check_chip_routing(image):
+    import unicorn.x86_const as xc
+    chip = slot_container.chip_of(smc_image(image))
+    if chip not in REVISIONS:
+        raise Refused("the SMC image names no chip this driver routes (%s)" % chip)
+    for rev in REVISION_PROBES:
+        h = emulate.Harness(image)
+        h.bind_imports()
+        a = _hwmgr(h, rev)
+        h.uc.reg_write(xc.UC_X86_REG_RBX, a)
+        h.uc.reg_write(xc.UC_X86_REG_RDI, a)
+        r = h.call_function(SMC_GUARD, stop_at=(SMC_CALL, SMC_FAIL))
+        if r["reason"] != "stopped_at":
+            raise Refused("the SMC upload guard did not decide on revision %#x" % rev)
+        admitted = h.uc.reg_read(xc.UC_X86_REG_RIP) == SMC_CALL
+        if admitted != (rev in REVISIONS[chip]):
+            raise Refused("the SMC guard %s revision %#x while the image is %s's"
+                          % ("admits" if admitted else "rejects", rev, chip))
+        if rev in REVISIONS["bonaire"]:
+            continue
+        h = emulate.Harness(image)
+        h.bind_imports()
+        h.stub_function(READ_ACCESSOR, lambda regs: 0)       # the controller is not running
+        r = h.call_function(h.va_of_file(GUARD_ENTRY_FILE), rcx=_hwmgr(h, rev),
+                            stop_at=(MC_UPLOAD_CALL,))
+        if r["reason"] == "stopped_at":
+            raise Refused("the MC task would write Bonaire's microcode to revision %#x" % rev)
 
 
 def check_smc_copy(image):
@@ -195,6 +241,7 @@ CHECKS = (
     ("powertune-select", check_powertune_select),
     ("guard-reject", check_guard_reject),
     ("guard-accept", check_guard_accept),
+    ("chip-routing", check_chip_routing),
     ("smc-copy", check_smc_copy),
 )
 

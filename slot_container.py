@@ -21,14 +21,28 @@ One shape, measured on both sides:
 
 Measured: the base slot at file 0x339D10 (VA 0x34BF10) in stageE and in the
 C-E combined candidate, and the donor's at file 0xd16080 (VA 0xd7f280) in the
-Win7 x64 driver. The uploader reads count, load, size and source from it:
+Win7 x64 driver. That donor is Iceland's image, not Hawaii's (corrected 2026-12-29 by its
+version word); Win7's Hawaii container is at VA 0xdb2a90, version 0x0F0F00. The uploader reads count, load, size and source from it:
 emulation-gate's copy check pins size at +0xC and source at +0x10 and runs the
 real uploader on both. The script's offset corrects the notes' second pass,
 which placed it at +0x50; the first pair sits at +0x40.
 """
 import struct
 
+# The ucode's own version word: big-endian at payload +0x14, chip in bits 16..23. Linux's image
+# headers carry the same number (bonaire 0x0B2300, hawaii 0x0F1500, topaz (Iceland) 0x101000).
+CHIPS = {0x0B: "bonaire", 0x0F: "hawaii", 0x10: "iceland"}
+
 HEAD = 0x40  # the head's extent; the script (ours) or the payload (the donor) follows
+
+
+def version_of(payload):
+    return struct.unpack_from(">I", payload, 0x14)[0]
+
+
+def chip_of(payload):
+    """The chip an SMC payload was built for, or None when its version names none we know."""
+    return CHIPS.get((version_of(payload) >> 16) & 0xFF)
 
 
 def parse(image, off, extent):

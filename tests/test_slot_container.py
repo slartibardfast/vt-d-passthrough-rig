@@ -139,3 +139,25 @@ def test_repacked_donor_payload_carries_the_recorded_diff(win7, hawaii):
     first = next(i for i in range(min(len(donor_payload), len(ucode)))
                  if donor_payload[i] != ucode[i])
     assert first == 0x15
+
+
+@pytest.mark.parametrize("va, size, version, chip", [
+    (0xD7F280, 0x139A0, 0x100800, "iceland"),
+    (0xD92C60, 0x1FDEC, 0x0B1900, "bonaire"),
+    (0xDB2A90, 0x1FDEC, 0x0F0F00, "hawaii"),
+])
+def test_win7_carries_one_container_per_chip(win7, va, size, version, chip):
+    """Correction (2026-12-29): the container first repacked as "the donor" is Iceland's.
+    Win7's Hawaii image is the third one."""
+    o = off_of(sections(win7), va)
+    c = slot_container.parse(win7, o, 0x40)
+    assert (c["load"], c["size"], c["source"]) == (0x20000, size, va + 0x40)
+    payload = win7[o + 0x40:o + 0x40 + size]
+    assert slot_container.version_of(payload) == version
+    assert slot_container.chip_of(payload) == chip
+
+
+def test_the_linux_and_stock_images_name_their_chips(base, hawaii):
+    assert slot_container.chip_of(hawaii[0x100:]) == "hawaii"
+    assert slot_container.version_of(base[0x319F20:0x319F20 + 0x1FDEC]) == 0x0B1003
+    assert slot_container.chip_of(bytes(0x40)) is None

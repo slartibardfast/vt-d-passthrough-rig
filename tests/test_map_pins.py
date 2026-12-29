@@ -19,6 +19,9 @@ TOOL = RIG / "map-pins.py"
 PINS = RIG / "fixtures" / "map-pins"
 IMAGE = RIG / "work" / "rea" / "combined-ati2mtag.sys"
 SHA = "f6f2e68668927610a116ebd912b633e57b7a24fb8894de48ac4324218804b666"
+IMAGES = {SHA: "work/rea/combined-ati2mtag.sys",
+          "80692cd984c6a90afe89e7f2330bb57d1136ff03ce3e5091de8da034dd17c54d":
+          "work/candidates/smc-routing.sys"}
 
 spec = __import__("importlib.util").util.spec_from_file_location("map_pins", TOOL)
 mp = __import__("importlib.util").util.module_from_spec(spec)
@@ -27,20 +30,19 @@ spec.loader.exec_module(mp)
 
 def test_the_three_maps_have_pin_files_naming_the_image():
     files = {p.name: p for p in PINS.glob("*.tsv")}
-    for kind in ("xpdm", "regs", "smc-messages"):
-        name = "%s-%s.tsv" % (kind, SHA[:8])
-        assert name in files, "no pin file for %s: %s" % (kind, sorted(files))
+    for sha in IMAGES:
+        for kind in ("xpdm", "regs", "smc-messages"):
+            name = "%s-%s.tsv" % (kind, sha[:8])
+            assert name in files, "no pin file for %s: %s" % (kind, sorted(files))
     loaded = mp.load_pins(str(PINS))
-    kinds = {entry[1] for entry in loaded}
-    assert {"xpdm", "regs", "smc-messages"} <= kinds
-    for path, kind, sha, hint, pins in loaded:
-        assert sha == SHA, (path, sha)
-        assert hint == "work/rea/combined-ati2mtag.sys", hint
+    for path, _kind, sha, hint, pins in loaded:
+        assert hint == IMAGES.get(sha), (path, sha, hint)
         assert pins, path
-    sizes = {kind: len(pins) for _p, kind, _s, _h, pins in loaded}
-    assert sizes["xpdm"] > 1900
-    assert sizes["regs"] > 15000
-    assert sizes["smc-messages"] == 207
+    for image in IMAGES:
+        sizes = {kind: len(pins) for _p, kind, sha, _h, pins in loaded if sha == image}
+        assert sizes["xpdm"] > 1900
+        assert sizes["regs"] > 15000
+        assert sizes["smc-messages"] == 207
 
 
 def test_every_pin_matches_the_image_bytes():
