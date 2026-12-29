@@ -1,0 +1,21 @@
+name	offset	mask	expected	kind	source
+GB_ADDR_CONFIG	0x98F8	0xFFFFFFFF	0x10000000	landing	plan/0004 A.4, fixed column (unchanged)
+HDP_ADDR_CONFIG	0x2F48	0x73773777	0x12010001	landing	plan/0004 A.4 and A.5, fixed column; radeon's golden mask
+CC_RB_BACKEND_DISABLE	0x98F4	0xFFFFFFFF	0x00000001	landing	plan/0004 A.4, fixed column
+CC_GC_SHADER_ARRAY_CONFIG	0x89BC	0xFFFFFFFF	0xF8000005	landing	plan/0004 A.4, fixed column (290X)
+MC_ARB_RAMCFG	0x2760	0xFFFFFFFF	0x0000725A	landing	plan/0004 A.4, fixed column
+CONFIG_MEMSIZE	0x5428	0xFFFFFFFF	0x00001000	landing	plan/0004 A.4, 4096 MB
+PEER_C428	0xC428	0xFFFFFFFF	0x0000002C	landing	plan/0004 A.4 calls this RLC_MAX_PG_CU; radeon/cikd.h has no name for it
+RLC_MAX_PG_CU	0xC450	0x000000FF	0x0000002C	recorded	radeon/cikd.h:1448; the peer's notes give no value at this offset
+PA_SC_RASTER_CONFIG	0x28350	0xFFFFFFFF	0x3A000012	recorded	context state, per shader engine: an idle read is a leftover (plan/0004 A.4 note 1)
+PA_SC_RASTER_CONFIG_1	0x28354	0xFFFFFFFF	0x0000002E	recorded	context state (plan/0004 A.4 note 1)
+PA_SC_MODE_CNTL_1	0x28A4C	0xFFFFFFFF	0x00000000	recorded	context state (plan/0004 A.4 note 2)
+TCP_CHAN_STEER_LO	0xAC0C	0xFFFFFFFF	0x3120B9A8	golden	plan/0004 A.7
+TCP_CHAN_STEER_HI	0xAC10	0xFFFFFFFF	0x7564FDEC	golden	plan/0004 A.7
+GOLDEN_AC14	0xAC14	0x000003FF	0x0000000F	golden	plan/0004 A.7
+GOLDEN_AC08	0xAC08	0x20000000	0x00000000	golden	plan/0004 A.7
+GOLDEN_AE00	0xAE00	0x00100000	0x00000000	golden	plan/0004 A.7
+CB_HW_CONTROL	0x9A10	0x00040000	0x00000000	golden	plan/0004 A.7, one extra bit
+GOLDEN_2120	0x2120	0x0000007F	0x0000001B	golden	plan/0004 A.7
+GMCON_MISC	0x350C	0x00010000	0x00000000	golden	plan/0004 A.7
+SQ_CONFIG	0x8C00	0x000000FF	0x00000000	golden	plan/0004 A.7 (which calls it PA_SC_FIFO_SIZE); radeon/cikd.h:1161

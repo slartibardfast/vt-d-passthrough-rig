@@ -1,0 +1,21 @@
+{
+ "description": "The Hawaii powertune select, on evv-reader.",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0x119d4f",
+   "bytes": "e9ac987600",
+   "note": "PhwCIslands_InitializePowerTuneDefaults: the DID select -> .ptstub"
+  },
+  {
+   "op": "add-section",
+   "name": ".ptstub",
+   "donor": "donor-ptstub-hawaii.bin",
+   "donor_at": 0,
+   "size": 292
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}

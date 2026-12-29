@@ -238,3 +238,32 @@ def test_a_decode_disabled_bar_is_a_refusal_not_a_traceback(monkeypatch):
 
     monkeypatch.setattr(g, "open_bar", refuse)
     assert g.main(["sensor-guard.py", "--print-only"]) == 2
+
+
+def test_the_armed_line_survives_the_ladders_sigterm(tmp_path):
+    """The ladder ends the guard with SIGTERM and the log is a file, so an unflushed line is lost.
+    Measured 2026-12-29: hawaii-mc row 1 was guarded for its whole hold and logged no `armed:`."""
+    import signal
+    import subprocess
+    import sys
+    import time
+    rig = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    script = tmp_path / "drive.py"
+    script.write_text(
+        "import importlib.util, sys\n"
+        "sys.path.insert(0, %r)\n"
+        "s = importlib.util.spec_from_file_location('g', %r)\n"
+        "g = importlib.util.module_from_spec(s); s.loader.exec_module(g)\n"
+        "g.open_bar = lambda *a: object()\n"
+        "g.read_sample = lambda bar: {'temperature_mc': 40000, 'fan_duty_pct': 30,\n"
+        "                             'power_w': 0, 'power_limit_raw': 0}\n"
+        "sys.exit(g.main(['guard', '--print-only', '--interval', '0.1']))\n"
+        % (rig, os.path.join(rig, "sensor-guard.py")))
+    log = tmp_path / "guard.log"
+    with open(log, "w") as f:
+        p = subprocess.Popen([sys.executable, str(script)], stdout=f, stderr=subprocess.STDOUT)
+        time.sleep(2)
+        assert p.poll() is None, log.read_text()
+        p.send_signal(signal.SIGTERM)
+        p.wait(5)
+    assert log.read_text().startswith("armed:")

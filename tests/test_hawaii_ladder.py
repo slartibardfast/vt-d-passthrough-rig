@@ -1,0 +1,82 @@
+"""The superset rebuilt on the reworked candidates (plan/0012#the-superset-candidate)."""
+import json
+import os
+import struct
+import sys
+
+import pytest
+
+RIG = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, RIG)
+import compose_hawaii_ladder as ladder
+import emulate
+import graft
+
+PT_ENTRY, PT_AFTER, PT_AFTER_END = 0x119D3C, 0x119DE3, 0x119E13
+TH_ENTRY, TH_STOP = 0xF840C, 0xF8509
+PRINTER = 0xDA694
+S = emulate.SCRATCH_BASE
+
+pytestmark = pytest.mark.skipif(not os.path.exists(ladder.BASE),
+                                reason="evv-reader.sys is not built on this machine")
+
+
+@pytest.fixture(scope="module")
+def rungs():
+    return {name: (manifest, expect, out) for name, manifest, expect, out, _d in ladder.build()}
+
+
+@pytest.fixture(scope="module")
+def superset(rungs):
+    return rungs["hawaii-superset"][2]
+
+
+def harness(image):
+    h = emulate.Harness(image)
+    h.bind_imports()
+    calls = []
+    h.stub_function(PRINTER, lambda uc: calls.append(1) or 0)
+    h.write_bytes(S, bytes(0x1000))
+    h.write_bytes(S + 0x40, struct.pack("<QQ", S + 0x800, S + 0x1000))
+    return h, calls
+
+
+@pytest.mark.parametrize("name", [r[0] for r in ladder.RUNGS])
+def test_each_rung_rederives_to_its_committed_record(rungs, name):
+    manifest, expect, _out = rungs[name]
+    g = os.path.join(RIG, "fixtures", "graft")
+    assert json.load(open(os.path.join(g, "manifest-%s.json" % name))) == manifest
+    assert json.load(open(os.path.join(g, "manifest-%s.expect.json" % name))) == expect
+
+
+def test_the_new_section_follows_the_mc_data(superset):
+    names = [s[0] for s in graft._pe_layout(superset)[8]]
+    assert names[-2:] == [".mchwi", ".ptstub"] and ".lkstub" not in names
+
+
+def test_the_evv_reader_survives_the_later_rungs(superset):
+    body = open(ladder.BASE, "rb").read()[0xF8203:0xF82BF]
+    assert superset[0xF8203:0xF82BF] == body
+
+
+@pytest.mark.parametrize("did", [0x67B0, 0x67B1, 0x67B9, 0x67BE])
+def test_the_powertune_select_stores_hawaiis_table_and_runs_on(superset, did):
+    h, calls = harness(superset)
+    h.write_bytes(S + 4, struct.pack("<I", did))
+    h.write_bytes(S + 0x1F0, struct.pack("<II", 0xFFFFFFFF, 0xFFFFFFFF))
+    r = h.call_function(h.va_of_file(PT_ENTRY), rcx=S, stop_at=(h.va_of_file(PT_AFTER_END),))
+    assert r["reason"] == "stopped_at" and calls == []
+    table = struct.unpack("<Q", h.uc.mem_read(S + 0x1000 + 0x15C8, 8))[0]
+    assert table != 0
+
+
+def test_the_vddci_compares_do_not_reach_the_printer(superset):
+    h, calls = harness(superset)
+    h.stub_function(0xD52B0, lambda uc: 0)
+    h.stub_function(0x1084D4, lambda uc: S + 0x3000)
+    h.stub_function(0xE7A10, lambda uc: 1)
+    h.write_bytes(S + 0x70, struct.pack("<Q", S + 0x4000))
+    h.write_bytes(S + 0x4000, struct.pack("<III", 1, 0x1234, 0x567))
+    r = h.call_function(h.va_of_file(TH_ENTRY), rcx=S, rdx=0, r8=S + 0x5000,
+                        stop_at=(h.va_of_file(TH_STOP),))
+    assert r["reason"] == "stopped_at" and calls == []

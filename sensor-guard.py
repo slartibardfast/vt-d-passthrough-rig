@@ -201,6 +201,8 @@ def act(action, print_only, act=None):
 
 
 def main(argv):
+    # The log is a file and the ladder ends this process with SIGTERM: an unflushed line is lost.
+    sys.stdout.reconfigure(line_buffering=True)
     ap = argparse.ArgumentParser()
     ap.add_argument("--print-only", action="store_true")
     ap.add_argument("--interval", type=float, default=1.0)

@@ -1,0 +1,20 @@
+{
+ "delta_id": "hawaii-superset",
+ "base_size": 8559104,
+ "base_sha256": "477d05c91376d8e5efaa1c49972ad20c9c913d5936b7fdd68619676e8ad95bd8",
+ "output_size": 8559104,
+ "output_sha256": "db81be4ffbf874398b5bfcfbadb1651cb9dfef27efc84a339d36f14e911cc079",
+ "deployable": true,
+ "changed_ranges": [
+  [
+   "0xf8497",
+   "0xf8498"
+  ],
+  [
+   "0xf84d9",
+   "0xf84da"
+  ]
+ ],
+ "changed_bytes": 2,
+ "donors": {}
+}

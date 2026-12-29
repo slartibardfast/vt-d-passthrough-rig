@@ -1,0 +1,20 @@
+{
+ "description": "The vddci dependency compares not carried, on hawaii-powertune.",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0xF8497",
+   "bytes": "eb",
+   "note": "a single-entry vddci table need not equal the VBIOS boot level"
+  },
+  {
+   "op": "patch",
+   "at": "0xF84D9",
+   "bytes": "eb",
+   "note": "a single-entry vddci table need not equal the VBIOS boot level"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}

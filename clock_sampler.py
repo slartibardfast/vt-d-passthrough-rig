@@ -16,13 +16,15 @@ pair's index register. The register-access census (work/rea/smc-pair-sites.tsv) 
 driver access sites on pair 0 (0x200/0x204), so pair 0 is refused; pair 1 (0x208/0x20C) is
 the default and pairs 2 and 3 are selectable.
 
-The card read (live sampling while the guest runs) stops for dc's word; the offline path
-decodes supplied profile words and the sampling core runs against smc_model.SMCModel. Pair 2
+The card read runs only with --live, while a guest holds the card (dc's standing authorization,
+2026-12-29). It refuses when the SMC clock is off, because an indirect read is then not guaranteed
+to fetch anything. The offline path decodes supplied profile words and the sampling core runs
+against smc_model.SMCModel. Pair 2
 (0x210/0x214) is the sensor-guard's live pair, so the live wiring keeps to pair 1 (the default)
 or another free pair, never two readers on one pair.
 
 Usage: clock_sampler.py --out FILE --words 0x30210[,0x10000...] [--pair N]
-       clock_sampler.py --out FILE --pair N --samples N --interval SECONDS   (gated live)
+       clock_sampler.py --out FILE --live --pair N --samples N --interval SECONDS
 """
 import argparse
 import datetime
@@ -32,6 +34,7 @@ import sys
 import time
 
 PROFILE_INDEX = 0xC0200014
+SYSCON_CLOCK_CNTL_0 = 0x80000004      # cikd.h SMC_SYSCON_CLOCK_CNTL_0; CK_DISABLE is bit 0
 CURRENT_STATE_MASK = 0xF0
 CURRENT_STATE_SHIFT = 4
 CURR_MCLK_INDEX_MASK = 0xF00
@@ -161,13 +164,35 @@ def parse_series(path):
     return rows
 
 
-def main(argv=None):
+class LiveBus:
+    """The card's BAR5 behind the sampler's bus interface: index writes and data reads only."""
+
+    def __init__(self, bar, pair):
+        self.bar = bar
+        self.index_reg, self.data_reg = pair_offsets(pair)
+
+    def write(self, offset, value, _size):
+        if offset != self.index_reg:
+            raise PairRefused("a write to 0x%x is not this pair's index register" % offset)
+        self.bar.wr(offset, value)
+
+    def read(self, offset, _size):
+        return self.bar.rd(offset)
+
+    def clock_on(self):
+        self.write(self.index_reg, SYSCON_CLOCK_CNTL_0, 4)
+        word = self.read(self.data_reg, 4)
+        return word != 0xFFFFFFFF and not word & 1
+
+
+def main(argv=None, open_bar=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, help="evidence file to create (must not exist)")
     ap.add_argument("--pair", type=lambda s: int(s, 0), default=1,
                     help="BAR5 SMC pair 1, 2 or 3 (pair 0 is the driver's and is refused)")
     ap.add_argument("--words", default=None,
                     help="offline: comma-separated profile-index words to decode into the series")
+    ap.add_argument("--live", action="store_true", help="read the card while a guest holds it")
     ap.add_argument("--samples", type=int, default=1, help="live: number of samples (gated)")
     ap.add_argument("--interval", type=float, default=1.0, help="live: seconds between samples")
     a = ap.parse_args(argv)
@@ -202,9 +227,19 @@ def main(argv=None):
                 f.write(json.dumps(row, sort_keys=True) + "\n")
         return 0
 
-    sys.stderr.write(
-        "live sampling on the card stops for dc's word; pass --words for the offline parser\n")
-    return 3
+    if not a.live:
+        sys.stderr.write("nothing to do: pass --words for the offline parser or --live for the card\n")
+        return 3
+    if open_bar is None:
+        import hawaii_cfg_reset
+        def open_bar():
+            return hawaii_cfg_reset.Bar("/sys/bus/pci/devices/0000:02:00.0/resource5")
+    bus = LiveBus(open_bar(), a.pair)
+    if not bus.clock_on():
+        sys.stderr.write("refused: the SMC clock is off, so an indirect read may fetch nothing\n")
+        return 1
+    sample_series(bus, a.out, samples=a.samples, interval=a.interval, pair=a.pair)
+    return 0
 
 
 if __name__ == "__main__":

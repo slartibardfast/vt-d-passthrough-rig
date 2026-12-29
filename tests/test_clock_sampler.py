@@ -5,7 +5,7 @@ TARGET_AND_CURRENT_PROFILE_INDEX (0xC0200014, cikd.h:115) over a BAR5 index/data
 driver does not use. The register-access census (work/rea/smc-pair-sites.tsv) has all 99
 driver sites on pair 0 (0x200/0x204), so the sampler refuses pair 0 and defaults to pair 1
 (0x208/0x20C). It writes only its own pair's index register and never a data port. The tests
-drive it against smc_model.SMCModel; the live first read on the card stops for dc's word.
+drive it against smc_model.SMCModel; the live half against a fake BAR that logs every write.
 """
 import json
 import subprocess
@@ -159,3 +159,35 @@ def test_cli_offline_replay_parses_words_to_a_new_series(tmp_path):
     assert rows[0]["raw"] == 0x30210 and rows[0]["sclk_index"] == 3
     assert rows[1]["dpm_level"] == 0 and rows[1]["mclk_index"] == 0
     assert all(r["pair"] == 1 for r in rows)
+
+
+class FakeBar:
+    """Pair 1 of a card: indirect registers behind an index, and a log of every write."""
+
+    def __init__(self, regs):
+        self.regs, self.index, self.writes = regs, None, []
+
+    def wr(self, offset, value):
+        self.writes.append(offset)
+        self.index = value
+
+    def rd(self, offset):
+        assert offset == 0x20C
+        return self.regs[self.index]
+
+
+def test_the_live_half_writes_only_its_index_register(tmp_path):
+    bar = FakeBar({0x80000004: 0x01000000, 0xC0200014: 0x30210})
+    out = tmp_path / "live.jsonl"
+    code = clock_sampler.main(["--out", str(out), "--live", "--samples", "3", "--interval", "0"],
+                              open_bar=lambda: bar)
+    assert code == 0 and set(bar.writes) == {0x208}
+    assert [r["dpm_level"] for r in clock_sampler.parse_series(str(out))] == [1, 1, 1]
+
+
+def test_the_live_half_refuses_a_stopped_clock_and_a_dead_path(tmp_path):
+    for word in (0x00000001, 0xFFFFFFFF):
+        out = tmp_path / "live.jsonl"
+        code = clock_sampler.main(["--out", str(out), "--live"],
+                                  open_bar=lambda: FakeBar({0x80000004: word}))
+        assert code == 1 and not out.exists()
