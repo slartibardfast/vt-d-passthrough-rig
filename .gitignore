@@ -58,3 +58,8 @@ install-channel/desktop-witness.exe
 
 # Generated skill symlinks (link-skills.sh), never tracked (worktree-absence coherence).
 /.claude/skills/
+
+# The wine prefix is runtime state: wine rewrites timestamps, dosdevices and
+# system files at every run. The scripts build and repair what they need
+# (kdrun.sh, start-kd-host.sh); the safety tests skip named when it is absent.
+wineprefix/

@@ -14,8 +14,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The wine prefix is runtime state: the kd scripts build and repair what they
+# need, and the checkout carries none of it (wineprefix/ is ignored).
+PREFIX_MATERIALIZED = (ROOT / "wineprefix" / "dosdevices").exists()
+PREFIX_SKIP = "the wine prefix is runtime state, materialized by the kd scripts (not tracked)"
+
 
 def test_wine_prefix_has_no_host_root_drive():
+    if not PREFIX_MATERIALIZED:
+        pytest.skip(PREFIX_SKIP)
     dosdevices = ROOT / "wineprefix" / "dosdevices"
     assert not (dosdevices / "z:").exists()
     for drive in dosdevices.glob("*:"):
@@ -24,6 +31,8 @@ def test_wine_prefix_has_no_host_root_drive():
 
 
 def test_debugger_alias_stays_inside_the_rig():
+    if not PREFIX_MATERIALIZED:
+        pytest.skip(PREFIX_SKIP)
     alias = ROOT / "wineprefix" / "drive_c" / "dtw"
     assert os.readlink(alias) == "../../dtw"
     assert alias.resolve() == (ROOT / "dtw").resolve()
