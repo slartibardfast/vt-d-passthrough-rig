@@ -1,0 +1,79 @@
+{
+ "delta_id": "hawaii-mc",
+ "base_size": 8525824,
+ "base_sha256": "80692cd984c6a90afe89e7f2330bb57d1136ff03ce3e5091de8da034dd17c54d",
+ "output_size": 8558592,
+ "output_sha256": "28bcfde38c9daf4f2e4d1f7204771cc53c356010057449df2ee22b0c2b5cf4de",
+ "deployable": true,
+ "changed_ranges": [
+  [
+   "0xfe",
+   "0xff"
+  ],
+  [
+   "0x149",
+   "0x14b"
+  ],
+  [
+   "0x4d0",
+   "0x4d6"
+  ],
+  [
+   "0x4d8",
+   "0x4da"
+  ],
+  [
+   "0x4dd",
+   "0x4df"
+  ],
+  [
+   "0x4e1",
+   "0x4e2"
+  ],
+  [
+   "0x4e5",
+   "0x4e7"
+  ],
+  [
+   "0x4f4",
+   "0x4f5"
+  ],
+  [
+   "0x4f7",
+   "0x4f8"
+  ],
+  [
+   "0xfeeda",
+   "0xfeedc"
+  ],
+  [
+   "0x3419c8",
+   "0x3419cb"
+  ],
+  [
+   "0x3419d0",
+   "0x3419d1"
+  ],
+  [
+   "0x3419d8",
+   "0x3419d9"
+  ],
+  [
+   "0x3419da",
+   "0x3419db"
+  ],
+  [
+   "0x3419e0",
+   "0x3419e2"
+  ]
+ ],
+ "diff_mode": "exact",
+ "changed_bytes": 28,
+ "changed_positions_sha256": "bdf746111da4a86fbf1a3e754b2691460e4437e491d769ddc64a6241ab88826d",
+ "donors": {
+  "donor-mc-hawaii-win7-14.4.bin": {
+   "size": 32540,
+   "sha256": "58e0efb35a6ff0072ec20160d44b7036d00aa635b08c2e9fc9687ce7904ee5c3"
+  }
+ }
+}

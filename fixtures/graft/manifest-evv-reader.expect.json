@@ -1,9 +1,9 @@
 {
  "delta_id": "evv-reader",
- "base_size": 8525824,
- "base_sha256": "80692cd984c6a90afe89e7f2330bb57d1136ff03ce3e5091de8da034dd17c54d",
- "output_size": 8525824,
- "output_sha256": "7b809d37b058a83954795f989ac3c99f40063b81c99e7ed6c3120f2095ed4f04",
+ "base_size": 8558592,
+ "base_sha256": "28bcfde38c9daf4f2e4d1f7204771cc53c356010057449df2ee22b0c2b5cf4de",
+ "output_size": 8558592,
+ "output_sha256": "03842043233e7c6db8f494d453ea5d1a15bff932e73c03be5d880091604f076a",
  "deployable": true,
  "changed_ranges": [
   [
@@ -11,7 +11,7 @@
    "0xf82bf"
   ]
  ],
- "diff_mode": "within",
+ "diff_mode": "exact",
  "changed_bytes": 188,
  "changed_positions_sha256": "db25ca89a6e9d9ff2a02717a034bd446482466f4a9c7148ba02afa13330d1d81",
  "donors": {}

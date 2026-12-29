@@ -30,9 +30,9 @@ VARIANTS = ("descriptor", "dispatch", "smc")
 # is the boot that separates that one delta's effect from the rest (plan/0007#the-console-split-boot).
 CUMULATIVE = ("descriptor-smc", "combined")
 ALL_DELTAS = VARIANTS + CUMULATIVE
-# The reworked candidates of call/0064 and call/0065. evv-reader is cut on smc-routing, not on the
-# base channel's driver, so neither is a single delta; both must still be in the one table.
-REWORKED = ("smc-routing", "evv-reader")
+# The reworked candidates of call/0064, call/0067 and call/0065, each cut on the one before it, so
+# none is a single delta; all must still be in the one table.
+REWORKED = ("smc-routing", "hawaii-mc", "evv-reader")
 NO_SUDO = "mounting a channel image needs passwordless sudo, which this run does not have"
 
 

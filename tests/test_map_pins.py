@@ -20,8 +20,8 @@ PINS = RIG / "fixtures" / "map-pins"
 IMAGE = RIG / "work" / "rea" / "combined-ati2mtag.sys"
 SHA = "f6f2e68668927610a116ebd912b633e57b7a24fb8894de48ac4324218804b666"
 IMAGES = {SHA: "work/rea/combined-ati2mtag.sys",
-          "80692cd984c6a90afe89e7f2330bb57d1136ff03ce3e5091de8da034dd17c54d":
-          "work/candidates/smc-routing.sys"}
+          "28bcfde38c9daf4f2e4d1f7204771cc53c356010057449df2ee22b0c2b5cf4de":
+          "work/candidates/hawaii-mc.sys"}
 
 spec = __import__("importlib.util").util.spec_from_file_location("map_pins", TOOL)
 mp = __import__("importlib.util").util.module_from_spec(spec)

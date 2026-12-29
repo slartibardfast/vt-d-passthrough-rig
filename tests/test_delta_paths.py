@@ -16,7 +16,7 @@ def resolve(name):
     return r.returncode, r.stdout.split()
 
 
-@pytest.mark.parametrize("name", ["smc-routing", "evv-reader"])
+@pytest.mark.parametrize("name", ["smc-routing", "hawaii-mc", "evv-reader"])
 def test_a_variant_names_the_base_its_expectation_binds(name):
     code, (manifest, expect, base) = resolve(name)
     assert code == 0

@@ -1,0 +1,45 @@
+{
+ "description": "Hawaii's own memory-controller microcode (call/0067), on top of smc-routing. The VBIOS leaves this card's memory sequencer stopped (MC_SEQ_SUP_CNTL 0 after the first smc-routing boot), so the driver's MC task must load it. The task keeps its code; its data record at VA 0x353BB0 now names Hawaii's register pairs and microcode from the Win7 14.4 atikmdag, whose own record for Hawaii has the same layout. Bonaire's data is no longer referenced.",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0xFEEDA",
+   "bytes": "8b0d",
+   "note": "TF_PhwCIslands_UploadMCFirmware: the stopped-controller path is the driver's own upload again (stock bytes)"
+  },
+  {
+   "op": "add-section",
+   "name": ".mchwi",
+   "donor": "donor-mc-hawaii-win7-14.4.bin",
+   "donor_at": 0,
+   "size": 32540
+  },
+  {
+   "op": "patch",
+   "at": "0x3419c8",
+   "bytes": "00c0880000000000",
+   "note": "MC_SEQ_IO_DEBUG pairs -> .mchwi (the field already carries a DIR64 relocation)"
+  },
+  {
+   "op": "patch",
+   "at": "0x3419d0",
+   "bytes": "16000000",
+   "note": "22 pairs (Bonaire 36)"
+  },
+  {
+   "op": "patch",
+   "at": "0x3419d8",
+   "bytes": "b0c0880000000000",
+   "note": "microcode -> .mchwi + 0xB0 (already relocated)"
+  },
+  {
+   "op": "patch",
+   "at": "0x3419e0",
+   "bytes": "9b1f0000",
+   "note": "8091 words (Bonaire 7887)"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}

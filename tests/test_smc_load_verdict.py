@@ -1,6 +1,7 @@
 """The SMC-load judge (plan/0012#the-smc-load-judge): Q1's bar on a run's witnesses."""
 import json
 import os
+import struct
 import subprocess
 import sys
 
@@ -34,10 +35,16 @@ def ucode_bound(fn):
                "real firmware is not committed" % UCODE_SHA256)(fn)
 
 
+def as_read(payload):
+    """The register read returns words; the raw file stores each little-endian."""
+    n = len(payload) // 4
+    return struct.pack("<%dI" % n, *struct.unpack(">%dI" % n, payload[:n * 4]))
+
+
 def make(d, fw=True, flags=1, sram=b"", census="", event=None, evidence="ok"):
     d.mkdir(exist_ok=True)
     payload = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC] if sram == "ucode" else sram
-    (d / "smc-sram.bin").write_bytes(payload)
+    (d / "smc-after.bin").write_bytes(as_read(payload))
     w = {"fw": fw, "flags": flags}
     if event is not None:
         w["debug_arm"] = True
@@ -147,3 +154,19 @@ def test_the_three_completed_boots_grade_loaded_on_the_evidence_chain(run_name):
         pytest.skip("the boot's evidence chain is not recorded on this machine")
     r = run(d)
     assert r.returncode == 0, r.stdout
+
+
+@ucode_bound
+def test_an_sram_that_does_not_hold_the_image_is_not_loaded(tmp_path):
+    r = run(make(tmp_path / "r", sram=bytes(0x1FDEC)))
+    assert r.returncode == 1
+    assert "SRAM does not hold the ucode" in r.stdout
+
+
+@ucode_bound
+def test_a_run_whose_sram_was_not_read_is_not_loaded(tmp_path):
+    d = make(tmp_path / "r", sram="ucode")
+    (d / "smc-after.bin").unlink()
+    r = run(d)
+    assert r.returncode == 1
+    assert "no smc-after.bin" in r.stdout

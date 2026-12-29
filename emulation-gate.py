@@ -22,8 +22,8 @@ is deliberately not Q1's judge - whether the image IS the ucode belongs to
   smc-copy       `CIslands_UploadSMCFirmware` writes exactly the source region its own
                  descriptor names, dword for dword, and returns 1.
   chip-routing   the SMC upload guard admits exactly the revisions of the chip whose image the
-                 candidate carries, and the MC task never reaches its upload for a chip other than
-                 Bonaire, whose microcode is the only one built in (call/0064). hwmgr+8 is the
+                 candidate carries, and the MC task reaches its upload only with the register pairs
+                 and microcode of the chip it runs on (call/0064, call/0067). hwmgr+8 is the
                  ASIC revision: [0x14,0x28) Bonaire, [0x28,0x3C) Hawaii.
   powertune-select
                  when the powertune select is patched (the site starts with the far jmp), the
@@ -37,6 +37,7 @@ booted until the patch is understood.
 Usage: emulation-gate.py <candidate-image>
        Status 0 when every check holds, 1 when any check fails, 2 on an input error.
 """
+import hashlib
 import os
 import struct
 import sys
@@ -51,6 +52,9 @@ MC_LOW_BOUND_FILE = 0xFEEBD      # the MC guard's low bound immediate
 MC_UPLOAD_CALL = 0x10F91D        # the MC microcode writer's call
 SMC_GUARD, SMC_CALL, SMC_FAIL = 0x10B105, 0x10B122, 0x10B12E
 REVISIONS = {"bonaire": range(0x14, 0x28), "hawaii": range(0x28, 0x3C)}
+# The MC task's data, pairs then microcode, by digest. Hawaii's is the Win7 14.4 driver's own record.
+MC_DATA = {"a91cf94c9a7bb4dda4de4f4fb5b0a1aeb7c859520e458ecddce9f70d96521262": "bonaire",
+           "58e0efb35a6ff0072ec20160d44b7036d00aa635b08c2e9fc9687ce7904ee5c3": "hawaii"}
 REVISION_PROBES = (0x13, 0x14, 0x27, 0x28, 0x3B, 0x3C, 0x50, 0x78)
 IMAGE_BASE_ARG = 0xA32
 DESCRIPTOR_FILE = 0x339D10       # count, ?, load address, size, source; VA 0x34BF10
@@ -141,6 +145,15 @@ def check_guard_accept(image):
                       % (r["regs"]["RDX"], IMAGE_BASE_ARG))
 
 
+def mc_data_chip(h, rsp):
+    """Whose data the MC microcode writer is about to be handed: its stack arguments."""
+    pairs, n_pairs, code, n_words = struct.unpack("<QI4xQI", bytes(h.uc.mem_read(rsp + 0x20, 28)))
+    if not (0 < n_pairs <= 0x100 and 0 < n_words <= 0x4000):
+        return None
+    data = bytes(h.uc.mem_read(pairs, n_pairs * 8) + h.uc.mem_read(code, n_words * 4))
+    return MC_DATA.get(hashlib.sha256(data).hexdigest())
+
+
 def check_chip_routing(image):
     import unicorn.x86_const as xc
     chip = slot_container.chip_of(smc_image(image))
@@ -159,15 +172,16 @@ def check_chip_routing(image):
         if admitted != (rev in REVISIONS[chip]):
             raise Refused("the SMC guard %s revision %#x while the image is %s's"
                           % ("admits" if admitted else "rejects", rev, chip))
-        if rev in REVISIONS["bonaire"]:
-            continue
         h = emulate.Harness(image)
         h.bind_imports()
         h.stub_function(READ_ACCESSOR, lambda regs: 0)       # the controller is not running
         r = h.call_function(h.va_of_file(GUARD_ENTRY_FILE), rcx=_hwmgr(h, rev),
                             stop_at=(MC_UPLOAD_CALL,))
         if r["reason"] == "stopped_at":
-            raise Refused("the MC task would write Bonaire's microcode to revision %#x" % rev)
+            chip = mc_data_chip(h, r["regs"]["RSP"])
+            if chip is None or rev not in REVISIONS[chip]:
+                raise Refused("the MC task would write %s microcode to revision %#x"
+                              % (chip + "'s" if chip else "unrecognised", rev))
 
 
 def check_smc_copy(image):

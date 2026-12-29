@@ -22,7 +22,7 @@ import graft
 GRAFT = os.path.join(RIG, "fixtures", "graft")
 MANIFEST = os.path.join(GRAFT, "manifest-evv-reader.json")
 EXPECT = os.path.join(GRAFT, "manifest-evv-reader.expect.json")
-BASE = os.path.join(RIG, "work", "candidates", "smc-routing.sys")
+BASE = os.path.join(RIG, "work", "candidates", "hawaii-mc.sys")
 
 READER, CALLER, CONSUMER = 0x108BDC, 0x111649, 0x1103A4
 ATOM_EXEC, ASSERT_FN = 0xD5AE0, 0xDA64C
@@ -36,7 +36,7 @@ HWMGR, PRIV, TABLE, CTX = S, S + 0x1000, S + 0x2000, S + 0x3000
 @pytest.fixture(scope="module")
 def base():
     if not os.path.exists(BASE):
-        pytest.skip("smc-routing.sys is not built on this machine; nothing is faked")
+        pytest.skip("hawaii-mc.sys is not built on this machine; nothing is faked")
     return open(BASE, "rb").read()
 
 

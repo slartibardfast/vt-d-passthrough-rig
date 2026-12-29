@@ -1,6 +1,7 @@
 """The Q1 witness collector (turns a run's artifacts into the judge's inputs)."""
 import json
 import os
+import struct
 import subprocess
 import sys
 
@@ -24,6 +25,8 @@ def build(tmp_path, fw=True, flags=1, log="", pad=True):
     d = tmp_path / "run"
     d.mkdir()
     uc = open(UCODE, "rb").read()[0x100:0x100 + 0x1FDEC]
+    # the read stores register words little-endian; the ucode file is a big-endian stream (call/0066)
+    uc = struct.pack("<%dI" % (len(uc) // 4), *struct.unpack(">%dI" % (len(uc) // 4), uc))
     blob = uc + (bytes(0x20000 - len(uc)) if pad else b"")
     (d / "smc-after.bin").write_bytes(blob)
     json.dump({"smc_firmware": fw, "smc_clock_on": True, "smc_pc_c": "0x20100"}, (d / "smc-after.json").open("w"))
