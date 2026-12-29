@@ -1,0 +1,14 @@
+{
+ "description": "The EVV read in the driver's own leakage reader (evv_reader.py, call/0065), on top of the smc-routing delta. FUN_00108bdc keeps its prologue, table clears and epilogue; its lookup becomes ATOM command 0x50 in EVV mode for each id 0xFF01..0xFF08 found in the vddc-on-sclk table.",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0xf8203",
+   "bytes": "be01ff0000488b55684885d2746f8b0affc9785f3974ca0875f68b44ca048944242466c744242001096689742422488b4d40ba500000004c8d442420e89ccefcff83f801752d0fb74c24208d41ff3dcf070000731e0fb7837803000066898c438a0300006689b4437a03000066ff8378030000ffc681fe08ff00007688b8010000004883c4385f5e5d5bc3cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "note": "FUN_00108bdc body, VA 0x108c03..0x108cbf"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}

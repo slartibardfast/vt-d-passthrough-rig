@@ -54,3 +54,15 @@ The insert contract, once that is settled: after the memset in `FUN_000ff598`, w
 `+0x38A`, then let the existing lookup run. The graft builder's `add-section` carries the routine and
 a rel32 patch at the call site; `emulation-gate.py` then runs the candidate (guard, accept path and
 SMC copy) before any channel is built.
+
+## Correction (2026-12-29): the count is written, and the fill stub never runs here
+
+"Never written anywhere" is wrong. `FUN_00108bdc` clears the counts at `+0x378` and `+0x39a` and then
+fills both tables. Its caller is `0x111649`, inside the constructor `0x111334`, just before the
+consumer runs. `PHM_Initialize` picks the constructor by family: `0x78` goes to `0x111334`, and
+`0x69` goes to `FUN_000ff598`. The fill stub was patched into `FUN_000ff598`, so no boot of this card
+has run it. That is why every arm printed the same 42 lines: 7 ids in 6 tables. That function also
+allocates only `0x2e8` bytes, so the stub would write past the end of the buffer if it did run.
+
+The driver's reader finds nothing because it expects a revision 2 profiling table and the ROM has
+revision 3.1. `evv_reader.py` replaces the lookup in that function with the EVV command.

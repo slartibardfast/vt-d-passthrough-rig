@@ -45,3 +45,9 @@ reads at `[hwmgr+0x48]+0x378`), which is what the real superset boots still show
 `cislands_hwmgr.c[6696]` lines mean; the coverage run above could not reach `0xFF603` from
 HwInitialize because emulation stops at `0x97074`, so which earlier branch keeps the fill stub
 from running remains open for the `plan/0012` leakage/EVV track.
+
+## Answered (2026-12-29)
+
+No branch keeps the fill stub from running. `FUN_000ff598` is the constructor for family `0x69`;
+this card's family `0x78` constructs through `0x111334`. The details and the replacement delta are in
+`work/rea/leakage-delta-brief.md` (last section) and `tests/test_evv_reader.py`.
