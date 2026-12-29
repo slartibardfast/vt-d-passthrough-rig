@@ -39,10 +39,20 @@ delta_paths() {
       MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-combined-deploy.json
       EXPECT=$DELTA_ROOT/fixtures/graft/combined-deploy.expect.json
       ;;
+    # call/0064 and call/0065. evv-reader is cut on top of smc-routing, so its base is that candidate.
+    smc-routing)
+      MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-smc-routing.json
+      EXPECT=$DELTA_ROOT/fixtures/graft/manifest-smc-routing.expect.json
+      ;;
+    evv-reader)
+      MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-evv-reader.json
+      EXPECT=$DELTA_ROOT/fixtures/graft/manifest-evv-reader.expect.json
+      BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/candidates/smc-routing.sys}
+      ;;
     *) return 1;;
   esac
   BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/stageE/ati2mtag-s5_accessor_blob.sys}
   return 0
 }
 
-delta_names() { printf '%s\n' descriptor dispatch smc descriptor-smc combined; }
+delta_names() { printf '%s\n' descriptor dispatch smc descriptor-smc combined smc-routing evv-reader; }

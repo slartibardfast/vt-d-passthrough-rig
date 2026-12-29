@@ -25,6 +25,8 @@ set -uo pipefail
 
 RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 . "$RIG/delta-paths.sh"
+# The emulation gate needs capstone and unicorn, which live in the rig's venv and not on the host.
+PY=${PY:-$RIG/venv/bin/python}
 
 VARIANT="" RUN="" OUT="" BASE_CHANNEL="$RIG/gpudrv.img"
 
@@ -71,7 +73,7 @@ printf 'candidate: %s\n' "$CANDIDATE"
 # The gate runs before the image is copied, so a candidate whose touched functions do not emulate
 # never becomes a channel and never spends a card session (plan/0012#the-emulation-gate-before-every-boot).
 printf '\n=== emulation gate ===\n'
-python3 "$RIG/emulation-gate.py" "$CANDIDATE" || {
+"$PY" "$RIG/emulation-gate.py" "$CANDIDATE" || {
   printf 'the candidate failed the emulation gate; nothing was deployed\n' >&2
   exit 1; }
 

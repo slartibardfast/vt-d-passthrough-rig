@@ -14,7 +14,8 @@
 #
 # Usage: attribution-ladder.sh [N] [--dry-run]
 #        N is the number of rows to run this invocation (default: all remaining).
-#        Environment: ATTR_ORDER, ATTR_EVIDENCE, ATTR_RUNS, ATTR_CHANNELS, ATTR_GOLDEN, ATTR_PYTHON
+#        Environment: ATTR_ORDER, ATTR_EVIDENCE, ATTR_RUNS, ATTR_CHANNELS, ATTR_GOLDEN, ATTR_PYTHON;
+#        ATTR_SMC_TRACE=1 gives every row --smc-trace. DUMP_AT_HOLD passes through to the launcher.
 set -uo pipefail
 RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ORDER=${ATTR_ORDER:-$RIG/../../../plan/0012-xp-miniport-start-hang/attribution-order.tsv}
@@ -74,7 +75,7 @@ run_row() {
       if [ -f "$guard_log" ]; then mv "$guard_log" "$inv/row-$row.guard.log"; fi
     fi
   fi
-  printf 'row %s: arm %s (#%s)\n' "$row" "$arm" "$inarm"
+  printf 'row %s: arm %s (#%s)%s\n' "$row" "$arm" "$inarm" "${ATTR_SMC_TRACE:+ --smc-trace}"
   [ -n "$DRY" ] && return 0
 
   # One guard log per boot: a stale one must not lend its `armed:` line to a new boot.
@@ -83,7 +84,8 @@ run_row() {
   fi
   local guard_pid=""
   "$RIG/run-experiment.sh" --golden "$GOLDEN" --channel "$CHANNELS/arm-$arm.img" \
-      --name "$name" --hold 480 --end powerdown > "$EVID/row-$row.log" 2>&1 &
+      --name "$name" --hold 480 --end powerdown \
+      ${ATTR_SMC_TRACE:+--smc-trace} > "$EVID/row-$row.log" 2>&1 &
   local boot=$!
 
   # The guard refuses a halted SMC by design (a clock-off pair read is not guaranteed), so it is

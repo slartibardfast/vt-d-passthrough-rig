@@ -127,3 +127,13 @@ def test_a_dry_run_leaves_an_invalid_run_in_place(tmp_path):
     r = run_ladder(tmp_path, 1, op, runs, ev)
     assert r.returncode == 0, r.stdout + r.stderr
     assert d.exists(), "a dry run must not move the existing run directory"
+
+
+def test_the_smc_trace_is_asked_for_only_when_named(tmp_path, monkeypatch):
+    op, runs, ev = setup(tmp_path, ROWS)
+    monkeypatch.delenv("ATTR_SMC_TRACE", raising=False)
+    assert "--smc-trace" not in run_ladder(tmp_path, 1, op, runs, ev).stdout
+    monkeypatch.setenv("ATTR_SMC_TRACE", "1")
+    r = run_ladder(tmp_path, 1, op, runs, ev)
+    assert "row 1: arm superset (#6) --smc-trace" in r.stdout, r.stdout
+    assert "${ATTR_SMC_TRACE:+--smc-trace}" in RUNNER.read_text()

@@ -30,6 +30,9 @@ VARIANTS = ("descriptor", "dispatch", "smc")
 # is the boot that separates that one delta's effect from the rest (plan/0007#the-console-split-boot).
 CUMULATIVE = ("descriptor-smc", "combined")
 ALL_DELTAS = VARIANTS + CUMULATIVE
+# The reworked candidates of call/0064 and call/0065. evv-reader is cut on smc-routing, not on the
+# base channel's driver, so neither is a single delta; both must still be in the one table.
+REWORKED = ("smc-routing", "evv-reader")
 NO_SUDO = "mounting a channel image needs passwordless sudo, which this run does not have"
 
 
@@ -56,9 +59,10 @@ def test_the_variant_table_has_one_home():
         src = script.read_text()
         assert "delta-paths.sh" in src, "%s does not source the table" % script.name
         assert "delta_paths" in src, "%s does not call the resolver" % script.name
-    for name in ALL_DELTAS:
+    for name in ALL_DELTAS + REWORKED:
         assert "manifest-%s" % name in table.read_text(), "%s is not in the table" % name
-    assert table.read_text().count("fixtures/graft/manifest-") == len(ALL_DELTAS), "the table has drifted"
+    assert table.read_text().count("MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-") \
+        == len(ALL_DELTAS + REWORKED), "the table has drifted"
 
 
 def test_the_combined_graft_resolves_to_the_union_and_not_to_a_part():
