@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 """Release a gleaned run's heavy assets (call/0062).
 
-A run is gleaned when its graded outcome is recorded outside the run dir — the plan rows,
-receipts and MEMORY that judged it. The releaser checks that condition by name, records every
-heavy artifact (32 MiB and more: the disks, the dumps, the channel images) into the run's
-`released.tsv` — path, sha256, size, date — and deletes them. Files under the bound and the
+A run is gleaned when its graded outcome is recorded outside the run dir: the plan row, the call
+or MEMORY that judged it. The releaser checks that condition by name, records every heavy
+artifact (32 MiB and more: the disks, the dumps, the channel images) into the run's
+`released.tsv`: path, sha256, size, date, and deletes them. Files under the bound and the
 manifests themselves stay; a run whose every file is heavy is refused, because a run with no
 small record left is a run with no record at all.
+
+The name is looked for in the host root's plan/ and call/ markdown and in its MEMORY.md, and in
+nothing else. The host root also holds software/, with this rig's work/ tree under it, so walking
+the whole root would read every dump and disk whole; and a run's own run.json names the run, so a
+root that reaches the runs would make every run gleaned by itself. A root holding none of the
+three sources is refused by name before anything is read.
 
 The keep-list (`keep-runs.txt`, one run name per line, '#' comments) pins runs whose raw form
 survives every release; it is dc's to edit, and the releaser never overrides it.
 
 Usage: release-run-assets.py [--runs-root DIR] [--run NAME ... | --all]
                              [--plan-root DIR] [--keep-list FILE] [--bound BYTES] [--dry-run]
-Exit:  0 released or skipped; 2 a run was refused (nothing released for it).
+       --plan-root defaults to the host root, three levels above this script.
+Exit:  0 released or skipped; 2 a run was refused, or the plan root holds no glean source.
 """
 import argparse
 import datetime
@@ -26,7 +33,11 @@ RIG = os.path.dirname(os.path.abspath(__file__))
 BOUND = 32 * 1024 * 1024
 MANIFEST = "released.tsv"
 KEEP_LIST = os.path.join(RIG, "keep-runs.txt")
-PLAN_ROOT = os.path.pathsep.join([os.path.join(RIG, os.pardir, os.pardir)])
+# The rig is software/<name>/<branch>/ under the host root.
+HOST_ROOT = os.path.abspath(os.path.join(RIG, os.pardir, os.pardir, os.pardir))
+# Where a judgment is recorded (call/0062, decision 1): these trees' markdown, and MEMORY.md.
+GLEAN_DIRS = ("plan", "call")
+GLEAN_FILES = ("MEMORY.md",)
 
 
 def load_keep_list(path):
@@ -41,19 +52,33 @@ def load_keep_list(path):
     return names
 
 
+def glean_paths(plan_root):
+    """Every file the glean test reads: plan/ and call/ markdown, and MEMORY.md. Nothing else."""
+    paths = []
+    for name in GLEAN_DIRS:
+        top = os.path.join(plan_root, name)
+        for dirpath, _dirs, files in os.walk(top):
+            for fname in sorted(files):
+                if fname.endswith(".md"):
+                    paths.append(os.path.join(dirpath, fname))
+    paths.extend(os.path.join(plan_root, name) for name in GLEAN_FILES)
+    return paths
+
+
+def has_glean_source(plan_root):
+    """True when the root holds at least one glean source; a wrong root is refused, not walked."""
+    return any(os.path.isfile(path) for path in glean_paths(plan_root))
+
+
 def plan_text(plan_root):
-    """The host's plan rows and MEMORY, concatenated once — the glean test reads this."""
+    """The host's plan rows, calls and MEMORY, concatenated once: the glean test reads this."""
     chunks = []
-    for dirpath, _dirs, files in os.walk(plan_root):
-        for fname in files:
-            path = os.path.join(dirpath, fname)
-            try:
-                with open(path, errors="replace") as f:
-                    chunks.append(f.read())
-            except OSError:
-                continue
-    if os.path.exists(os.path.join(plan_root, "MEMORY.md")):
-        pass  # MEMORY.md is walked above; kept for clarity
+    for path in glean_paths(plan_root):
+        try:
+            with open(path, errors="replace") as f:
+                chunks.append(f.read())
+        except OSError:
+            continue
     return "\n".join(chunks)
 
 
@@ -118,8 +143,9 @@ def main(argv=None):
     ap.add_argument("--run", action="append", default=[],
                     help="a run directory name under --runs-root (repeatable)")
     ap.add_argument("--all", action="store_true", help="every run directory under --runs-root")
-    ap.add_argument("--plan-root", default=os.path.abspath(os.path.join(RIG, os.pardir, os.pardir)),
-                    help="the host root whose plan/ and MEMORY.md record the judgments")
+    ap.add_argument("--plan-root", default=HOST_ROOT,
+                    help="the host root whose plan/, call/ and MEMORY.md record the judgments "
+                         "(default: three levels above this script)")
     ap.add_argument("--keep-list", default=KEEP_LIST)
     ap.add_argument("--bound", type=int, default=BOUND,
                     help="heavy threshold in bytes (default 32 MiB)")
@@ -144,7 +170,16 @@ def main(argv=None):
         return 2
 
     keep = load_keep_list(a.keep_list)
-    text = plan_text(a.plan_root)
+    text = ""
+    if not a.assume_gleaned:
+        # Refuse a wrong root before reading it: a root that is one level short holds software/,
+        # and with it this rig's work/ tree.
+        if not has_glean_source(a.plan_root):
+            sys.stderr.write("no plan/, call/ or MEMORY.md under --plan-root %s: name the host "
+                             "root, where the judgments are recorded; nothing was released\n"
+                             % a.plan_root)
+            return 2
+        text = plan_text(a.plan_root)
     status = 0
     for name in names:
         st, lines = release_run(os.path.join(a.runs_root, name), name, a.bound, keep,

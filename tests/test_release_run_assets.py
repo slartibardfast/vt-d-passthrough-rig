@@ -31,11 +31,13 @@ def make_run(tmp, name, heavy_mb=40, with_record=True, heavy_name="gpudrv.img"):
 
 
 def make_plan_root(tmp, *names):
+    """A synthetic host root: plan/<milestone>/README.md names the runs, as the real one does."""
     plan = tmp / "plan" / "0012-xp-miniport-start-hang"
     plan.mkdir(parents=True)
     (plan / "README.md").write_text(
         "the attribution row judged: " + ", ".join(names) + "\n")
-    return tmp / "plan"
+    (tmp / "MEMORY.md").write_text("memory\n")
+    return tmp
 
 
 def run_tool(*args):
@@ -118,3 +120,79 @@ def test_the_real_keep_list_pins_the_emulation_dump():
     keep = (RIG / "keep-runs.txt").read_text()
     assert "kd-cycle-03-20261213T184320Z" in keep, \
         "plan/0013#emulation-seeded-from-a-dump's input must be on the keep-list"
+
+
+def test_the_real_keep_list_pins_the_second_hang_seed():
+    keep = (RIG / "keep-runs.txt").read_text()
+    assert "ce-07-amdgpu-killed-xp-20261214T011026Z" in keep, \
+        "the only hang dump with the SMC read running must stay for the second emulation seed"
+
+
+def glean_sources(host):
+    """What the host records judgments in: plan/ and call/ markdown, and MEMORY.md."""
+    parts = [p.read_text(errors="replace")
+             for top in ("plan", "call") for p in (host / top).rglob("*.md")]
+    if (host / "MEMORY.md").is_file():
+        parts.append((host / "MEMORY.md").read_text(errors="replace"))
+    return "\n".join(parts)
+
+
+def test_the_default_plan_root_is_the_host_root(tmp_path):
+    # The rig is software/<name>/<branch>/ under the host root, three levels up. A default one
+    # level short reads software/ instead, work/ included, and finds no judgment there.
+    host = RIG.parent.parent.parent
+    if not ((host / "plan").is_dir() or (host / "call").is_dir()
+            or (host / "MEMORY.md").is_file()):
+        pytest.skip("no host root above the rig (%s): a lone clone has no plan/, call/ or "
+                    "MEMORY.md" % host)
+    corpus = glean_sources(host)
+    name = next((p.name for p in sorted((host / "plan").iterdir())
+                 if p.is_dir() and p.name in corpus), None)
+    assert name, "no milestone folder's name occurs in the host's plan/, call/ or MEMORY.md"
+    d, _ = make_run(tmp_path, name)
+    r = run_tool("--runs-root", str(tmp_path / "runs"), "--run", name)  # no --plan-root
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "released" in r.stdout and "skipped-run" not in r.stdout, r.stdout
+    assert not (d / "gpudrv.img").exists(), "the default root did not find the judgment"
+
+
+def test_the_glean_test_reads_plan_call_and_memory_only(tmp_path):
+    host = tmp_path / "host"
+    (host / "plan" / "0001-x").mkdir(parents=True)
+    (host / "plan" / "0001-x" / "README.md").write_text("row three: ce-run-c\n")
+    (host / "call").mkdir()
+    (host / "call" / "0001-a.md").write_text("retired: ce-run-a\n")
+    (host / "MEMORY.md").write_text("judged: ce-run-b\n")
+    # the same run named where no judgment lives must not make it gleaned
+    decoys = ["software/vt-d-passthrough-rig/main/work/runs/x/README.md",
+              ".host-task-receipts", "AGENTS.md", "plan/0001-x/notes.tsv", "work/.release-log"]
+    for rel in decoys:
+        p = host / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("ce-run-d\n")
+    runs = tmp_path / "runs"
+    for name in ("ce-run-a", "ce-run-b", "ce-run-c", "ce-run-d"):
+        make_run(tmp_path, name)
+    r = run_tool("--runs-root", str(runs), "--all", "--plan-root", str(host))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "skipped-run ce-run-d " in r.stdout, r.stdout
+    for name in ("ce-run-a", "ce-run-b", "ce-run-c"):
+        assert "skipped-run %s " % name not in r.stdout, r.stdout
+        assert not (runs / name / "gpudrv.img").exists(), \
+            "%s is recorded in a glean source and had to be released" % name
+        assert (runs / name / "released.tsv").exists()
+    assert (runs / "ce-run-d" / "gpudrv.img").exists(), \
+        "a run named outside plan/, call/ and MEMORY.md was released"
+    assert not (runs / "ce-run-d" / "released.tsv").exists()
+
+
+def test_a_root_with_no_glean_source_is_refused_by_name(tmp_path):
+    # A wrong root would read every run as "not gleaned" and say nothing about the root itself.
+    d, _ = make_run(tmp_path, "x1-r10-clean")
+    make_plan_root(tmp_path, "x1-r10-clean")
+    for root in (tmp_path / "elsewhere", tmp_path / "plan"):
+        r = run_tool("--runs-root", str(tmp_path / "runs"), "--run", "x1-r10-clean",
+                     "--plan-root", str(root))
+        assert r.returncode == 2, r.stdout + r.stderr
+        assert str(root) in r.stderr and "plan/" in r.stderr and "MEMORY.md" in r.stderr, r.stderr
+        assert (d / "gpudrv.img").exists(), "a refused root released a run anyway"
