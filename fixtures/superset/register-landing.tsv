@@ -5,8 +5,8 @@ CC_RB_BACKEND_DISABLE	0x98F4	0xFFFFFFFF	0x00000001	landing	plan/0004 A.4, fixed 
 CC_GC_SHADER_ARRAY_CONFIG	0x89BC	0xFFFFFFFF	0xF8000005	landing	plan/0004 A.4, fixed column (290X)
 MC_ARB_RAMCFG	0x2760	0xFFFFFFFF	0x0000725A	landing	plan/0004 A.4, fixed column
 CONFIG_MEMSIZE	0x5428	0xFFFFFFFF	0x00001000	landing	plan/0004 A.4, 4096 MB
-PEER_C428	0xC428	0xFFFFFFFF	0x0000002C	landing	plan/0004 A.4 calls this RLC_MAX_PG_CU; radeon/cikd.h has no name for it
-RLC_MAX_PG_CU	0xC450	0x000000FF	0x0000002C	recorded	radeon/cikd.h:1448; the peer's notes give no value at this offset
+RLC_CGCG_RAMP_CTRL	0xC428	0xFFFFFFFF	0x00021711	recorded	amdgpu gfx_7_2_d.h mmRLC_CGCG_RAMP_CTRL 0x310a x4; plan/0004 A.4 labels it RLC_MAX_PG_CU, and its radeon column reads this value
+RLC_MAX_PG_CU	0xC450	0x000000FF	0x0000002C	landing	plan/0004 A.4 names this register and gives 0x2C; the offset is radeon/cikd.h:1448 and gfx_7_2_d.h mmRLC_MAX_PG_CU 0x3114 x4
 PA_SC_RASTER_CONFIG	0x28350	0xFFFFFFFF	0x3A000012	recorded	context state, per shader engine: an idle read is a leftover (plan/0004 A.4 note 1)
 PA_SC_RASTER_CONFIG_1	0x28354	0xFFFFFFFF	0x0000002E	recorded	context state (plan/0004 A.4 note 1)
 PA_SC_MODE_CNTL_1	0x28A4C	0xFFFFFFFF	0x00000000	recorded	context state (plan/0004 A.4 note 2)
