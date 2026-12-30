@@ -9,7 +9,9 @@ workload is finished or stuck. The guest still shuts down through the run's own 
   guest  the last new line of the guest's bench-logs, read from the run's copy of the driver volume
 
 It reads the SMC through index pair 1; pair 2 is the sensor guard's and pair 0 the driver's.
-Usage: sudo live-watch.py --run DIR --out FILE.jsonl [--idle 90] [--start 150]
+With --hands-off N it does not open the card for the first N seconds. Boot 129 hung a second after the driver
+loaded, while this was reading the card, so the two have to be told apart.
+Usage: sudo live-watch.py --run DIR --out FILE.jsonl [--idle 90] [--start 150] [--hands-off 0]
 """
 import argparse
 import glob
@@ -68,11 +70,13 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--idle", type=int, default=90)
     ap.add_argument("--start", type=int, default=150)
+    ap.add_argument("--hands-off", type=int, default=0)
     a = ap.parse_args(argv)
     spec = importlib.util.spec_from_file_location("sensor_guard", os.path.join(RIG, "sensor-guard.py"))
     guard = importlib.util.module_from_spec(spec)
     sys.path.insert(0, RIG)
     spec.loader.exec_module(guard)
+    time.sleep(a.hands_off)
     bar = guard.open_bar()
     out = open(a.out, "x", buffering=1)
     began = last_work = time.time()

@@ -257,3 +257,9 @@ def test_the_dump_is_on_disk_before_the_guest_is_asked_to_shut_down():
     src = (RIG / "run-experiment.sh").read_text()
     dump, sync = src.index("dump-guest-memory $RUN/pass-dump.elf"), src.index('sync -f "$RUN/pass-dump.elf"')
     assert dump < sync < src.index("system_powerdown >")
+
+
+def test_the_watcher_can_leave_the_card_alone_while_the_driver_starts():
+    """Boot 129 (2026-12-30) hung a second after the driver loaded, with the watcher reading the card."""
+    src = (RIG / "live-watch.py").read_text()
+    assert src.index("time.sleep(a.hands_off)") < src.index("bar = guard.open_bar()")
