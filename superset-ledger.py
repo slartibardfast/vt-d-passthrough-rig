@@ -8,14 +8,18 @@ name the same item. With --plan, every anchor must exist as a `### Heading {#anc
 file (the host's gate passes --plan; the rig's CI runs the shape-only check so the rig stays
 self-contained).
 
-Usage: superset-ledger.py --verify [--plan PATH] [--ledger PATH]
+With --receipts, the host's .host-task-receipts, a row may not outlive its task: one still absent, partial or
+open under a receipted closer fails, and so does one marked closed or waived before its closer has a receipt.
+
+Usage: superset-ledger.py --verify [--plan PATH] [--receipts PATH] [--ledger PATH]
 """
 import argparse, pathlib, re, sys
 
 COLUMNS = ["id", "family", "item", "state", "closer", "note"]
 FAMILIES = {"peer-documented", "peer-undocumented", "peer-verification", "base-stage-edits",
             "powerplay-assert", "powerplay", "coupling", "hang", "display", "waiver", "instrument"}
-STATES = {"absent", "present", "partial", "open"}
+UNSETTLED = {"absent", "partial", "open"}
+STATES = UNSETTLED | {"present", "closed", "waived"}
 ANCHOR = re.compile(r"^plan/0012#[a-z0-9-]+$")
 DEFAULT_LEDGER = pathlib.Path(__file__).resolve().parent / "fixtures/superset/ledger.tsv"
 
@@ -40,12 +44,15 @@ def main():
     ap.add_argument("--verify", action="store_true", required=True)
     ap.add_argument("--ledger", default=str(DEFAULT_LEDGER))
     ap.add_argument("--plan")
+    ap.add_argument("--receipts")
     a = ap.parse_args()
     path = pathlib.Path(a.ledger)
     if not path.exists():
         raise SystemExit("ledger: %s does not exist" % path)
     seen_ids, seen_items, errors = set(), {}, []
     plan = pathlib.Path(a.plan).read_text() if a.plan else None
+    receipted = set(re.findall(r'^\[receipt "([^"]+)"\]', pathlib.Path(a.receipts).read_text(), re.M)) \
+        if a.receipts else None
     for n, r in rows(path):
         where = "line %d (%s)" % (n, r["id"])
         if not r["id"] or r["id"] in seen_ids:
@@ -65,6 +72,11 @@ def main():
             errors.append("%s: closer %r is not a plan/0012 task anchor" % (where, r["closer"]))
         elif plan is not None and ("{#%s}" % r["closer"].split("#", 1)[1]) not in plan:
             errors.append("%s: anchor %s not found in the plan" % (where, r["closer"]))
+        if receipted is not None:
+            if r["state"] in UNSETTLED and r["closer"] in receipted:
+                errors.append("%s: stale, still %s though %s has a receipt" % (where, r["state"], r["closer"]))
+            if r["state"] in ("closed", "waived") and r["closer"] not in receipted:
+                errors.append("%s: marked %s, but %s has no receipt" % (where, r["state"], r["closer"]))
     if errors:
         for e in errors:
             print("ledger: FAIL:", e, file=sys.stderr)

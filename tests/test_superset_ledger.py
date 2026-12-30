@@ -61,3 +61,28 @@ def test_duplicate_id_fails():
         r = run("--verify", "--ledger", bad)
         assert r.returncode != 0
         assert "duplicate id" in r.stderr
+
+
+def with_receipts(tmp_path, state, disposition):
+    ledger = tmp_path / "ledger.tsv"
+    ledger.write_text(open(LEDGER).readline() + "x-row\tinstrument\tan item\t%s\tplan/0012#a-task\ta note\n" % state)
+    receipts = tmp_path / "receipts"
+    receipts.write_text('[receipt "plan/0012#other"]\n    disposition = done\n' + (
+        '\n[receipt "plan/0012#a-task"]\n    disposition = %s\n' % disposition if disposition else ""))
+    return run("--verify", "--ledger", str(ledger), "--receipts", str(receipts))
+
+
+def test_a_finished_closer_does_not_leave_its_row_open(tmp_path):
+    """On 2026-12-30 thirty rows still read absent or open after their closing tasks were done."""
+    for state in ("absent", "partial", "open"):
+        for disposition in ("done", "skip"):
+            r = with_receipts(tmp_path, state, disposition)
+            assert r.returncode != 0 and "stale" in r.stderr, (state, disposition)
+        assert with_receipts(tmp_path, state, None).returncode == 0
+    assert with_receipts(tmp_path, "closed", "done").returncode == 0
+
+
+def test_a_row_is_not_closed_before_its_closer(tmp_path):
+    for state in ("closed", "waived"):
+        r = with_receipts(tmp_path, state, None)
+        assert r.returncode != 0 and "no receipt" in r.stderr, state
