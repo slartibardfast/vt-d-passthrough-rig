@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Classify PowerPlay boot evidence without turning missing evidence into a pass."""
+"""Classify PowerPlay boot evidence without turning missing evidence into a pass.
+
+The driver prints no line when PowerPlay finishes, so completion is read from the card (call/0069): the DPM
+table in the run's `smc-after.bin`, and one sampled clock index above 0 in its `clock-samples.jsonl`. Both
+files are named with their digests in the run's `pp-completion.json`, which `--bind` writes.
+"""
 
 import argparse
 import hashlib
@@ -7,6 +12,8 @@ import json
 from pathlib import Path
 import re
 import sys
+
+import dpm_table
 
 
 CLEAN = "CLEAN"
@@ -37,6 +44,41 @@ def safe_artifact(run, name, expected_sha, allow_empty=False):
     if digest(full) != expected_sha:
         raise ValueError(f"artifact digest mismatch: {name}")
     return full
+
+
+COMPLETION_FILES = ("smc-after.bin", "clock-samples.jsonl")
+CLOCK_INDICES = 0x1F0F00    # CURR_SCLK_INDEX and CURR_MCLK_INDEX of TARGET_AND_CURRENT_PROFILE_INDEX
+
+
+def bind_completion(run):
+    """Name the two completion files with their digests, so a later reader knows they are the run's."""
+    doc = {name: digest(run / name) for name in COMPLETION_FILES}
+    (run / "pp-completion.json").write_text(json.dumps(doc, indent=1) + "\n")
+
+
+def dpm_completion(run):
+    """The reasons PowerPlay is not shown complete; an empty list means both halves are there."""
+    if not (run / "pp-completion.json").is_file():
+        return ["the run carries no pp-completion.json"]
+    try:
+        bound = load_json(run / "pp-completion.json")
+        smc, clocks = (safe_artifact(run, name, bound[name]) for name in COMPLETION_FILES)
+        samples = [int(row["profile"], 16) for row in map(json.loads, clocks.read_text().splitlines())
+                   if "profile" in row]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return [f"the completion evidence does not read: {error}"]
+    missing = []
+    try:
+        ok, why = dpm_table.judge(dpm_table.decode(smc.read_bytes()))
+    except ValueError as error:
+        ok, why = False, str(error)
+    if not ok:
+        missing.append(f"no usable DPM table in the SMC's memory: {why}")
+    if not samples:
+        missing.append("no clock sample was read")
+    elif not any(value & CLOCK_INDICES for value in samples):
+        missing.append(f"all {len(samples)} clock samples read level 0")
+    return missing
 
 
 def evaluate(run, markers_path):
@@ -81,6 +123,10 @@ def evaluate(run, markers_path):
     failure_lines = [line for line in combined.splitlines()
                      if any(pattern.search(line) for pattern in failure_patterns)]
     completed = any(pattern.search(kdc) for pattern in completion_patterns)
+    not_complete = []
+    if not completed and markers.get("dpm_state") is True:
+        not_complete = dpm_completion(run)
+        completed = not not_complete
 
     if failure_lines:
         return {"status": ASSERT_FAIL,
@@ -120,7 +166,7 @@ def evaluate(run, markers_path):
                     "reasons": ["manual resume without a declared assert"]}
         if not completed:
             return {"status": INCONCLUSIVE,
-                    "reasons": ["no measured positive PowerPlay completion marker"]}
+                    "reasons": ["no measured positive PowerPlay completion marker"] + not_complete}
         return {"status": CLEAN, "reasons": ["positive completion and no assert"]}
 
     fingerprints = set()
@@ -159,7 +205,7 @@ def evaluate(run, markers_path):
         return {"status": INCONCLUSIVE, "reasons": [str(error)]}
     if not completed:
         return {"status": INCONCLUSIVE,
-                "reasons": ["caught assert lacks later positive PowerPlay completion"]}
+                "reasons": ["caught assert lacks later positive PowerPlay completion"] + not_complete}
     return {"status": EXPECTED,
             "reasons": ["one predeclared catch with bound evidence and completed resume"]}
 
@@ -179,7 +225,11 @@ def main(argv=None):
     parser.add_argument("--markers", type=Path,
                         default=root / "fixtures" / "graft" / "pp-markers.json")
     parser.add_argument("--allow-expected", action="store_true")
+    parser.add_argument("--bind", action="store_true",
+                        help="first write pp-completion.json over the run's two completion files")
     args = parser.parse_args(argv)
+    if args.bind:
+        bind_completion(args.run)
     verdict = evaluate(args.run, args.markers)
     write_verdict(args.run, verdict)
     print(f"{verdict['status']}: " + "; ".join(verdict["reasons"]))

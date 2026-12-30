@@ -134,3 +134,74 @@ def test_wrapper_returns_zero_for_expected_only_when_allowed(tmp_path):
     assert pp_verdict.main(argv) == 10
     assert pp_verdict.main(argv + ["--allow-expected"]) == 0
     assert json.loads((run / "pp-verdict.json").read_text())["status"] == pp_verdict.EXPECTED
+
+
+# The completion marker (call/0069): the DPM table in the SMC's memory and a sampled clock above level 0.
+# The table bytes come from test_dpm_table's builder; made-up bytes prove the rule, not the hardware.
+
+def with_dpm(tmp_path, table=True, profiles=("0x0", "0x10100"), bind=True, kdc="quiet\n"):
+    import dpm_table
+    import struct
+    run, markers = fixture(tmp_path, kdc=kdc)
+    markers.write_text(json.dumps({"init_completed": [], "dpm_state": True,
+                                   "assert_patterns": json.loads(REAL_MARKERS.read_text())["assert_patterns"],
+                                   "failure_patterns": []}))
+    words = [0] * 0x2000
+    where = 0x20100
+
+    def put(addr, value):
+        words[(addr - dpm_table.BASE) // 4] = value
+    if table:
+        put(dpm_table.TABLE_PTR, where)
+        put(where + dpm_table.COUNTS, int.from_bytes(bytes([8, 2, 1, 0]), "big"))
+        for i, clock in enumerate(dpm_table.SCLK):
+            at = where + dpm_table.GRAPHICS + i * dpm_table.GRAPHICS_SIZE
+            put(at + 4, 1000 * dpm_table.VOLTAGE_SCALE)
+            put(at + 0xC, clock)
+        for i, clock in enumerate(dpm_table.MCLK):
+            at = where + dpm_table.MEMORY + i * dpm_table.MEMORY_SIZE
+            put(at, 1000 * dpm_table.VOLTAGE_SCALE)
+            put(at + 0x10, clock)
+    (run / "smc-after.bin").write_bytes(struct.pack("<%dI" % len(words), *words))
+    (run / "clock-samples.jsonl").write_text(
+        '{"t": 0, "msg": "0x14a"}\n' + "".join('{"t": 1, "profile": "%s"}\n' % p for p in profiles))
+    if bind:
+        pp_verdict.bind_completion(run)
+    return run, markers
+
+
+REAL_MARKERS = Path(__file__).resolve().parent.parent / "fixtures" / "graft" / "pp-markers.json"
+
+
+def test_both_halves_make_a_clean_boot(tmp_path):
+    run, markers = with_dpm(tmp_path)
+    verdict = pp_verdict.evaluate(run, markers)
+    assert verdict["status"] == pp_verdict.CLEAN, verdict
+
+
+def test_each_missing_half_is_named(tmp_path):
+    for name, kw, why in (("a", {"table": False}, "DPM table"), ("b", {"profiles": ("0x0",) * 60}, "level 0"),
+                          ("c", {"profiles": ()}, "no clock sample"), ("d", {"bind": False}, "pp-completion")):
+        (tmp_path / name).mkdir()
+        verdict = pp_verdict.evaluate(*with_dpm(tmp_path / name, **kw))
+        assert verdict["status"] == pp_verdict.INCONCLUSIVE, name
+        assert any(why in r for r in verdict["reasons"]), (name, verdict)
+
+
+def test_a_changed_file_is_not_a_witness(tmp_path):
+    run, markers = with_dpm(tmp_path)
+    (run / "clock-samples.jsonl").write_text('{"t": 1, "profile": "0x70100"}\n')
+    assert status(run, markers) == pp_verdict.INCONCLUSIVE
+
+
+def test_completion_does_not_excuse_an_error_or_a_warning(tmp_path):
+    for name, line in (("e", "Error[PP_PowerPlay]: cislands_hwmgr.c[6696]  -- Assertion 'x' has failed: y"),
+                       ("w", "oWarning[PP_PowerPlay]: peci.c[1107]  -- 'x' is false: timed out!")):
+        (tmp_path / name).mkdir()
+        run, markers = with_dpm(tmp_path / name, kdc=line + "\n")
+        assert status(run, markers) == pp_verdict.ASSERT_FAIL, name
+
+
+def test_the_shipped_markers_use_the_dpm_state():
+    markers = json.loads(REAL_MARKERS.read_text())
+    assert markers["dpm_state"] is True and markers["init_completed"] == []

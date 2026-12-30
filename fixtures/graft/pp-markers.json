@@ -1,11 +1,13 @@
 {
   "init_completed": [],
+  "dpm_state": true,
   "assert_patterns": [
-    "(?i)(?:PowerPlay|\\bPP\\b).*assert|assert.*(?:PowerPlay|\\bPP\\b)"
+    "(?i)(?:PowerPlay|\\bPP\\b).*assert|assert.*(?:PowerPlay|\\bPP\\b)",
+    "(?:Error|Warning)\\[PP_PowerPlay\\]"
   ],
   "failure_patterns": [
     "(?i)Invalid ASIC family",
     "(?i)PowerPlay uninitialization failed"
   ],
-  "note": "No positive PP initialization marker is measured at this pin. Real boots remain INCONCLUSIVE until a measured marker is added and reviewed."
+  "note": "The driver prints no completion line. call/0069 (accepted 2026-12-30): completion is the DPM table in SMC memory and a sampled clock index above 0, both bound by the run's pp-completion.json."
 }
