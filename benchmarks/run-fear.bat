@@ -5,7 +5,7 @@ rem installed the runner records the benchmark as missing rather than leaving si
 set VOL=%~1
 set OUT=%~2
 set LOGS=%~3
-set EXE=%VOL%\bench\fear\FEAR.exe
+set EXE=%~dp0fear\FEAR.exe
 if exist %EXE% goto run
 echo benchmark=fear status=missing >> %OUT%
 goto :eof

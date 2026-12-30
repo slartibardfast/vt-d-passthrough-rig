@@ -5,7 +5,7 @@ rem step, which stops for dc's word. Until it is installed the runner records it
 set VOL=%~1
 set OUT=%~2
 set LOGS=%~3
-set EXE=%VOL%\bench\gdi2d\gdi2d-bench.exe
+set EXE=%~dp0gdi2d\gdi2d-bench.exe
 if exist %EXE% goto run
 echo benchmark=gdi2d status=missing >> %OUT%
 goto :eof
