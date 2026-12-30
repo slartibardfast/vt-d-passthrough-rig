@@ -1,7 +1,7 @@
 """The x32 peer-site translation table is generated, not hand-kept.
 
-`x32-parity.py` probes every peer site against the four binaries of the
-transplant chain (stock pack3, stageE, the C-E candidate, table-full) and the
+`x32-parity.py` probes every peer site against the five binaries of the
+transplant chain (stock pack3, stageE, the C-E candidate, table-full, hawaii-link) and the
 committed table in work/rea/x32-parity.generated.tsv is exactly its output.
 The test regenerates and compares, skip-if-any-input-is-missing, so a table
 edit that the binaries do not support fails here.
@@ -20,6 +20,7 @@ INPUTS = [
     os.path.join(RIG, "work", "rea", "stageE-ati2mtag.sys"),
     os.path.join(RIG, "work", "candidates", "combined-ati2mtag.sys"),
     os.path.join(RIG, "work", "candidates", "combined-hawaii-table-full.sys"),
+    os.path.join(RIG, "work", "candidates", "hawaii-link.sys"),
     os.path.join(RIG, "fixtures", "graft", "donor-smc-win7-14.4.bin"),
 ]
 
@@ -47,3 +48,13 @@ def test_the_checker_oracle_is_table_full_not_the_base():
                         "work/candidates/combined-hawaii-table-full.sys"],
                        capture_output=True, text=True, cwd=RIG)
     assert r.returncode == 0
+
+
+@pytest.mark.skipif(not all(os.path.exists(p) for p in INPUTS),
+                    reason="transplant-chain images not ingested")
+def test_the_whole_port_carries_the_capability_struct():
+    """max_tile_pipes is the field that reads 4 in stock and 16 in the peer's build."""
+    lines = [l.split("\t") for l in open(TSV).read().splitlines()]
+    cap = next(l for l in lines if l[0].startswith("cap struct"))
+    assert cap[1] == "0x226D1C"
+    assert "stock=MISSING" in cap[3] and "hawaii-link=ok" in cap[3]

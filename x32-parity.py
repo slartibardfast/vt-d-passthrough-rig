@@ -15,6 +15,8 @@ STOCK = "work/rea/pack3-x64-ati2mtag.sys"
 STAGE_E = "work/rea/stageE-ati2mtag.sys"
 COMBINED = "work/candidates/combined-ati2mtag.sys"
 TABLE_FULL = "work/candidates/combined-hawaii-table-full.sys"
+LINK = "work/candidates/hawaii-link.sys"
+SMC_IMAGE = "fixtures/graft/hawaii_smc.bin"   # 256 bytes of header, then the ucode
 DONOR = "fixtures/graft/donor-smc-win7-14.4.bin"
 
 
@@ -29,16 +31,27 @@ def dword(b, off):
 def main():
     imgs = {}
     for name, path in (("stock", STOCK), ("stageE", STAGE_E),
-                       ("combined", COMBINED), ("table-full", TABLE_FULL)):
+                       ("combined", COMBINED), ("table-full", TABLE_FULL),
+                       ("hawaii-link", LINK)):
         imgs[name] = open(path, "rb").read()
     donor = open(DONOR, "rb").read()
+    ucode = open(SMC_IMAGE, "rb").read()[256:]
     rows = []
 
-    def row(item, x64_off, expect, probe, note):
+    def stubbed(b):
+        # manifest-hawaii-powertune jumps out of the device-ID switch before the compare runs
+        return b[0x119D4F] == 0xE9
+
+    def routed(b):
+        # manifest-smc-routing puts Hawaii's own image in the driver's normal source buffer (call/0064)
+        return b[0x319F20:0x319F20 + len(ucode)] == ucode
+
+    def row(item, x64_off, expect, probe, note, replaced=None):
         states = []
         for name, b in imgs.items():
             try:
-                states.append("%s=%s" % (name, "ok" if probe(b) else "MISSING"))
+                states.append("%s=%s" % (name, "ok" if probe(b) else
+                                         "replaced" if replaced and replaced(b) else "MISSING"))
             except Exception as e:
                 states.append("%s=err" % name)
         rows.append((item, x64_off, expect, " ".join(states), note))
@@ -51,11 +64,13 @@ def main():
     # the device-ID switch retarget: the peer's sub eax,0x67B0
     row("device-ID switch retarget", "0x119D4F", "2d b0 67 00 00",
         lambda b: b[0x119D4F:0x119D54] == bytes.fromhex("2db0670000"),
-        "the switch delta (peer 2.4); stock and stageE carry sub eax,0x6640")
+        "the switch delta (peer 2.4); stock and stageE carry sub eax,0x6640; "
+        "hawaii-link jumps to its power-tuning stub here", stubbed)
     # the 0x67B1 branch fix (peer Test AA): byte at 0x119D5C
     row("67B1 branch fix", "0x119D5C", "peer Test AA byte",
         lambda b: b[0x119D5C] != imgs["stock"][0x119D5C],
-        "the branch fix (peer 2.4); compared against stock")
+        "the branch fix (peer 2.4); compared against stock; past the stub's jump on "
+        "hawaii-link", stubbed)
     # tile table PIPE_CONFIG 17 across 32 entries (packed offsets 0x226600..0x226700)
     def tiles(b):
         for i in range(32):
@@ -66,11 +81,12 @@ def main():
     row("tile table PIPE_CONFIG 17", "0x226600", "32 entries",
         tiles, "the tile-table delta (peer 2.1)")
     # capability struct
-    row("cap struct 16/4/4/11", "0x226D24",
+    row("cap struct 16/4/4/11", "0x226D1C",
         "16/4/4/11",
-        lambda b: (dword(b, 0x226D24), dword(b, 0x226D44),
+        lambda b: (dword(b, 0x226D1C), dword(b, 0x226D44),
                    dword(b, 0x226D54), dword(b, 0x226D5C)) == (16, 4, 4, 11),
-        "the caps delta (peer 2.2); max_tile_pipes 16 is table-full only; stageE and combined read 7")
+        "the caps delta (peer 2.2); the first field was read at 0x226D24 until 2026-12-30, which is "
+        "another field, 7 in stock, where the peer's stock value is 4")
     # raster SE half
     row("raster SE half", "0x226D64", "0x3A000012 / 0x2E",
         lambda b: dword(b, 0x226D64) == 0x3A000012 and dword(b, 0x226D84) == 0x2E,
@@ -78,7 +94,8 @@ def main():
     # the SMC slot donor fill
     row("SMC slot donor fill", "0x2E28AB", "donor 100355ef",
         lambda b: sha(b[0x2E28AB:0x2E28AB + len(donor)]) == sha(donor),
-        "the slot fill (peer Test H); a DELTA, not part of any base")
+        "the slot fill (peer Test H); a DELTA, not part of any base; "
+        "hawaii-link carries Hawaii's image in the source buffer instead", routed)
     # the descriptor redirect - a DELTA from stageE, not part of it
     row("descriptor redirect P1", "0x8EDF5", "lea 0x303728",
         lambda b: b[0x8EDF5:0x8EDFC] == bytes.fromhex("4c8d2d2c3f2600"),

@@ -7,7 +7,7 @@ import sys
 PATH = sys.argv[1] if len(sys.argv) > 1 else "work/candidates/combined-hawaii-table-full.sys"
 SIZE = 8525824
 SWITCH = bytes.fromhex("2d b0 67 00 00")
-FIELDS = ((0x226D24, 16, "max_tile_pipes"), (0x226D44, 4, "max_shader_engines"),
+FIELDS = ((0x226D1C, 16, "max_tile_pipes"), (0x226D44, 4, "max_shader_engines"),
           (0x226D54, 4, "max_backends_per_se"), (0x226D5C, 11, "max_cu_per_sh"),
           (0x226D64, 0x3A000012, "PA_SC_RASTER_CONFIG"), (0x226D84, 0x2E, "PA_SC_RASTER_CONFIG_1"))
 # The walk at file 0x8EDF5 loads the table object; the reader at 0xA9BC4 turns that object into
