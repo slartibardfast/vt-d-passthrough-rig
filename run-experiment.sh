@@ -154,9 +154,13 @@ esac
 # The clock is read from the machine; WINDOW_NOW exists so a test can exercise both sides of the
 # condition without waiting for the hour. Production never sets it.
 NOW=${WINDOW_NOW:-$(date -u +%H%M)}
+# The machine's owner may open it early: WINDOW_OPENED_BY names whose word and when, and run.json keeps it.
 if [ "$NOW" -lt 1200 ] && [ "$NOW" -ge 615 ]; then
-  printf 'the hardware window is closed (06:15 to 12:00 UTC); no guest is started\n' >&2
-  exit 2
+  if [ -z "${WINDOW_OPENED_BY:-}" ]; then
+    printf 'the hardware window is closed (06:15 to 12:00 UTC); no guest is started\n' >&2
+    exit 2
+  fi
+  printf 'the closed hardware window was opened by %s\n' "$WINDOW_OPENED_BY" >&2
 fi
 # The guest check comes from guest-running.sh, which holds the rule and the reason for it:
 # a command-line match was measured catching shells that only mention the binary.
@@ -649,6 +653,7 @@ KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
     exit 2; }
 
 amend "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "outcome=booting"
+[ -z "${WINDOW_OPENED_BY:-}" ] || amend "window_opened_by=$WINDOW_OPENED_BY"
 
 if [ -n "$SMC_TRACE_RUN" ]; then
   amend "smc_trace=attempted" "smc_trace_file=vfio-trace.log"

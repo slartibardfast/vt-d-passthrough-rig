@@ -39,6 +39,7 @@ DISPLAY_ARGS=()
   DISPLAY_ARGS=(--display-package "$ATTR_DISPLAY_PACKAGE" --display-inf "$ATTR_DISPLAY_INF")
 
 in_window() {
+  [ -z "${WINDOW_OPENED_BY:-}" ] || return 0   # the owner's word, kept in run.json by the launcher
   h=$(date -u +%H | sed 's/^0//')
   # window 12:00-06:15 UTC: open when the hour is >= 12 or the time is before 06:15
   if [ "$h" -ge 12 ]; then return 0; fi
