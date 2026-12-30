@@ -1,0 +1,16 @@
+{
+ "delta_id": "hawaii-link",
+ "base_size": 8559104,
+ "base_sha256": "db81be4ffbf874398b5bfcfbadb1651cb9dfef27efc84a339d36f14e911cc079",
+ "output_size": 8559104,
+ "output_sha256": "80ff2efd1676ff3a33023fe3e0a721d67a6e4529ff32a37ce83d61f95fdb43da",
+ "deployable": true,
+ "changed_ranges": [
+  [
+   "0xfd543",
+   "0xfd544"
+  ]
+ ],
+ "changed_bytes": 1,
+ "donors": {}
+}

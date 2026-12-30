@@ -1,0 +1,14 @@
+{
+ "description": "The PCIe level mask is not sent to the SMC, on hawaii-superset.",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0xFD543",
+   "bytes": "eb",
+   "note": "PPSMC_MSG_PCIeDPM_SetEnabledMask: this SMC does not answer it"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}

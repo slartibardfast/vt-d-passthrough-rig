@@ -66,6 +66,11 @@ def drive_thermal(image):
                     stop_at=(h.va_of_file(late.TH_STOP),))
 
 
+
+def drive_masks(image):
+    late.upload_masks(image)
+
+
 # The driver's own memory-controller writer and the two register helpers it calls. The parent's guard
 # turned this card away before them.
 MC_WRITER = {0xE83B0, 0xE8444, 0x10F63C, 0x10F675, 0x10F67F, 0x10F6C8, 0x10F6D5, 0x10F766,
@@ -81,6 +86,7 @@ RUNGS = {   # rung: (parent image, its driver, unchanged blocks the parent did n
     "evv-reader": ("work/candidates/hawaii-mc.sys", drive_evv, set()),
     "hawaii-powertune": ("work/candidates/evv-reader.sys", drive_powertune, set()),
     "hawaii-superset": ("work/candidates/hawaii-powertune.sys", drive_thermal, set()),
+    "hawaii-link": ("work/candidates/hawaii-superset.sys", drive_masks, set()),
 }
 
 

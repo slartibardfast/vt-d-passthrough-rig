@@ -64,6 +64,11 @@ delta_paths() {
       EXPECT=$DELTA_ROOT/fixtures/graft/manifest-hawaii-superset.expect.json
       BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/candidates/hawaii-powertune.sys}
       ;;
+    hawaii-link)
+      MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-hawaii-link.json
+      EXPECT=$DELTA_ROOT/fixtures/graft/manifest-hawaii-link.expect.json
+      BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/candidates/hawaii-superset.sys}
+      ;;
     # call/0068: the hang row's control, cut on the base channel's driver. Never a release candidate.
     mc-only)
       MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-mc-only.json
@@ -75,4 +80,4 @@ delta_paths() {
   return 0
 }
 
-delta_names() { printf '%s\n' descriptor dispatch smc descriptor-smc combined smc-routing hawaii-mc evv-reader hawaii-powertune hawaii-superset mc-only; }
+delta_names() { printf '%s\n' descriptor dispatch smc descriptor-smc combined smc-routing hawaii-mc evv-reader hawaii-powertune hawaii-superset hawaii-link mc-only; }

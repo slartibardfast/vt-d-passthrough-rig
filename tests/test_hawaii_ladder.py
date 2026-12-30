@@ -59,6 +59,27 @@ def test_the_evv_reader_survives_the_later_rungs(superset):
     assert superset[0xF8203:0xF82BF] == body
 
 
+def upload_masks(image):
+    """The level-mask upload on this card's dump values: (return value, messages sent)."""
+    import unicorn.x86_const as xc
+    h, calls = harness(image)
+    h.write_bytes(S + 0x48, struct.pack("<Q", S + 0x1000))
+    h.write_bytes(S + 0x1000 + 0x165C, struct.pack("<III", 0xFF, 0x2, 0x15))
+    sent = []
+    h.stub_function(0xE83B0, lambda uc: 1)
+    h.stub_function(0x12BAD4, lambda uc: sent.append(h.uc.reg_read(xc.UC_X86_REG_RDX) & 0xFFFF) or 1)
+    h.stub_function(0x10DDB0, lambda uc: 1)
+    r = h.call_function(0x10DEAC, rcx=S)
+    assert r["reason"] == "returned" and calls == []
+    return r["regs"]["RAX"], sent
+
+
+def test_the_pcie_level_mask_is_never_sent(rungs):
+    """radeon's ci_upload_dpm_level_enable_mask compiles this message out, amdgpu's smu7 has none."""
+    assert upload_masks(rungs["hawaii-superset"][2]) == (1, [0x145, 0x146, 0x167])
+    assert upload_masks(rungs["hawaii-link"][2]) == (1, [0x145, 0x146])
+
+
 @pytest.mark.parametrize("did", [0x67B0, 0x67B1, 0x67B9, 0x67BE])
 def test_the_powertune_select_stores_hawaiis_table_and_runs_on(superset, did):
     h, calls = harness(superset)

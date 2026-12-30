@@ -4,12 +4,14 @@
 The ladder is a chain in which each manifest is cut on the image before it:
 
   smc-routing -> hawaii-mc -> evv-reader -> hawaii-powertune -> hawaii-superset
+    -> hawaii-link
 
-The first three have their own manifests (call/0064, call/0067, call/0065). This builds the last two
+The first three have their own manifests (call/0064, call/0067, call/0065). This builds the last three
 from the items the recorded row carried, unchanged in what they do:
 
   hawaii-powertune   the Hawaii powertune select (powertune_stub.py) in its own section
   hawaii-superset    the two vddci dependency compares not carried (JZ -> JMP)
+  hawaii-link        the PCIe level mask is not sent (JNE -> JMP), as Linux does on this family
 
 `compose_superset.py` stays as the builder of the recorded attribution row. Its rungs carry the
 0x79 bound and the leakage stub that never ran, and the emulation gate refuses them.
@@ -52,8 +54,16 @@ def thermal(_base):
             for site in compose_superset.THERMAL_SITES], {}
 
 
+
+def link(_base):
+    # FUN_0010deac's own skip, taken when its PCIe key at priv+0x1674 is disabled, always taken.
+    return [{"op": "patch", "at": "0xFD543", "bytes": "eb",
+             "note": "PPSMC_MSG_PCIeDPM_SetEnabledMask: this SMC does not answer it"}], {}
+
+
 RUNGS = (("hawaii-powertune", "The Hawaii powertune select, on evv-reader.", powertune),
-         ("hawaii-superset", "The vddci dependency compares not carried, on hawaii-powertune.", thermal))
+         ("hawaii-superset", "The vddci dependency compares not carried, on hawaii-powertune.", thermal),
+         ("hawaii-link", "The PCIe level mask is not sent to the SMC, on hawaii-superset.", link))
 
 
 def expectation(name, base, out, donors):

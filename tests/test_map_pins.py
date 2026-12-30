@@ -27,7 +27,9 @@ IMAGES = {SHA: "work/rea/combined-ati2mtag.sys",
           "477d05c91376d8e5efaa1c49972ad20c9c913d5936b7fdd68619676e8ad95bd8":
           "work/candidates/hawaii-powertune.sys",
           "db81be4ffbf874398b5bfcfbadb1651cb9dfef27efc84a339d36f14e911cc079":
-          "work/candidates/hawaii-superset.sys"}
+          "work/candidates/hawaii-superset.sys",
+          "80ff2efd1676ff3a33023fe3e0a721d67a6e4529ff32a37ce83d61f95fdb43da":
+          "work/candidates/hawaii-link.sys"}
 
 spec = __import__("importlib.util").util.spec_from_file_location("map_pins", TOOL)
 mp = __import__("importlib.util").util.module_from_spec(spec)
