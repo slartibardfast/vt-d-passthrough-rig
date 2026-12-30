@@ -4,18 +4,25 @@
  * minutes behind the "Tip Of The Day" box. This closes that box, answers No to Windows' offer to restart,
  * presses Run (control 1), and waits for the number beside "3DMark Score:".
  *
+ * Windows offers the restart when it has finished installing devices, about 11 seconds in. On boot 122 that box took
+ * the screen from a test that had started, and Direct3D reported a lost device. So Run waits for the offer, or
+ * for SETTLE seconds. An error box is closed and Run pressed again, three times in all.
+ *
  * Every window text it has not seen before goes to the log at once, flushed, so the host can read what the
  * guest is showing. No CRT: XP x64 has none of the current ones.
  *
  * Usage: drive-3dmark06.exe <log> <seconds> <command line of 3DMark06.exe>
- * Exit:  0 scores read, 3 the program ended first, 4 no score in time, 5 it could not be started
+ * Exit:  0 scores read, 3 the program ended first, 4 no score in time, 5 it could not be started,
+ *        6 an error box every time
  */
 #include <windows.h>
 
 static HANDLE out;
 static DWORD start, pid;
 static HWND mainwin;
-static int score;
+static HWND errbox;
+static int score, offered;
+#define SETTLE 60
 static DWORD seen[512], nseen;
 
 static void say(const char *kind, const char *a, const char *b)
@@ -42,6 +49,13 @@ static int fresh(const char *a, const char *b)
     return 1;
 }
 
+static int has(const char *t, const char *w)
+{
+    int i, n = lstrlenA(w);
+    for (; *t; t++) { for (i = 0; i < n && t[i] == w[i]; i++) ; if (i == n) return 1; }
+    return 0;
+}
+
 struct pair { const char *label; RECT at; char value[64]; LONG best; };
 
 static BOOL CALLBACK right_of(HWND h, LPARAM p)
@@ -61,7 +75,10 @@ static BOOL CALLBACK child(HWND h, LPARAM p)
     if (!IsWindowVisible(h)) return TRUE;
     GetWindowTextA(h, t, 600); GetWindowTextA((HWND)p, title, 200);
     if (t[0] && fresh(title, t)) say("text", title, t);
-    if (!lstrcmpA(title, "System Settings Change") && !lstrcmpA(t, "&No")) PostMessageA(h, BM_CLICK, 0, 0);
+    if (!lstrcmpA(title, "System Settings Change") && !lstrcmpA(t, "&No")) {
+        PostMessageA(h, BM_CLICK, 0, 0); offered = 1;
+    }
+    if (has(t, " failed")) errbox = (HWND)p;
     if (!lstrcmpA(t, "3DMark Score:")) {
         struct pair w; w.label = t; w.value[0] = 0; w.best = 0x7fffffff; GetWindowRect(h, &w.at);
         EnumChildWindows((HWND)p, right_of, (LPARAM)&w);
@@ -96,7 +113,7 @@ static BOOL CALLBACK top(HWND h, LPARAM p)
 
 void EntryPoint(void)
 {
-    char *c = GetCommandLineA(), log[MAX_PATH]; int i = 0, quote = 0, ready = 0, rc = 4; DWORD limit = 0, code;
+    char *c = GetCommandLineA(), log[MAX_PATH]; int i = 0, quote = 0, ready = 0, tries = 0, rc = 4; DWORD limit = 0, code;
     STARTUPINFOA s; PROCESS_INFORMATION pi; char dir[MAX_PATH]; char *q;
     for (; *c && (quote || *c != ' '); c++) if (*c == '"') quote = !quote;
     while (*c == ' ') c++;
@@ -118,9 +135,19 @@ void EntryPoint(void)
     pid = pi.dwProcessId; say("started", c, "");
     while ((GetTickCount() - start) / 1000 < limit) {
         Sleep(500);
-        mainwin = 0; score = 0; EnumWindows(top, 0);
-        if (ready == 0 && mainwin && IsWindowEnabled(mainwin)) {
-            ready = 1; say("run", "pressing control 1", ""); PostMessageA(GetDlgItem(mainwin, 1), BM_CLICK, 0, 0);
+        mainwin = 0; score = 0; errbox = 0; EnumWindows(top, 0);
+        if (errbox && mainwin && !IsWindowEnabled(mainwin)) {
+            HWND ok = GetDlgItem(errbox, 1);
+            if (!ok) ok = GetDlgItem(errbox, 2);
+            if (tries >= 3) { rc = 6; break; }
+            say("error-box", "closing it", ok ? "" : "no OK button found");
+            if (ok) PostMessageA(ok, BM_CLICK, 0, 0); else PostMessageA(errbox, WM_CLOSE, 0, 0);
+            ready = 0; nseen = 0; Sleep(1500); continue;
+        }
+        if (ready == 0 && mainwin && IsWindowEnabled(mainwin)
+            && (offered || (GetTickCount() - start) / 1000 >= SETTLE)) {
+            if (offered) Sleep(3000);
+            ready = 1; tries++; say("run", "pressing control 1", ""); PostMessageA(GetDlgItem(mainwin, 1), BM_CLICK, 0, 0);
         }
         if (score) {
             HWND h = 0;
@@ -135,7 +162,7 @@ void EntryPoint(void)
             char n[32]; GetExitCodeProcess(pi.hProcess, &code); wsprintfA(n, "%lu", code); say("ended", n, ""); rc = 3; break;
         }
     }
-    say("done", rc == 0 ? "scores read" : rc == 3 ? "the program ended first" : "no score in time", "");
+    say("done", rc == 0 ? "scores read" : rc == 3 ? "the program ended first" : rc == 6 ? "an error box every time" : "no score in time", "");
     TerminateProcess(pi.hProcess, 0);
     ExitProcess(rc);
 }
