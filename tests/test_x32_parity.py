@@ -21,6 +21,7 @@ INPUTS = [
     os.path.join(RIG, "work", "candidates", "combined-ati2mtag.sys"),
     os.path.join(RIG, "work", "candidates", "combined-hawaii-table-full.sys"),
     os.path.join(RIG, "work", "candidates", "hawaii-link.sys"),
+    os.path.join(RIG, "work", "candidates", "hawaii-tiling.sys"),
     os.path.join(RIG, "fixtures", "graft", "donor-smc-win7-14.4.bin"),
 ]
 
@@ -64,8 +65,12 @@ def test_the_whole_port_carries_the_capability_struct():
                     reason="transplant-chain images not ingested")
 def test_the_descriptor_redirect_is_reported_unreached_where_the_walk_is_skipped():
     """Stage D turned the branch before the walk (file 0x8EDF3) into a jump over it. The walk has no other entry
-    and is the reader's only caller, so on every build from stageE on the redirect changes nothing."""
+    and is the reader's only caller, so on those builds the redirect changes nothing. It is the walk over the
+    memory-bank table, and skipping it is what scrambled every AMD desktop."""
     rows = {l.split("\t")[0]: l.split("\t")[3] for l in open(TSV).read().splitlines()}
     for item in ("descriptor redirect P1", "reader P2"):
-        assert rows[item] == ("stock=MISSING stageE=unreached combined=ok,unreached "
-                              "table-full=ok,unreached hawaii-link=unreached"), item
+        assert rows[item] == ("stock=replaced stageE=unreached combined=ok,unreached "
+                              "table-full=ok,unreached hawaii-link=unreached hawaii-tiling=replaced"), item
+    broken = "stageE=MISSING combined=MISSING table-full=MISSING hawaii-link=MISSING hawaii-tiling=ok"
+    assert rows["bank table pointer"] == "stock=ok " + broken
+    assert rows["raster SE-pair half"] == "stock=MISSING " + broken

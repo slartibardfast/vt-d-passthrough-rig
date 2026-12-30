@@ -1,0 +1,28 @@
+{
+ "delta_id": "hawaii-tiling",
+ "base_size": 8559104,
+ "base_sha256": "80ff2efd1676ff3a33023fe3e0a721d67a6e4529ff32a37ce83d61f95fdb43da",
+ "output_size": 8559104,
+ "output_sha256": "52cf1106f32e1582c65d271a10d43769265fd631e5d29d50b4f7e69ce1eca428",
+ "deployable": true,
+ "changed_ranges": [
+  [
+   "0x8e89b",
+   "0x8e8a0"
+  ],
+  [
+   "0x8edf3",
+   "0x8edf4"
+  ],
+  [
+   "0x226d84",
+   "0x226d85"
+  ],
+  [
+   "0x226d90",
+   "0x226d91"
+  ]
+ ],
+ "changed_bytes": 8,
+ "donors": {}
+}

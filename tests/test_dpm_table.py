@@ -64,7 +64,7 @@ def runs(arm):
     return sorted((RIG / "work" / "runs").glob("attr-r*-%s-2026*/smc-after.bin" % arm))
 
 
-@pytest.mark.parametrize("arm", ["evv-reader", "hawaii-powertune", "hawaii-superset", "hawaii-link"])
+@pytest.mark.parametrize("arm", ["evv-reader", "hawaii-powertune", "hawaii-superset", "hawaii-link", "hawaii-tiling"])
 def test_the_recorded_boots_carry_the_roms_levels(arm):
     found = runs(arm)
     if not found:

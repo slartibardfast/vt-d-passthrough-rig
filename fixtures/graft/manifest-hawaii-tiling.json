@@ -1,0 +1,32 @@
+{
+ "description": "The memory-bank table reaches the card, on hawaii-link.",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0x226D84",
+   "bytes": "00",
+   "note": "the bank table's pointer, as shipped"
+  },
+  {
+   "op": "patch",
+   "at": "0x226D90",
+   "bytes": "2e",
+   "note": "PA_SC_RASTER_CONFIG_1, its x64 field"
+  },
+  {
+   "op": "patch",
+   "at": "0x8E89B",
+   "bytes": "8b80800000",
+   "note": "the accessor reads the pointer"
+  },
+  {
+   "op": "patch",
+   "at": "0x8EDF3",
+   "bytes": "74",
+   "note": "the walk over the table runs"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}

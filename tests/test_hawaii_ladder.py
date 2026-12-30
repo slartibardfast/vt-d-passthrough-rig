@@ -80,6 +80,41 @@ def test_the_pcie_level_mask_is_never_sent(rungs):
     assert upload_masks(rungs["hawaii-link"][2]) == (1, [0x145, 0x146])
 
 
+def tiling_writes(image):
+    """The driver's own tiling setup on the card's descriptor: the registers it writes, in dword offsets."""
+    import unicorn.x86_const as xc
+    h, _calls = harness(image)
+    h.write_bytes(S + 0x308, struct.pack("<Q", S + 0x400))
+    h.write_bytes(S + 0x418, struct.pack("<Q", S + 0x500))
+    h.write_bytes(S + 0x500, struct.pack("<Q", h.va_of_file(0x226D00)))
+    wrote = {}
+    h.stub_function(0xBC464, lambda uc: 1)
+    h.stub_function(0x97FE4, lambda uc: wrote.__setitem__(
+        uc.reg_read(xc.UC_X86_REG_RDX) & 0xFFFFFFFF, uc.reg_read(xc.UC_X86_REG_R8) & 0xFFFFFFFF) or 0)
+    r = h.call_function(0xBFE20, rcx=S, stop_at=(0xBFEA5,))
+    assert r["reason"] == "stopped_at"
+    return wrote
+
+
+def test_the_bank_table_reaches_the_card(rungs):
+    """On 2026-12-30 GB_MACROTILE_MODE0..15 held power-on noise, different on each shader engine."""
+    stock = struct.unpack_from("<16I", rungs["hawaii-link"][2], 0x226730)
+    for name, want in (("hawaii-link", {}), ("hawaii-tiling", {0x2664 + i: v for i, v in enumerate(stock)})):
+        wrote = tiling_writes(rungs[name][2])
+        assert [k for k in wrote if 0x2644 <= k < 0x2664] == list(range(0x2644, 0x2664)), name
+        assert {k: v for k, v in wrote.items() if k >= 0x2664} == want, name
+
+
+def test_the_misplaced_raster_value_is_moved_off_the_tables_pointer(rungs):
+    """The peer's 32-bit offset 0x70 is 0x90 here. 0x84 is the upper half of the bank table's pointer."""
+    image = rungs["hawaii-tiling"][2]
+    pointer, = struct.unpack_from("<Q", image, 0x226D80)
+    assert pointer == emulate.Harness(image).va_of_file(0x226770)
+    assert struct.unpack_from("<I", image, 0x226D90)[0] == 0x2E
+    # both functions the base had bent around the bad pointer read as AMD shipped them
+    assert image[0x8E89A:0x8E8A1] == bytes.fromhex("488b8080000000") and image[0x8EDF3] == 0x74
+
+
 @pytest.mark.parametrize("did", [0x67B0, 0x67B1, 0x67B9, 0x67BE])
 def test_the_powertune_select_stores_hawaiis_table_and_runs_on(superset, did):
     h, calls = harness(superset)

@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""compose_hawaii_ladder.py - the superset's last two rungs, on the reworked candidates.
+"""compose_hawaii_ladder.py - the superset's last rungs, on the reworked candidates.
 
 The ladder is a chain in which each manifest is cut on the image before it:
 
   smc-routing -> hawaii-mc -> evv-reader -> hawaii-powertune -> hawaii-superset
-    -> hawaii-link
+    -> hawaii-link -> hawaii-tiling
 
-The first three have their own manifests (call/0064, call/0067, call/0065). This builds the last three
-from the items the recorded row carried, unchanged in what they do:
+The first three have their own manifests (call/0064, call/0067, call/0065). This builds the last four.
+The first three of those are the items the recorded row carried, unchanged in what they do:
 
   hawaii-powertune   the Hawaii powertune select (powertune_stub.py) in its own section
   hawaii-superset    the two vddci dependency compares not carried (JZ -> JMP)
   hawaii-link        the PCIe level mask is not sent (JNE -> JMP), as Linux does on this family
+  hawaii-tiling      the memory-bank table reaches the card: three edits of the base are undone, and the
+                     peer's PA_SC_RASTER_CONFIG_1 goes to its x64 field
 
 `compose_superset.py` stays as the builder of the recorded attribution row. Its rungs carry the
 0x79 bound and the leakage stub that never ran, and the emulation gate refuses them.
@@ -61,9 +63,20 @@ def link(_base):
              "note": "PPSMC_MSG_PCIeDPM_SetEnabledMask: this SMC does not answer it"}], {}
 
 
+def tiling(_base):
+    # The base put the peer's 0x2E at descriptor +0x84, the upper half of the bank table's pointer (+0x80).
+    # It then replaced the table with an empty one and jumped over the walk that reads it, so nothing
+    # programmed GB_MACROTILE_MODE. The field is +0x90: FUN_000a5fd4 copies it to the register's value.
+    return [{"op": "patch", "at": "0x226D84", "bytes": "00", "note": "the bank table's pointer, as shipped"},
+            {"op": "patch", "at": "0x226D90", "bytes": "2e", "note": "PA_SC_RASTER_CONFIG_1, its x64 field"},
+            {"op": "patch", "at": "0x8E89B", "bytes": "8b80800000", "note": "the accessor reads the pointer"},
+            {"op": "patch", "at": "0x8EDF3", "bytes": "74", "note": "the walk over the table runs"}], {}
+
+
 RUNGS = (("hawaii-powertune", "The Hawaii powertune select, on evv-reader.", powertune),
          ("hawaii-superset", "The vddci dependency compares not carried, on hawaii-powertune.", thermal),
-         ("hawaii-link", "The PCIe level mask is not sent to the SMC, on hawaii-superset.", link))
+         ("hawaii-link", "The PCIe level mask is not sent to the SMC, on hawaii-superset.", link),
+         ("hawaii-tiling", "The memory-bank table reaches the card, on hawaii-link.", tiling))
 
 
 def expectation(name, base, out, donors):

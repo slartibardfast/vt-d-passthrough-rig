@@ -16,6 +16,7 @@ STAGE_E = "work/rea/stageE-ati2mtag.sys"
 COMBINED = "work/candidates/combined-ati2mtag.sys"
 TABLE_FULL = "work/candidates/combined-hawaii-table-full.sys"
 LINK = "work/candidates/hawaii-link.sys"
+TILING = "work/candidates/hawaii-tiling.sys"
 SMC_IMAGE = "fixtures/graft/hawaii_smc.bin"   # 256 bytes of header, then the ucode
 DONOR = "fixtures/graft/donor-smc-win7-14.4.bin"
 
@@ -32,7 +33,7 @@ def main():
     imgs = {}
     for name, path in (("stock", STOCK), ("stageE", STAGE_E),
                        ("combined", COMBINED), ("table-full", TABLE_FULL),
-                       ("hawaii-link", LINK)):
+                       ("hawaii-link", LINK), ("hawaii-tiling", TILING)):
         imgs[name] = open(path, "rb").read()
     donor = open(DONOR, "rb").read()
     ucode = open(SMC_IMAGE, "rb").read()[256:]
@@ -47,9 +48,13 @@ def main():
         return b[0x319F20:0x319F20 + len(ucode)] == ucode
 
     def skipped(b):
-        # stage D: the branch before the descriptor walk always jumps over it. The walk has no other entry,
-        # and it holds the only call to the reader at 0xA9BC4.
+        # stage D: the branch before the walk over the memory-bank table always jumps over it. The walk has no
+        # other entry, and it holds the only call to the reader at 0xA9BC4.
         return b[0x8EDF3:0x8EDF5] == bytes.fromhex("eb35")
+
+    def own_table(b):
+        # AMD's walk, over AMD's table: the pointer at descriptor +0x80 is whole and the walk runs
+        return b[0x8EDF3] == 0x74 and struct.unpack_from("<Q", b, 0x226D80)[0] == 0x238970
 
     def row(item, x64_off, expect, probe, note, replaced=None, unreached=None):
         states = []
@@ -95,9 +100,14 @@ def main():
         "the caps delta (peer 2.2); the first field was read at 0x226D24 until 2026-12-30, which is "
         "another field, 7 in stock, where the peer's stock value is 4")
     # raster SE half
-    row("raster SE half", "0x226D64", "0x3A000012 / 0x2E",
-        lambda b: dword(b, 0x226D64) == 0x3A000012 and dword(b, 0x226D84) == 0x2E,
+    row("raster SE half", "0x226D64", "0x3A000012",
+        lambda b: dword(b, 0x226D64) == 0x3A000012,
         "the raster delta (peer 2.3); packer half left stock")
+    row("raster SE-pair half", "0x226D90", "0x2E", lambda b: dword(b, 0x226D90) == 0x2E,
+        "PA_SC_RASTER_CONFIG_1, the peer's x86 +0x70; until 2026-12-30 it was put at 0x226D84")
+    row("bank table pointer", "0x226D80", "0x238970",
+        lambda b: struct.unpack_from("<Q", b, 0x226D80)[0] == 0x238970,
+        "its upper half, 0x226D84, held the misplaced 0x2E, so GB_MACROTILE_MODE was never programmed")
     # the SMC slot donor fill
     row("SMC slot donor fill", "0x2E28AB", "donor 100355ef",
         lambda b: sha(b[0x2E28AB:0x2E28AB + len(donor)]) == sha(donor),
@@ -106,11 +116,11 @@ def main():
     # the descriptor redirect - a DELTA from stageE, not part of it
     row("descriptor redirect P1", "0x8EDF5", "lea 0x303728",
         lambda b: b[0x8EDF5:0x8EDFC] == bytes.fromhex("4c8d2d2c3f2600"),
-        "a delta on top of stageE (combined = stageE + this, proven by diff); the walk is skipped from stageE on",
-        unreached=skipped)
+        "a delta on top of stageE (combined = stageE + this, proven by diff). The redirect stood in for the bank "
+        "table whose pointer the base had broken", own_table, unreached=skipped)
     row("reader P2", "0xA9BCC", "mov rax,r13; nop; nop",
         lambda b: b[0xA9BCC:0xA9BD1] == bytes.fromhex("4c89e89090"),
-        "a delta on top of stageE; its only caller is the skipped walk", unreached=skipped)
+        "a delta on top of stageE; its only caller is the walk over the bank table", own_table, unreached=skipped)
     p3 = {}
     for name, b in imgs.items():
         p3[name] = b[0xA9BD1:0xA9BD7].hex()

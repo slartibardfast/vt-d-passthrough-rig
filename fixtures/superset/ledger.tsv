@@ -6,7 +6,7 @@ peer-tile-table	peer-documented	32 tile-table entries PIPE_CONFIG P4 to P16 at 0
 peer-cap-struct	peer-documented	ASIC capability struct 16/4/4/11 at 0x226D1C..	present	plan/0012#the-peer-sites-translated-through-the-three-match-hops	amdgpu gfx.config values; diff range 0x226d1c, 105 bytes
 peer-raster-config	peer-documented	PA_SC_RASTER_CONFIG SE-half 0x3A000012 / 0x2E	present	plan/0012#the-peer-sites-translated-through-the-three-match-hops	peer Finding 7: packer half stays stock
 peer-smc-fill	peer-documented	Win7 14.4 Hawaii SMC donor into slot 0x2E28AB	closed	plan/0012#the-donor-repacked-in-the-slot-container-format	call/0064: hawaii_smc.bin is loaded instead; the repacked Win7 container is Iceland's
-peer-descriptor-redirect	peer-documented	descriptor-read redirect to the donor tail (P1 P2 P3)	closed	plan/0012#the-hawaii-smc-load-delta	not needed: the walk it feeds is dead code in the final build, jumped over at file 0x8EDF3 with no other entry
+peer-descriptor-redirect	peer-documented	descriptor-read redirect to the donor tail (P1 P2 P3)	closed	plan/0012#the-hawaii-smc-load-delta	not needed: it stood in for the memory-bank table whose pointer our base had broken; see base-bank-table
 peer-inf-entries	peer-documented	INF entries for 0x67B0/0x67B1 on ati2mtag_R505	present	plan/0012#the-escape-redirect-and-inf-parity	parity check rides that task
 peer-test-t-um	peer-documented	Test T: ati3duag escape 0x7306 redirect to UVD_UDEC_ADDR_CONFIG	waived	plan/0012#the-escape-redirect-and-inf-parity	call/0051: the redirect's five sites are loads, not escape calls; the peer found it inert
 peer-reg-landing	peer-verification	RLC_MAX_PG_CU 0x0E to 0x2C and the A.4 register table on hardware	closed	plan/0012#the-register-landing-checks-on-hardware	register-landing.py on attr-r2-hawaii-superset: LANDED, 7 of 7; RLC_MAX_PG_CU 0x2C at 0xC450
@@ -18,6 +18,7 @@ peer-evv-rewrite	peer-undocumented	Test H's rewritten EVV parser (ASIC_Profiling
 base-code-edit-1	base-stage-edits	stageE descriptor-table read patch at VA 0x9f278 (mov eax,[rax+0x80])	present	plan/0012#our-base-edits-inventoried-against-stock-pack3	stage A to E lineage; 5 bytes
 base-code-edit-2	base-stage-edits	stageE walk guard jmp to je at VA 0x9f680	present	plan/0012#our-base-edits-inventoried-against-stock-pack3	1 byte
 base-data-regions	base-stage-edits	device records, tile table, descriptor, checksum on stageE	present	plan/0012#our-base-edits-inventoried-against-stock-pack3	396 bytes total over 6 ranges vs stock pack3 x64
+base-bank-table	base-stage-edits	GB_MACROTILE_MODE never programmed: 0x2E on the table pointer, two edits around it	open	plan/0012#the-display-verdict-on-the-superset	hawaii-tiling restores the pointer and both functions, and puts 0x2E at 0x226D90
 assert-6696	powerplay-assert	cislands_hwmgr.c[6696] leakage ID (42 lines per boot)	closed	plan/0012#the-leakage-id-delta	leakage-id; zero lines on attr-r104 and attr-r106 of the final build
 assert-209	powerplay-assert	cislands_powertune.c[209] Unknown C.I. Device ID	closed	plan/0012#the-ci-device-id-delta	ci-did-switch; zero lines on attr-r104 and attr-r106 of the final build
 assert-6179	powerplay-assert	cislands_hwmgr.c[6179] Invalid ASIC family (guard at 0xfeeba)	closed	plan/0012#the-hawaii-smc-load-delta	call/0064 routes by ASIC revision; zero lines on the final build
@@ -33,7 +34,7 @@ hang-attribution	hang	the miniport start hang, unattributed per item	waived	plan
 smc-starter-residue	hang	who starts the SMC in stall boots: stale SRAM across BACO or option ROM	closed	plan/0012#the-smc-sram-witness-over-the-whole-image	call/0053: the SRAM reader exists; a post-run read is provenance and is not judged
 hang-arm-trace	hang	write-only BAR5 trace on a hang arm, names any SMC-space writer	closed	plan/0012#the-smc-load-boots	boots carry the BAR5 write trace
 ce-amdgpu-confound	hang	amdgpu killed ending leaves SMC running with Linux firmware in SRAM	closed	plan/0012#the-reset-protocol-for-a-running-firmware	pre-start-reset.sh stops a running firmware before every boot
-console-desktop	display	console on the in-box VGA slot; no ATI-rendered desktop	open	plan/0012#the-display-verdict-on-the-superset	answers the owed plan/0007 tasks; re-adoption recorded in a call
+console-desktop	display	console on the in-box VGA slot; no ATI-rendered desktop	open	plan/0012#the-display-verdict-on-the-superset	the AMD driver draws, and the picture was scrambled on boots 102 to 111; graded by desktop_picture.py too
 fp16-residual	display	FP16 corruption vs packer-half (peer Finding 7)	open	plan/0012#the-3d-workloads-and-the-peer-residuals	peer accepted it; disposition is dc's
 se1-residual	display	SE1 duty anomaly (peer Finding 8)	open	plan/0012#the-3d-workloads-and-the-peer-residuals	unexplained by the peer too
 grenada-67b1	waiver	R9 390 path: ASIC_ProfilingInfo rev 3.3, 10 CU/array, untestable here	waived	plan/0012#the-grenada-waiver	call/0052: carried untested, no 390 on this host
