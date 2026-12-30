@@ -58,3 +58,14 @@ def test_the_whole_port_carries_the_capability_struct():
     cap = next(l for l in lines if l[0].startswith("cap struct"))
     assert cap[1] == "0x226D1C"
     assert "stock=MISSING" in cap[3] and "hawaii-link=ok" in cap[3]
+
+
+@pytest.mark.skipif(not all(os.path.exists(p) for p in INPUTS),
+                    reason="transplant-chain images not ingested")
+def test_the_descriptor_redirect_is_reported_unreached_where_the_walk_is_skipped():
+    """Stage D turned the branch before the walk (file 0x8EDF3) into a jump over it. The walk has no other entry
+    and is the reader's only caller, so on every build from stageE on the redirect changes nothing."""
+    rows = {l.split("\t")[0]: l.split("\t")[3] for l in open(TSV).read().splitlines()}
+    for item in ("descriptor redirect P1", "reader P2"):
+        assert rows[item] == ("stock=MISSING stageE=unreached combined=ok,unreached "
+                              "table-full=ok,unreached hawaii-link=unreached"), item

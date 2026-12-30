@@ -46,11 +46,18 @@ def main():
         # manifest-smc-routing puts Hawaii's own image in the driver's normal source buffer (call/0064)
         return b[0x319F20:0x319F20 + len(ucode)] == ucode
 
-    def row(item, x64_off, expect, probe, note, replaced=None):
+    def skipped(b):
+        # stage D: the branch before the descriptor walk always jumps over it. The walk has no other entry,
+        # and it holds the only call to the reader at 0xA9BC4.
+        return b[0x8EDF3:0x8EDF5] == bytes.fromhex("eb35")
+
+    def row(item, x64_off, expect, probe, note, replaced=None, unreached=None):
         states = []
         for name, b in imgs.items():
             try:
-                states.append("%s=%s" % (name, "ok" if probe(b) else
+                there, dead = probe(b), bool(unreached and unreached(b))
+                states.append("%s=%s" % (name, "ok,unreached" if there and dead else "ok" if there else
+                                         "unreached" if dead else
                                          "replaced" if replaced and replaced(b) else "MISSING"))
             except Exception as e:
                 states.append("%s=err" % name)
@@ -99,10 +106,11 @@ def main():
     # the descriptor redirect - a DELTA from stageE, not part of it
     row("descriptor redirect P1", "0x8EDF5", "lea 0x303728",
         lambda b: b[0x8EDF5:0x8EDFC] == bytes.fromhex("4c8d2d2c3f2600"),
-        "a delta on top of stageE (combined = stageE + this, proven by diff)")
+        "a delta on top of stageE (combined = stageE + this, proven by diff); the walk is skipped from stageE on",
+        unreached=skipped)
     row("reader P2", "0xA9BCC", "mov rax,r13; nop; nop",
         lambda b: b[0xA9BCC:0xA9BD1] == bytes.fromhex("4c89e89090"),
-        "a delta on top of stageE")
+        "a delta on top of stageE; its only caller is the skipped walk", unreached=skipped)
     p3 = {}
     for name, b in imgs.items():
         p3[name] = b[0xA9BD1:0xA9BD7].hex()
