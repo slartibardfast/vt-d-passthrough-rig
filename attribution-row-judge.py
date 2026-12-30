@@ -105,9 +105,11 @@ def guard_state(path):
     text = read_text(path) if path else ""
     lines = [l.strip() for l in text.splitlines()]
     armed_lines = sum(1 for l in lines if l.startswith("armed:"))
+    # A guard that armed and then died guarded nothing (2026-12-30): the last word has to be an arming.
+    marks = [l.startswith("armed:") for l in lines if l.startswith(("armed:", "Traceback"))]
     refusals = sum(1 for l in lines if l.startswith("refused:"))
     aborts = [l for l in lines if l.startswith("abort:") or l.startswith("stop-load:")]
-    return armed_lines > 0, {"path": path, "armed_lines": armed_lines, "refusals": refusals,
+    return bool(marks and marks[-1]), {"path": path, "armed_lines": armed_lines, "refusals": refusals,
                              "aborts": len(aborts), "abort_reason": aborts[-1] if aborts else None}
 
 

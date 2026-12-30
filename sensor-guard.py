@@ -33,6 +33,7 @@ BAR_RESOURCE = "/sys/bus/pci/devices/0000:02:00.0/resource5"
 # SMC pair 2: the pair the miniport's single transport does not use.
 SMC_IND_INDEX = 0x210
 SMC_IND_DATA = 0x214
+FIRMWARE_FLAGS = 0x3F800                 # reads 1 while the firmware runs
 SMC_SYSCON_CLOCK_CNTL_0 = 0x80000004      # bit 0 set = the SMC clock is off
 
 # Pinned indices, in the SMC indirect address space (the space the rig's own FIRMWARE_FLAGS read
@@ -106,7 +107,7 @@ def decide(s, previous_duty=None, power_limit_w=POWER_MAX_W):
     power = s["power_w"]
     if temp >= ABORT_MC:
         return "abort", "temperature %d mC is at or above the %d mC abort line" % (temp, ABORT_MC)
-    if s.get("power_limit_raw") is not None and power > s["power_limit_raw"]:
+    if power is not None and s.get("power_limit_raw") is not None and power > s["power_limit_raw"]:
         return "abort", ("live power %d is above the SMC's own TDP limit %d (the driver set it "
                          "from the VBIOS %d W)" % (power, s["power_limit_raw"], power_limit_w))
     if temp >= FAN_RISE_MC and (previous_duty is None or duty <= previous_duty):
@@ -164,6 +165,11 @@ def read_sample(bar, indices=None):
     for name, idx in indices.items():
         bar.wr(SMC_IND_INDEX, idx)
         values[name] = bar.rd(SMC_IND_DATA)
+    # The power words are SMC memory, so they mean something only while firmware runs, and a limit of 0 is no
+    # limit. Hawaii's firmware leaves both words 0 (2026-12-30): these addresses are another SMU's.
+    bar.wr(SMC_IND_INDEX, FIRMWARE_FLAGS)
+    if bar.rd(SMC_IND_DATA) != 1 or not values["power_limit"]:
+        values["power"] = values["power_limit"] = None
     return {
         "temperature_mc": decode_temperature(values["temperature"]),
         "fan_duty_pct": decode_fan_percent((values["fan_duty"] & DUTY_MASK) >> DUTY_SHIFT,
@@ -230,9 +236,16 @@ def main(argv):
             return 2
         if not armed:
             print("armed: power limit %d W, pair 2 (0x210/0x214), thresholds 90/95 C" % limit)
+            if s["power_limit_raw"] is None:
+                print("power is not readable: temperature and fan are the only live protection")
             armed = True
         action, reason = decide(s, previous, limit)
-        act(Action(action, reason) if action != "ok" else None, a.print_only, actuator)
+        try:
+            act(Action(action, reason) if action != "ok" else None, a.print_only, actuator)
+        except OSError as e:
+            # Status 1 means the guest was stopped. Undelivered, the ladder must arm the guard again.
+            print("refused: %s not delivered to QEMU (%s): %s" % (action, e, reason), file=sys.stderr)
+            return 2
         if action != "ok":
             return 1
         previous = s["fan_duty_pct"]

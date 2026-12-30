@@ -145,6 +145,7 @@ def test_a_sample_is_read_and_decoded_through_pair_two():
         0xC0300008: 128 << 9,     # duty field bits 9..16
         0xC0300068: 255,          # 100% calibration
         0x3F9B4: 1000,            # live power, SMC units
+        0x3F800: 1,
         0x3F850: 900,             # the limit the driver set
     })
     s = g.read_sample(bar)
@@ -205,6 +206,7 @@ def test_the_guard_logs_armed_after_its_first_valid_sample(capsys, monkeypatch):
         0xC0300068: 255,
         0x3F9B4: 100,
         0x3F850: 900,
+        0x3F800: 1,
     })
     monkeypatch.setattr(g, "open_bar", lambda: bar)
     assert g.main(["sensor-guard.py", "--once"]) == 0
@@ -221,6 +223,7 @@ def test_a_guard_abort_is_recorded_in_the_log(capsys, monkeypatch):
         0xC0300068: 255,
         0x3F9B4: 100,
         0x3F850: 900,
+        0x3F800: 1,
     })
     monkeypatch.setattr(g, "open_bar", lambda: bar)
     assert g.main(["sensor-guard.py", "--print-only", "--once"]) == 1
@@ -267,3 +270,45 @@ def test_the_armed_line_survives_the_ladders_sigterm(tmp_path):
         p.send_signal(signal.SIGTERM)
         p.wait(5)
     assert log.read_text().startswith("armed:")
+
+
+# 2026-12-30: eleven boots of twenty-seven ran unguarded. The guard armed one second in, before QEMU's
+# monitor existed, took junk SRAM for a power reading, failed to deliver its stop, and died with status 1,
+# which the ladder reads as "a threshold fired and acted".
+
+def with_registers(g, monkeypatch, **changed):
+    regs = {0x80000004: 0, 0xC0300014: 40 << 9, 0xC0300008: 50 << 9, 0xC0300068: 255,
+            0x3F800: 1, 0x3F9B4: 100, 0x3F850: 900}
+    regs.update({int(k[1:], 16): v for k, v in changed.items()})
+
+    class Bar:
+        def wr(self, _reg, index):
+            self.index = index
+
+        def rd(self, _reg):
+            return regs[self.index]
+    monkeypatch.setattr(g, "open_bar", lambda *_a: Bar())
+    return Bar()
+
+
+def test_memory_without_firmware_is_not_a_power_reading(monkeypatch):
+    g = load()
+    s = g.read_sample(with_registers(g, monkeypatch, x3F800=0x5A5A5A5B, x3F9B4=2048904330, x3F850=1602646142))
+    assert s["power_w"] is None and s["power_limit_raw"] is None
+    assert g.decide(s)[0] == "ok"
+
+
+def test_a_zero_limit_is_an_absent_reading_and_is_said(monkeypatch, capsys):
+    """What the Hawaii firmware shows at these addresses: both words read 0."""
+    g = load()
+    with_registers(g, monkeypatch, x3F9B4=0, x3F850=0)
+    assert g.main(["g", "--once"]) == 0
+    assert "power is not readable" in capsys.readouterr().out
+
+
+def test_an_undelivered_stop_is_not_a_threshold_that_acted(monkeypatch, tmp_path, capsys):
+    g = load()
+    with_registers(g, monkeypatch, xC0300014=96 << 9)
+    monkeypatch.setenv("MON", str(tmp_path / "absent.sock"))
+    assert g.main(["g", "--once"]) == 2, "status 1 tells the ladder to stop re-arming"
+    assert "not delivered" in capsys.readouterr().err

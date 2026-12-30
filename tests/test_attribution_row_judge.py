@@ -184,3 +184,13 @@ def test_a_guard_abort_is_invalid_never_a_pass(tmp_path):
     assert doc["guard_armed"] is True
     assert doc["guard_aborted"] is True
     assert "guard abort" in doc["reason"]
+
+
+def test_a_guard_that_died_after_arming_did_not_guard_the_boot(tmp_path):
+    run_dir, guard = make_run(tmp_path, "attr-r1-superset-dead", bootlog=PASS_LOG)
+    guard.write_text(ARMED + "Traceback (most recent call last):\nFileNotFoundError: x\n")
+    _, doc = run(run_dir, guard)
+    assert doc["outcome"] == "UNJUDGED" and "guard-never-armed" in doc["flags"]
+    guard.write_text(ARMED + "Traceback (most recent call last):\nFileNotFoundError: x\n" + ARMED)
+    _, doc = run(run_dir, guard)
+    assert doc["outcome"] == "PASS"
