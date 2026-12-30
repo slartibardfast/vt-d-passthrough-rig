@@ -749,6 +749,11 @@ if [ -n "${DUMP_AT_HOLD:-}" ] && [ -S "$RIG/mon.sock" ]; then
   /usr/bin/python3 "$RIG/monq.py" "info pic" > "$RUN/pass-pic.txt" 2>&1 || true
   /usr/bin/python3 "$RIG/monq.py" "info irq" > "$RUN/pass-irq.txt" 2>&1 || true
   /usr/bin/python3 "$RIG/monq.py" "cont" >/dev/null 2>&1 || true
+  # The dump is 3.2 GB in the host's cache, and the guest's disk is on the same spindle. Written back behind the
+  # shutdown request, it makes each of the guest's flushes ten times slower: boot 128 took 61 s (2026-12-30).
+  SYNC_FROM=$(date +%s)
+  sync -f "$RUN/pass-dump.elf" 2>/dev/null || true
+  amend "dump_sync_seconds=$(( $(date +%s) - SYNC_FROM ))"
 fi
 if "$RIG/guest-running.sh" check >/dev/null; then
   if [ "$ENDING" = quit ]; then

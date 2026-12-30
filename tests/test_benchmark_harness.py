@@ -250,3 +250,10 @@ def test_the_3dmark_helper_names_no_crt_and_the_runner_uses_it():
     data = (BENCH / "drive-3dmark06.exe").read_bytes().lower()
     assert b"msvcrt" not in data and b"api-ms-win" not in data
     assert r"%~dp0drive-3dmark06.exe %LOGS%\3dmark06.log" in (BENCH / "run-3dmark06.bat").read_text()
+
+
+def test_the_dump_is_on_disk_before_the_guest_is_asked_to_shut_down():
+    """Boot 128 (2026-12-30) took 61 s to shut down behind the write-back of its own 3.2 GB dump."""
+    src = (RIG / "run-experiment.sh").read_text()
+    dump, sync = src.index("dump-guest-memory $RUN/pass-dump.elf"), src.index('sync -f "$RUN/pass-dump.elf"')
+    assert dump < sync < src.index("system_powerdown >")
