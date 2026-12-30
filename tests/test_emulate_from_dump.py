@@ -124,3 +124,13 @@ def test_report_names_context_and_wait_object_on_the_hung_state(result):
     assert "assumption" in result["smc_assumption"]
     assert result["smc_evidence"]["run_pre_start_smc"]["smc_clock_on"] is False
     assert result["smc_evidence"]["run_pre_start_smc"]["smc_pc_c"] == "0x00000000"
+
+
+def test_the_management_thread_is_named_by_its_start_and_not_by_its_id():
+    """Thread ids differ from boot to boot; 412 was one dump's."""
+    def row(tid, start):
+        return {"thread": {"tid": tid, "start": MODULE_BASE + start}, "context": {}}
+    driver = {"base": MODULE_BASE, "size": MODULE_SIZE}
+    rows = [row(412, 0x1000), row(396, 0x43CF0)]
+    assert ed.management_thread(rows, driver)["thread"]["tid"] == 396
+    assert ed.management_thread(rows[:1], driver) is None

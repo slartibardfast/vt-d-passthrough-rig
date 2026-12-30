@@ -68,6 +68,7 @@ QEMU_RFLAGS_OFFSET = 144
 # Driver offsets in the loaded image (module-relative, the ati2mtag+0x... form).
 EVENT_RVA = 0x5BC580
 RING_RVA = 0x600880
+MANAGEMENT_START_RVA = 0x43CF0      # start routine of the thread the hang dump names Tid 412
 RING_SLOT_SIZE = 0x630
 RING_SLOTS = 16
 RING_CONSUMER_RVA = 0x36170
@@ -505,6 +506,12 @@ def read_region_hash(dump, va, size, h=None):
     return digest, "match"
 
 
+def management_thread(driver_threads, driver):
+    """The driver's management thread, by its start routine: ids change from boot to boot."""
+    return next((dt for dt in driver_threads
+                 if dt["thread"]["start"] == driver["base"] + MANAGEMENT_START_RVA), None)
+
+
 def find_wait_frame(dump, module, thread):
     """Find the dump stack frame of Tid 412's KeWaitForSingleObject call site."""
     base = module["base"]
@@ -592,7 +599,7 @@ def analyze(dump_path, with_volatility=True):
             ctx = read_thread_context(dump, t["ethread"])
             if ctx:
                 driver_threads.append({"thread": t, "context": ctx})
-    tid412 = next((dt for dt in driver_threads if dt["thread"]["tid"] == 412), None)
+    tid412 = management_thread(driver_threads, driver)
     wait_frame = find_wait_frame(dump, driver, tid412["context"]) if tid412 else None
     stack_returns = []
     if tid412 is not None:
