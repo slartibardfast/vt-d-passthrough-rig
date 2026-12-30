@@ -39,7 +39,7 @@ fetch a different version of anything.
    mkfs.fat -F 32 -n BENCH bench-ridealong.img
    sudo mkdir -p /mnt/bench && sudo mount -o loop bench-ridealong.img /mnt/bench
    sudo cp daemon347.exe 3DMark06_v121_installer.exe fear_update_en_100-107_108.exe /mnt/bench/
-   sudo cp dvd/*/'<the disc image named in step 2>' /mnt/bench/
+   sudo cp dvd/*/'<the disc image named above>' /mnt/bench/
    sudo sync && sudo umount /mnt/bench
    ```
    Check: `PRINT_ONLY=1 BENCH="$PWD/bench-ridealong.img" ./run-driver.sh` prints an argv
@@ -79,8 +79,8 @@ fetch a different version of anything.
 ## What is deliberately not in this file
 
 The rig has no documented interactive path into the guest for a long install (long
-sendkey is recorded as failing silently). If step 4 needs one, stop and ask dc before
-improvising an input channel. The parsers for the 3DMark06 and FEAR figures are pinned
-to synthetic fixtures until the first real logs confirm them; the first real run is
-therefore also a parser confirmation, and any mismatch is a finding to record, not a
-script to fix in place.
+sendkey is recorded as failing silently). If the install session needs one, stop and ask
+dc before improvising an input channel. The parsers for the 3DMark06 and FEAR figures
+are pinned to synthetic fixtures until the first real logs confirm them; the first real
+run is therefore also a parser confirmation, and any mismatch is a finding to record,
+not a script to fix in place.
