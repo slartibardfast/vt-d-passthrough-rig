@@ -56,7 +56,8 @@ def test_the_three_maps_have_pin_files_naming_the_image():
         sizes = {kind: len(pins) for _p, kind, sha, _h, pins in loaded if sha == image}
         assert sizes["xpdm"] > 1900
         assert sizes["regs"] > 15000
-        assert sizes["smc-messages"] == 207
+        # hawaii-fan sends both fan starts from one helper
+        assert sizes["smc-messages"] == (206 if IMAGES[image].endswith("hawaii-fan.sys") else 207)
 
 
 def test_every_pin_matches_the_image_bytes():
