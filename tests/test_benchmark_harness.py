@@ -204,3 +204,49 @@ def test_the_3dmark_runner_works_from_its_own_volume():
 def test_the_ladder_takes_a_hold_from_its_caller():
     src = (RIG / "attribution-ladder.sh").read_text()
     assert '--hold "${ATTR_HOLD:-480}"' in src
+
+
+# Boot 120 (2026-12-30) sat idle for 25 minutes behind a dialog box.
+
+def _watch():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("live_watch", RIG / "live-watch.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+@pytest.mark.parametrize("now,started,last,done,want", [
+    (100, None, 0, False, None),                       # the guest is still starting
+    (150, None, 0, False, "no workload"),
+    (100, 40, 60, False, None),
+    (149, 40, 60, False, None),
+    (150, 40, 60, False, "silent"),                    # boot 120 would have ended here
+    (1200, 40, 1199, False, None),                     # working, however long it takes
+    (70, 40, 69, True, "finished"),
+])
+def test_the_watcher_ends_a_hold_that_does_nothing(now, started, last, done, want):
+    why = _watch().decide(now, 0, started, last, done, 90, 150)
+    assert (why is None) if want is None else (want in why)
+
+
+def test_the_hold_ends_when_the_watcher_says_so_but_never_before_the_live_minimum():
+    src = (RIG / "run-experiment.sh").read_text()
+    assert '[ -s "$RUN/end-hold" ] && [ "$ELAPSED" -ge "$MIN_LIVE" ]' in src
+
+
+def test_the_3dmark_score_is_read_from_its_own_line_only(tmp_path):
+    """The helper's log also carries every label it saw, with times that are not scores."""
+    text = "t=4 text [3DMark06 - Advanced Edition] [3DMark Score:]\r\nt=5 text [x] [SM2.0 Score:]\r\n"
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("bench_judge", BENCH / "bench-judge.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.PARSERS["3dmark06"](text) is None
+    assert m.PARSERS["3dmark06"](text + "3DMark Score: 11731 3DMarks\r\n") == {"score": 11731}
+
+
+def test_the_3dmark_helper_names_no_crt_and_the_runner_uses_it():
+    data = (BENCH / "drive-3dmark06.exe").read_bytes().lower()
+    assert b"msvcrt" not in data and b"api-ms-win" not in data
+    assert r"%~dp0drive-3dmark06.exe %LOGS%\3dmark06.log" in (BENCH / "run-3dmark06.bat").read_text()

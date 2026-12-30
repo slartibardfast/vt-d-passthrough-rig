@@ -16,9 +16,9 @@ if exist %~dp03dmark06.reg %SystemRoot%\regedit.exe /s %~dp03dmark06.reg
 cd /d %~dp03dmark06
 echo benchmark=3dmark06 status=started >> %LOGS%\3dmark06.times
 echo %date% %time% >> %LOGS%\3dmark06.times
-start "" /wait %EXE% -nosplash -nosysteminfo -verbose -res=1280x1024 -gtall -cpuall %LOGS%\3dmark06.3dr
+rem This edition is run from its window, so drive-3dmark06.exe presses its buttons and copies the scores.
+%~dp0drive-3dmark06.exe %LOGS%\3dmark06.log 1200 %EXE% -nosplash -nosysteminfo -verbose -res=1280x1024 -gtall -cpuall
 set RC=%ERRORLEVEL%
 echo %date% %time% >> %LOGS%\3dmark06.times
 copy /y log_*.html %LOGS%\ > nul 2>&1
-type log_*.html > %LOGS%\3dmark06.log 2>nul
 echo benchmark=3dmark06 status=ran rc=%RC% log=3dmark06.log >> %OUT%

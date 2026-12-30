@@ -78,6 +78,7 @@ done
 # an image write; running it stops for dc's word like every other image step.
 for pair in "run-benchmarks.bat:bench/run-benchmarks.bat" \
             "run-3dmark06.bat:bench/run-3dmark06.bat" \
+            "drive-3dmark06.exe:bench/drive-3dmark06.exe" \
             "run-fear.bat:bench/run-fear.bat" \
             "run-gdi2d.bat:bench/run-gdi2d.bat" \
             "gdi2d-bench.exe:bench/gdi2d/gdi2d-bench.exe"; do

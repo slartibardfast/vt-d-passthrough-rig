@@ -700,6 +700,12 @@ ENDED_EARLY=""
 while [ "$ELAPSED" -lt "$HOLD" ]; do
   sleep 10
   ELAPSED=$((ELAPSED + 10))
+  # live-watch.py leaves this file when the workload is finished or stuck; the ending stays the same.
+  if [ -s "$RUN/end-hold" ] && [ "$ELAPSED" -ge "$MIN_LIVE" ]; then
+    printf 'the hold ends at %ss: %s\n' "$ELAPSED" "$(cat "$RUN/end-hold")"
+    amend "hold_ended_at=$ELAPSED"
+    break
+  fi
   if ! "$RIG/guest-running.sh" check >/dev/null; then
     if [ "$ELAPSED" -lt "$MIN_LIVE" ]; then
       ENDED_EARLY=1

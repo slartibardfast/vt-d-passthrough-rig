@@ -12,7 +12,7 @@ The runner writes one fixed-format series:
 with one line per benchmark the manifest lists (3dmark06, fear, gdi2d). A `ran` line's raw log
 is parsed for the benchmark's own figures:
 
-  3dmark06  `3DMark...Score ... <integer>`   (the vendor's score line)
+  3dmark06  a line `3DMark Score: <integer>` (drive-3dmark06.exe copies it from the program's window)
   fear      Min/Avg/Max integers             (the built-in test's summary)
   gdi2d     `gdi2d score=<int> ops=<int> ms=<int>` (this rig's tool)
 
@@ -32,7 +32,7 @@ FORMAT_LINE = "bench-format=1"
 DONE_LINE = "bench-done"
 
 PARSERS = {
-    "3dmark06": lambda text: _first_int(re.search(r"3DMark.{0,20}Score\D{0,20}(\d+)", text, re.I)),
+    "3dmark06": lambda text: _first_int(re.search(r"^3DMark(?:06)? Score:? (\d+)", text, re.I | re.M)),
     "fear": lambda text: _mins_avgs_maxes(text),
     "gdi2d": lambda text: _gdi2d(text),
 }
