@@ -49,6 +49,8 @@ fi
 
 [ -f "$WORK" ]            || { echo "missing installed disk: $WORK" >&2; exit 1; }
 [ -f "$CHANNEL" ]         || { echo "missing patched driver volume: $CHANNEL" >&2; exit 1; }
+# BENCH names the benchmark disk (dc, 2026-12-30). QEMU discards what the guest writes to it.
+[ -z "${BENCH:-}" ] || [ -f "$BENCH" ] || { echo "missing benchmark disk: $BENCH" >&2; exit 1; }
 for wrong in "$RIG/install-blank.raw" "$RIG/rollback/xp64-disk-good.raw"; do
   if [ -f "$wrong" ] && [ "$WORK" -ef "$wrong" ]; then
     printf 'refusing wrong or rollback disk read-write: %s\n' "$WORK" >&2
@@ -127,6 +129,7 @@ QEMU=(qemu-system-x86_64
   -drive "file=$WORK,format=$FORMAT,cache=$CACHE,if=ide,index=0,media=disk"
   -drive "file=$CHANNEL,format=raw,if=ide,index=2,media=disk"
   -device "vfio-pci,host=02:00.0,id=radeon290x,bus=pci.0,addr=0x4,romfile=$RIG/290x-vbios.rom,x-vga=on")
+[ -z "${BENCH:-}" ] || QEMU+=(-drive "file=$BENCH,format=raw,if=ide,index=1,media=disk,snapshot=on")
 
 # The SMC access trace (plan/0012, approved 2026-12-13): when SMC_TRACE names a path, QEMU
 # records every write the guest makes to the card's VFIO regions into that file. The SMC
