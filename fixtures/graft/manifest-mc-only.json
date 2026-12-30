@@ -1,0 +1,51 @@
+{
+ "description": "The control for the hang row (call/0068): Hawaii's memory-controller data with the driver's stock SMC guard and stock Bonaire image. PowerPlay continues, and the SMC upload refuses this card, so no firmware runs. No chip receives another chip's microcode. Not a candidate for release.",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0xFEEBD",
+   "bytes": "28",
+   "note": "TF_PhwCIslands_UploadMCFirmware: low bound 0x14 -> 0x28"
+  },
+  {
+   "op": "patch",
+   "at": "0xFEEC6",
+   "bytes": "3c",
+   "note": "TF_PhwCIslands_UploadMCFirmware: high bound 0x28 -> 0x3C"
+  },
+  {
+   "op": "add-section",
+   "name": ".mchwi",
+   "donor": "donor-mc-hawaii-win7-14.4.bin",
+   "donor_at": 0,
+   "size": 32540
+  },
+  {
+   "op": "patch",
+   "at": "0x3419c8",
+   "bytes": "00c0880000000000",
+   "note": "MC_SEQ_IO_DEBUG pairs -> .mchwi (the field already carries a DIR64 relocation)"
+  },
+  {
+   "op": "patch",
+   "at": "0x3419d0",
+   "bytes": "16000000",
+   "note": "22 pairs (Bonaire 36)"
+  },
+  {
+   "op": "patch",
+   "at": "0x3419d8",
+   "bytes": "b0c0880000000000",
+   "note": "microcode -> .mchwi + 0xB0 (already relocated)"
+  },
+  {
+   "op": "patch",
+   "at": "0x3419e0",
+   "bytes": "9b1f0000",
+   "note": "8091 words (Bonaire 7887)"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}

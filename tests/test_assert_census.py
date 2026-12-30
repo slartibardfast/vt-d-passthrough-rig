@@ -110,6 +110,10 @@ def test_a_run_with_no_log_is_reported_not_dropped(tmp_path):
     assert not arms["bare"]["sites"]
 
 
+EVV_UNREAD_ARMS = ("bare", "r1", "r2", "r3", "superset", "smc-routing", "hawaii-mc")
+EVV_READ_ARMS = ("evv-reader", "hawaii-powertune", "hawaii-superset")
+
+
 def test_attribution_row_reproduces_42_lines_of_6696_in_bare_r3_superset():
     attr = sorted(ATTR_RUNS.glob("attr-*"))
     if not ATTR_RUNS.is_dir() or not attr:
@@ -118,7 +122,11 @@ def test_attribution_row_reproduces_42_lines_of_6696_in_bare_r3_superset():
     with_log = [r for r in runs if r["log"]]
     assert with_log, "no attribution run carries a kernel print log"
     for row in with_log:
-        assert row["sites"].get("cislands_hwmgr.c[6696]") == 42, row["run"]
+        arm = row["run"].split("-", 2)[2].rsplit("-", 1)[0]
+        if arm in EVV_READ_ARMS:        # call/0065: the driver reads the voltages, so the site is silent
+            assert "cislands_hwmgr.c[6696]" not in row["sites"], row["run"]
+        elif arm in EVV_UNREAD_ARMS:
+            assert row["sites"].get("cislands_hwmgr.c[6696]") == 42, row["run"]
     for arm in ("bare", "r3", "superset"):
         assert arms[arm]["runs"] > 0, "arm %s absent from the attribution runs" % arm
         assert arms[arm]["sites"]["cislands_hwmgr.c[6696]"] == 42 * arms[arm]["runs"], arm

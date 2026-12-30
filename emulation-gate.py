@@ -178,10 +178,10 @@ def check_chip_routing(image):
         r = h.call_function(h.va_of_file(GUARD_ENTRY_FILE), rcx=_hwmgr(h, rev),
                             stop_at=(MC_UPLOAD_CALL,))
         if r["reason"] == "stopped_at":
-            chip = mc_data_chip(h, r["regs"]["RSP"])
-            if chip is None or rev not in REVISIONS[chip]:
+            mc_chip = mc_data_chip(h, r["regs"]["RSP"])
+            if mc_chip is None or rev not in REVISIONS[mc_chip]:
                 raise Refused("the MC task would write %s microcode to revision %#x"
-                              % (chip + "'s" if chip else "unrecognised", rev))
+                              % (mc_chip + "'s" if mc_chip else "unrecognised", rev))
 
 
 def check_smc_copy(image):

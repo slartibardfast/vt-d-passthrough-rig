@@ -137,3 +137,17 @@ def test_the_smc_trace_is_asked_for_only_when_named(tmp_path, monkeypatch):
     r = run_ladder(tmp_path, 1, op, runs, ev)
     assert "row 1: arm superset (#6) --smc-trace" in r.stdout, r.stdout
     assert "${ATTR_SMC_TRACE:+--smc-trace}" in RUNNER.read_text()
+
+
+def test_the_display_package_rides_only_when_named_and_never_without_its_inf(tmp_path, monkeypatch):
+    op, runs, ev = setup(tmp_path, ROWS)
+    monkeypatch.delenv("ATTR_DISPLAY_PACKAGE", raising=False)
+    monkeypatch.delenv("ATTR_DISPLAY_INF", raising=False)
+    assert "--display-package" not in run_ladder(tmp_path, 1, op, runs, ev).stdout
+    monkeypatch.setenv("ATTR_DISPLAY_PACKAGE", "/pkg")
+    r = run_ladder(tmp_path, 1, op, runs, ev)
+    assert r.returncode == 2 and "ATTR_DISPLAY_INF" in r.stderr
+    monkeypatch.setenv("ATTR_DISPLAY_INF", "/x.inf")
+    r = run_ladder(tmp_path, 1, op, runs, ev)
+    assert "--display-package /pkg --display-inf /x.inf" in r.stdout, r.stdout + r.stderr
+    assert '"${DISPLAY_ARGS[@]}" > "$EVID' in RUNNER.read_text()

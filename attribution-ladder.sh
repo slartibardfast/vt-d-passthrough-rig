@@ -15,7 +15,8 @@
 # Usage: attribution-ladder.sh [N] [--dry-run]
 #        N is the number of rows to run this invocation (default: all remaining).
 #        Environment: ATTR_ORDER, ATTR_EVIDENCE, ATTR_RUNS, ATTR_CHANNELS, ATTR_GOLDEN, ATTR_PYTHON;
-#        ATTR_SMC_TRACE=1 gives every row --smc-trace. DUMP_AT_HOLD passes through to the launcher.
+#        ATTR_SMC_TRACE=1 gives every row --smc-trace; ATTR_DISPLAY_PACKAGE=<dir> with
+#        ATTR_DISPLAY_INF=<inf> places the display package in every row's overlay. DUMP_AT_HOLD passes through to the launcher.
 set -uo pipefail
 RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ORDER=${ATTR_ORDER:-$RIG/../../../plan/0012-xp-miniport-start-hang/attribution-order.tsv}
@@ -29,6 +30,13 @@ GUARD="$RIG/sensor-guard.py"
 N=${1:-999}
 DRY=""
 [ "${2:-}" = "--dry-run" ] && DRY=1
+if [ -n "${ATTR_DISPLAY_PACKAGE:-}" ] && [ -z "${ATTR_DISPLAY_INF:-}" ]; then
+  printf 'ATTR_DISPLAY_PACKAGE needs ATTR_DISPLAY_INF: the INF names the files and where they go\n' >&2
+  exit 2
+fi
+DISPLAY_ARGS=()
+[ -z "${ATTR_DISPLAY_PACKAGE:-}" ] || \
+  DISPLAY_ARGS=(--display-package "$ATTR_DISPLAY_PACKAGE" --display-inf "$ATTR_DISPLAY_INF")
 
 in_window() {
   h=$(date -u +%H | sed 's/^0//')
@@ -75,7 +83,8 @@ run_row() {
       if [ -f "$guard_log" ]; then mv "$guard_log" "$inv/row-$row.guard.log"; fi
     fi
   fi
-  printf 'row %s: arm %s (#%s)%s\n' "$row" "$arm" "$inarm" "${ATTR_SMC_TRACE:+ --smc-trace}"
+  printf 'row %s: arm %s (#%s)%s%s\n' "$row" "$arm" "$inarm" "${ATTR_SMC_TRACE:+ --smc-trace}" \
+      "${DISPLAY_ARGS[*]:+ ${DISPLAY_ARGS[*]}}"
   [ -n "$DRY" ] && return 0
 
   # One guard log per boot: a stale one must not lend its `armed:` line to a new boot.
@@ -85,7 +94,7 @@ run_row() {
   local guard_pid=""
   "$RIG/run-experiment.sh" --golden "$GOLDEN" --channel "$CHANNELS/arm-$arm.img" \
       --name "$name" --hold 480 --end powerdown \
-      ${ATTR_SMC_TRACE:+--smc-trace} > "$EVID/row-$row.log" 2>&1 &
+      ${ATTR_SMC_TRACE:+--smc-trace} "${DISPLAY_ARGS[@]}" > "$EVID/row-$row.log" 2>&1 &
   local boot=$!
 
   # The guard refuses a halted SMC by design (a clock-off pair read is not guaranteed), so it is

@@ -140,3 +140,12 @@ def test_the_pointers_keep_their_relocations(candidate):
     assert {0x343BC8, 0x343BD8} <= set(info["relocs"])
     s = info["sections"][-1]
     assert (s["name"], 0x10000 + s["va"], s["vsz"]) == (".mchwi", 0x88C000, PAIRS * 8 + WORDS * 4)
+
+
+def test_the_hang_control_starts_the_controller_and_never_the_smc():
+    """call/0068's control: PowerPlay passes this task and the stock SMC guard refuses the card."""
+    path = os.path.join(RIG, "work", "candidates", "mc-only.sys")
+    image, donor_bytes = need(path), need(os.path.join(GRAFT, DONOR))
+    assert run_task(image, 0x28) == (1, linux_sequence(donor_bytes))
+    assert (image[0xFA708], image[0xFA70E]) == (0x14, 0x28)
+    gate().check_chip_routing(image)

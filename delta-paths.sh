@@ -54,10 +54,25 @@ delta_paths() {
       EXPECT=$DELTA_ROOT/fixtures/graft/manifest-evv-reader.expect.json
       BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/candidates/hawaii-mc.sys}
       ;;
+    hawaii-powertune)
+      MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-hawaii-powertune.json
+      EXPECT=$DELTA_ROOT/fixtures/graft/manifest-hawaii-powertune.expect.json
+      BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/candidates/evv-reader.sys}
+      ;;
+    hawaii-superset)
+      MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-hawaii-superset.json
+      EXPECT=$DELTA_ROOT/fixtures/graft/manifest-hawaii-superset.expect.json
+      BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/candidates/hawaii-powertune.sys}
+      ;;
+    # call/0068: the hang row's control, cut on the base channel's driver. Never a release candidate.
+    mc-only)
+      MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-mc-only.json
+      EXPECT=$DELTA_ROOT/fixtures/graft/manifest-mc-only.expect.json
+      ;;
     *) return 1;;
   esac
   BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/stageE/ati2mtag-s5_accessor_blob.sys}
   return 0
 }
 
-delta_names() { printf '%s\n' descriptor dispatch smc descriptor-smc combined smc-routing hawaii-mc evv-reader; }
+delta_names() { printf '%s\n' descriptor dispatch smc descriptor-smc combined smc-routing hawaii-mc evv-reader hawaii-powertune hawaii-superset mc-only; }
