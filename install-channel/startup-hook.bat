@@ -50,7 +50,8 @@ sc query ati2mtag > %SystemRoot%\svc-ati2mtag.txt 2>&1
 echo service-query rc=%ERRORLEVEL% nonce=%RUNID% >> %CAP%
 set FOUND=
 for %%d in (c d e f g h i) do @if exist %%d:\drv\ati2mtag.sys @(set FOUND=%%d& echo found-driver-volume-on %%d >> %HOOK% & start "" /min %%d:\letters.bat)
-if defined FOUND if exist %FOUND%:\bench\run-benchmarks.bat start "" /min %FOUND%:\bench\run-benchmarks.bat %FOUND%:
+rem The benchmarks may live on a disk of their own, which XP mounts some seconds into the session.
+if defined FOUND start "" /min cmd /v:on /c "for /l %%n in (1,1,12) do @if not defined BENCHTRY (for %%d in (c d e f g h i) do @if not defined BENCHTRY if exist %%d:\bench\run-benchmarks.bat (set BENCHTRY=1& call %%d:\bench\run-benchmarks.bat %FOUND%:)) & ping -n 6 127.0.0.1 >nul"
 if defined FOUND goto end
 echo letters-hook-failed no volume held drv\ati2mtag.sys >> %HOOK%
 :end

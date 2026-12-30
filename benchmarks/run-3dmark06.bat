@@ -1,15 +1,24 @@
 @echo off
-rem 3DMark06 runner. The binary is expected at bench\3dmark06\3DMark06.exe on the driver
-rem volume, placed there by the image step, which stops for dc's word. Until it is installed
-rem the runner records the benchmark as missing; a series that silently skipped a benchmark
-rem would grade as a benchmark that ran.
+rem 3DMark06 at the peer's settings: 1280x1024, no anti-aliasing, the four graphics and two CPU
+rem tests the score needs. The program folder sits beside this file, on the benchmark disk or on
+rem the driver volume, and it runs without being installed. Its licence value comes from a .reg
+rem file in the same place, which only the disk image carries. Results and the verbose log go to
+rem the driver volume, because writes to the benchmark disk are thrown away.
 set VOL=%~1
 set OUT=%~2
 set LOGS=%~3
-set EXE=%VOL%\bench\3dmark06\3DMark06.exe
+set EXE=%~dp03dmark06\3DMark06.exe
 if exist %EXE% goto run
 echo benchmark=3dmark06 status=missing >> %OUT%
 goto :eof
 :run
-call %EXE% > %LOGS%\3dmark06.log 2>&1
-echo benchmark=3dmark06 status=ran rc=%ERRORLEVEL% log=3dmark06.log >> %OUT%
+if exist %~dp03dmark06.reg %SystemRoot%\regedit.exe /s %~dp03dmark06.reg
+cd /d %~dp03dmark06
+echo benchmark=3dmark06 status=started >> %LOGS%\3dmark06.times
+echo %date% %time% >> %LOGS%\3dmark06.times
+start "" /wait %EXE% -nosplash -nosysteminfo -verbose -res=1280x1024 -gtall -cpuall %LOGS%\3dmark06.3dr
+set RC=%ERRORLEVEL%
+echo %date% %time% >> %LOGS%\3dmark06.times
+copy /y log_*.html %LOGS%\ > nul 2>&1
+type log_*.html > %LOGS%\3dmark06.log 2>nul
+echo benchmark=3dmark06 status=ran rc=%RC% log=3dmark06.log >> %OUT%

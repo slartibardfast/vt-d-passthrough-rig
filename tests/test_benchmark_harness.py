@@ -181,3 +181,26 @@ def test_the_gdi2d_binary_names_no_crt(tmp_path):
     names = [m.group(1).lower() for m in re.finditer(r"DLL Name:\s*(\S+)", out.stdout)]
     assert not [n for n in names if "crt" in n or "ucrt" in n], names
     assert {"gdi32.dll", "kernel32.dll", "user32.dll"} >= set(names), names
+
+
+# The benchmark disk (dc, 2026-12-30): the programs run from a volume of their own, results go to the channel.
+
+def test_the_hooks_look_for_the_runner_on_every_volume_and_give_it_time():
+    """XP mounts a disk it has not seen before some seconds after the session starts."""
+    for hook in sorted(CHANNEL.glob("startup-hook*.bat")):
+        src = hook.read_text(encoding="utf-8", errors="replace")
+        assert r"if exist %%d:\bench\run-benchmarks.bat" in src, hook.name
+        assert "BENCHTRY" in src, "%s looks once only" % hook.name
+
+
+def test_the_3dmark_runner_works_from_its_own_volume():
+    src = (BENCH / "run-3dmark06.bat").read_text()
+    assert r"%~dp03dmark06\3DMark06.exe" in src
+    for option in ("-res=1280x1024", "-gtall", "-cpuall", "-nosplash", "-nosysteminfo", "-verbose"):
+        assert option in src, option
+    assert "KeyCode" not in src and "3DM06-" not in src, "the key stays out of the repository"
+
+
+def test_the_ladder_takes_a_hold_from_its_caller():
+    src = (RIG / "attribution-ladder.sh").read_text()
+    assert '--hold "${ATTR_HOLD:-480}"' in src

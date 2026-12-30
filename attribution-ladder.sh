@@ -94,7 +94,7 @@ run_row() {
   fi
   local guard_pid=""
   "$RIG/run-experiment.sh" --golden "$GOLDEN" --channel "$CHANNELS/arm-$arm.img" \
-      --name "$name" --hold 480 --end powerdown \
+      --name "$name" --hold "${ATTR_HOLD:-480}" --end powerdown \
       ${ATTR_SMC_TRACE:+--smc-trace} "${DISPLAY_ARGS[@]}" > "$EVID/row-$row.log" 2>&1 &
   local boot=$!
 
