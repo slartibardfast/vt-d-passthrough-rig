@@ -73,10 +73,28 @@ def tiling(_base):
             {"op": "patch", "at": "0x8EDF3", "bytes": "74", "note": "the walk over the table runs"}], {}
 
 
+def lanes(_base):
+    # PhwCIslands_SetupDefaultPcieTables fills six levels from the ROM's range, 2.5 GT/s x1 to 8 GT/s x16. This
+    # SMC takes the link down to x1 and never raises it. Linux gives every level of this family the top speed
+    # and the width the card booted with (smu7_setup_default_pcie_table). The same, with the driver's own
+    # PP_R600_GetPCIeLaneWidth (0x1227E8). rsi is the hwmgr, rdi its private data.
+    code = bytes.fromhex(
+        "4889f1"                # mov rcx, rsi
+        "e8234c0100"            # call PP_R600_GetPCIeLaneWidth       eax = lanes
+        "0fb78f7c160000"        # movzx ecx, word [rdi+0x167c]        the ROM's top speed
+        "488d97cc000000"        # lea rdx, [rdi+0xcc]                 level 0: {enabled, speed, lanes}
+        "41b806000000"          # mov r8d, 6
+        "c60201" "894a04" "894208" "4883c20c" "41ffc8" "75ee"
+        "e993000000")           # jmp 0x10DC83                        the count, as shipped
+    return [{"op": "patch", "at": hex(0x10DBBD - 0x10A00), "bytes": code.hex(),
+             "note": "PhwCIslands_SetupDefaultPcieTables: every level at the boot width"}], {}
+
+
 RUNGS = (("hawaii-powertune", "The Hawaii powertune select, on evv-reader.", powertune),
          ("hawaii-superset", "The vddci dependency compares not carried, on hawaii-powertune.", thermal),
          ("hawaii-link", "The PCIe level mask is not sent to the SMC, on hawaii-superset.", link),
-         ("hawaii-tiling", "The memory-bank table reaches the card, on hawaii-link.", tiling))
+         ("hawaii-tiling", "The memory-bank table reaches the card, on hawaii-link.", tiling),
+         ("hawaii-lanes", "Every PCIe level keeps the width the card booted with, on hawaii-tiling.", lanes))
 
 
 def expectation(name, base, out, donors):

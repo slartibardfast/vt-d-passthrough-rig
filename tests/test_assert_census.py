@@ -112,7 +112,7 @@ def test_a_run_with_no_log_is_reported_not_dropped(tmp_path):
 
 EVV_UNREAD_ARMS = ("bare", "r1", "r2", "r3", "superset", "smc-routing", "hawaii-mc")
 EVV_READ_ARMS = ("evv-reader", "hawaii-powertune", "hawaii-superset", "hawaii-link",
-                 "hawaii-tiling")
+                 "hawaii-tiling", "hawaii-lanes")
 
 
 def test_attribution_row_reproduces_42_lines_of_6696_in_bare_r3_superset():

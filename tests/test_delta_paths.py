@@ -17,7 +17,8 @@ def resolve(name):
 
 
 @pytest.mark.parametrize("name", ["smc-routing", "hawaii-mc", "evv-reader", "hawaii-powertune",
-                                  "hawaii-superset", "hawaii-link", "hawaii-tiling", "mc-only"])
+                                  "hawaii-superset", "hawaii-link", "hawaii-tiling", "hawaii-lanes",
+                                  "mc-only"])
 def test_a_variant_names_the_base_its_expectation_binds(name):
     code, (manifest, expect, base) = resolve(name)
     assert code == 0

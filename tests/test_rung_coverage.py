@@ -75,8 +75,14 @@ def drive_tiling(image):
     late.tiling_writes(image)
 
 
+def drive_lanes(image):
+    late.pcie_levels(image, 8)
+
+
 # The driver's own loop that writes the bank table. The parent's empty table never entered it.
 BANK_TABLE_LOOP = {0xBFE89, 0xBFE9B}
+# The driver's own reader of the current link width, and the count store the patch jumps back to.
+BOOT_WIDTH = {0x1227E8, 0x10DC83}
 # The driver's own memory-controller writer and the two register helpers it calls. The parent's guard
 # turned this card away before them.
 MC_WRITER = {0xE83B0, 0xE8444, 0x10F63C, 0x10F675, 0x10F67F, 0x10F6C8, 0x10F6D5, 0x10F766,
@@ -94,6 +100,7 @@ RUNGS = {   # rung: (parent image, its driver, unchanged blocks the parent did n
     "hawaii-superset": ("work/candidates/hawaii-powertune.sys", drive_thermal, set()),
     "hawaii-link": ("work/candidates/hawaii-superset.sys", drive_masks, set()),
     "hawaii-tiling": ("work/candidates/hawaii-link.sys", drive_tiling, BANK_TABLE_LOOP),
+    "hawaii-lanes": ("work/candidates/hawaii-tiling.sys", drive_lanes, BOOT_WIDTH),
 }
 
 

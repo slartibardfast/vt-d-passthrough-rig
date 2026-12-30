@@ -1,0 +1,14 @@
+{
+ "description": "Every PCIe level keeps the width the card booted with, on hawaii-tiling.",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0xfd1bd",
+   "bytes": "4889f1e8234c01000fb78f7c160000488d97cc00000041b806000000c60201894a048942084883c20c41ffc875eee993000000",
+   "note": "PhwCIslands_SetupDefaultPcieTables: every level at the boot width"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}

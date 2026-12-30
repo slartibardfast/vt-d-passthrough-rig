@@ -105,6 +105,31 @@ def test_the_bank_table_reaches_the_card(rungs):
         assert {k: v for k, v in wrote.items() if k >= 0x2664} == want, name
 
 
+def pcie_levels(image, boot_lanes):
+    """PhwCIslands_SetupDefaultPcieTables on this ROM's ranges: [(enabled, speed, lanes)], and the count."""
+    h, calls = harness(image)
+    h.write_bytes(S + 0x48, struct.pack("<Q", S + 0x1000))
+    h.write_bytes(S + 0x1000 + 0x167C, struct.pack("<8H", 2, 0, 16, 1, 2, 0, 16, 1) + struct.pack("<II", 1, 1))
+    h.stub_function(0x1227E8, lambda uc: boot_lanes)
+    h.stub_function(0x10D7F4, lambda uc: 1)
+    for at in (0x68, 0x78, 0xD0):                   # one-entry clock and voltage tables
+        h.write_bytes(S + at, struct.pack("<Q", S + 0x4000))
+    h.write_bytes(S + 0x4000, struct.pack("<III", 1, 30000, 968))
+    h.stub_function(0xD52B0, lambda uc: 0)
+    r = h.call_function(0x10D868, rcx=S, stop_at=(0x10DC8D,))
+    assert r["reason"] == "stopped_at" and calls == []
+    raw = bytes(h.uc.mem_read(S + 0x1000 + 0xC8, 4 + 6 * 12))
+    return struct.unpack_from("<I", raw)[0], [(raw[4 + 12 * i],) + struct.unpack_from("<II", raw, 8 + 12 * i)
+                                              for i in range(6)]
+
+
+def test_every_pcie_level_keeps_the_boot_width(rungs):
+    """Boot 123 (2026-12-30): 3DMark06 ran at 100% load on a 2.5 GT/s x1 link, in a slot of 8 lanes."""
+    assert pcie_levels(rungs["hawaii-tiling"][2], 8) == (
+        6, [(1, 0, 1), (1, 0, 1), (1, 0, 16), (1, 0, 16), (1, 2, 16), (1, 2, 16)])
+    assert pcie_levels(rungs["hawaii-lanes"][2], 8) == (6, [(1, 2, 8)] * 6)
+
+
 def test_the_misplaced_raster_value_is_moved_off_the_tables_pointer(rungs):
     """The peer's 32-bit offset 0x70 is 0x90 here. 0x84 is the upper half of the bank table's pointer."""
     image = rungs["hawaii-tiling"][2]

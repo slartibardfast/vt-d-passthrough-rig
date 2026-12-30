@@ -1,0 +1,28 @@
+{
+ "delta_id": "hawaii-lanes",
+ "base_size": 8559104,
+ "base_sha256": "52cf1106f32e1582c65d271a10d43769265fd631e5d29d50b4f7e69ce1eca428",
+ "output_size": 8559104,
+ "output_sha256": "0ee89f3b5c8f9f29ef53da2f2578a5e82135927b1d07bb7d23738bd1017b92f2",
+ "deployable": true,
+ "changed_ranges": [
+  [
+   "0xfd1bd",
+   "0xfd1ca"
+  ],
+  [
+   "0xfd1cb",
+   "0xfd1d0"
+  ],
+  [
+   "0xfd1d1",
+   "0xfd1d6"
+  ],
+  [
+   "0xfd1d7",
+   "0xfd1ef"
+  ]
+ ],
+ "changed_bytes": 47,
+ "donors": {}
+}

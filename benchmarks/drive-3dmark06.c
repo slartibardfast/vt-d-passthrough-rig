@@ -2,7 +2,7 @@
  *
  * The published key is for the Advanced Edition, whose window has to be used: boot 120 (2026-12-30) sat 25
  * minutes behind the "Tip Of The Day" box. This closes that box, answers No to Windows' offer to restart,
- * presses Run (control 1), and waits for the number beside "3DMark Score:".
+ * presses Run (control 1), and waits for the "3DMark Score" window, whose total reads "21031 3DMarks".
  *
  * Windows offers the restart when it has finished installing devices, about 11 seconds in. On boot 122 that box took
  * the screen from a test that had started, and Direct3D reported a lost device. So Run waits for the offer, or
@@ -20,8 +20,9 @@
 static HANDLE out;
 static DWORD start, pid;
 static HWND mainwin;
-static HWND errbox;
-static int score, offered;
+static HWND errbox, scorewin;
+static char total[64];
+static int offered;
 #define SETTLE 60
 static DWORD seen[512], nseen;
 
@@ -79,10 +80,8 @@ static BOOL CALLBACK child(HWND h, LPARAM p)
         PostMessageA(h, BM_CLICK, 0, 0); offered = 1;
     }
     if (has(t, " failed")) errbox = (HWND)p;
-    if (!lstrcmpA(t, "3DMark Score:")) {
-        struct pair w; w.label = t; w.value[0] = 0; w.best = 0x7fffffff; GetWindowRect(h, &w.at);
-        EnumChildWindows((HWND)p, right_of, (LPARAM)&w);
-        if (w.value[0] >= '0' && w.value[0] <= '9') score = 1;
+    if (!lstrcmpA(title, "3DMark Score") && t[0] >= '0' && t[0] <= '9' && has(t, " 3DMarks")) {
+        scorewin = (HWND)p; lstrcpynA(total, t, 64);
     }
     return TRUE;
 }
@@ -135,7 +134,7 @@ void EntryPoint(void)
     pid = pi.dwProcessId; say("started", c, "");
     while ((GetTickCount() - start) / 1000 < limit) {
         Sleep(500);
-        mainwin = 0; score = 0; errbox = 0; EnumWindows(top, 0);
+        mainwin = 0; errbox = 0; scorewin = 0; EnumWindows(top, 0);
         if (errbox && mainwin && !IsWindowEnabled(mainwin)) {
             HWND ok = GetDlgItem(errbox, 1);
             if (!ok) ok = GetDlgItem(errbox, 2);
@@ -149,13 +148,10 @@ void EntryPoint(void)
             if (offered) Sleep(3000);
             ready = 1; tries++; say("run", "pressing control 1", ""); PostMessageA(GetDlgItem(mainwin, 1), BM_CLICK, 0, 0);
         }
-        if (score) {
-            HWND h = 0;
-            Sleep(1000);
-            while ((h = FindWindowExA(0, h, 0, 0))) {
-                DWORD o; GetWindowThreadProcessId(h, &o);
-                if (o == pid && IsWindowVisible(h)) EnumChildWindows(h, report, (LPARAM)h);
-            }
+        if (scorewin) {
+            char line[96]; DWORD k = wsprintfA(line, "3DMark Score: %s\r\n", total);
+            WriteFile(out, line, k, &k, 0); FlushFileBuffers(out);
+            EnumChildWindows(scorewin, report, (LPARAM)scorewin);
             rc = 0; break;
         }
         if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) {
