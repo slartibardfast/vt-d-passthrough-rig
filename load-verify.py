@@ -240,6 +240,23 @@ def console_witness(run):
         return None, "%s: %s" % (type(why).__name__, why)
 
 
+def drawer_reading(run):
+    """`(desktop-drawer.py's record, "")`, or `(None, why-not)`.
+
+    A slot's place in the device map does not say who draws, so the proof is the dump (dc, 2026-12-30).
+    """
+    path = Path(run) / "desktop-drawer.json"
+    if not path.is_file():
+        return None, "the run carries no desktop-drawer.json"
+    try:
+        doc = json.loads(path.read_text())
+    except ValueError as why:
+        return None, "desktop-drawer.json does not parse (%s)" % why
+    if not doc.get("drawn_by"):
+        return None, doc.get("reason") or "the reading names no driver"
+    return doc, ""
+
+
 def grade_display(kd, run, claim, expect):
     """What drove the display, from the module stream, the guest's own mode report, and the console."""
     loaded = set(re.findall(r"MODULE LOAD.*?([A-Za-z0-9_]+\.dll)", kd))
@@ -271,22 +288,19 @@ def grade_display(kd, run, claim, expect):
     if expect:
         want = expect.lower()
         want = want if want.endswith(".dll") else want + ".dll"
-        if owner is None:
+        drawer, why = drawer_reading(run)
+        if drawer is None:
             return claim.unwitnessed(
-                "expected %s to own the console; %s" % (want, detail),
-                "the console owner could not be read, so the expectation cannot be attested: %s. "
-                "The run needs evidence/WINDOWS/devicemap.txt and the read-back SYSTEM hive, and an "
-                "interpreter with hivex, as ./console-owner.py names" % why)
-        drivers = [d.lower() for d in owner["console_drivers"]]
-        on_console = any(d == want or d == want[:-4] for d in drivers)
-        if on_console and want in {n.lower() for n in loaded}:
+                "expected %s to draw the desktop; %s" % (want, detail),
+                "no dump reading says who draws: %s. Take a dump while the desktop stands and run "
+                "./venv/bin/python desktop-drawer.py --dump <dump> --mode <WxHxBPP> --out <run>/desktop-drawer.json"
+                % why)
+        detail = "drawn by %s at %s; %s" % (drawer["drawn_by"], drawer.get("mode"), detail)
+        if drawer["drawn_by"].lower() == want:
             return claim.ok(detail)
-        return claim.fail("expected %s to own the console and to be mapped; %s" % (want, detail),
-                          "a display driver that maps on a slot other than the console is an adapter "
-                          "attached to somebody else's desktop, and a slot that claims the driver "
-                          "without the module ever mapping is a registration, not a session: read "
-                          "./console-owner.py over this run for the slots, their drivers, and which "
-                          "one is declared VGA-compatible")
+        return claim.fail("expected %s to draw the desktop; %s" % (want, detail),
+                          "the dump taken in the hold shows another driver drawing: read "
+                          "./desktop-drawer.py's record for the modules loaded and the device record")
     claim.detail = detail + " (reported: the control's expected answer is the fallback)"
     return claim
 

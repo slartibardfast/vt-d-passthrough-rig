@@ -313,11 +313,16 @@ def test_the_display_path_is_resolved_from_the_module_stream(tmp_path):
 
 
 def test_a_run_that_claims_the_ati_display_driver_is_held_to_it(tmp_path):
-    r = _run("--run", fixture_run(tmp_path), "--expect-display", "ati2dvag")
+    run = fixture_run(tmp_path)
+    reading = run / "desktop-drawer.json"
+    reading.write_text('{"drawn_by": "vga.dll", "mode": "640x480x4"}')
+    r = _run("--run", run, "--expect-display", "ati2dvag")
     assert r.returncode == 1, r.stdout
     assert "FAIL        display-path" in r.stdout, r.stdout
 
-    good = _run("--run", fixture_run(tmp_path, kd=KD_ATI_DISPLAY), "--expect-display", "ati2dvag")
+    run = fixture_run(tmp_path, kd=KD_ATI_DISPLAY)
+    reading.write_text('{"drawn_by": "ati2dvag.dll", "mode": "2560x1440x32"}')
+    good = _run("--run", run, "--expect-display", "ati2dvag")
     assert "PASS        display-path" in good.stdout, good.stdout
 
 

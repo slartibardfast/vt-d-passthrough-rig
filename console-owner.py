@@ -3,10 +3,10 @@ r"""Say which display device owns the console, and what each candidate slot clai
 
 A photographed desktop and a `videoctl.txt` line can both be true and still disagree, because the
 picture is the console device's framebuffer and several devices can exist. `HARDWARE\DEVICEMAP\VIDEO`
-is the arbiter: its `\Device\Video0` names the `Control\Video\{GUID}\NNNN` slot that owns the primary
-desktop, and each slot says which user-mode display driver it loaded and whether it is the
-VGA-compatible one. That mapping is volatile, so it is never in the hive file on disk and has to come
-from the in-guest capture the startup hook exported.
+holds the slots' order: its `\Device\Video0` names the `Control\Video\{GUID}\NNNN` slot opened first,
+and each slot says which user-mode display driver it names and whether it is the VGA-compatible one.
+That mapping is volatile, so it is never in the hive file on disk and has to come from the in-guest
+capture the startup hook exported.
 
 The tool prints three things and marks the console: the class nodes the devnode is bound to, every
 `Control\Video` slot with its drivers, and which slot `\Device\Video0` names. Read together they turn
@@ -17,6 +17,9 @@ slot's GUID, and on 2026-12-08 that mapping showed the console slot belongs to n
 is the legacy boot console, `vga.sys` with `framebuf.dll`, so no edit under `Enum` can move it. An
 earlier report called it "the in-box console", and that was read as an adapter's slot, which is the
 mistake this line exists to stop.
+
+The console slot is a registry fact, and it does not say who draws the desktop: on 2026-12-30 it named
+the VGA slot while `ati2dvag` was drawing. `desktop-drawer.py` reads that from a dump.
 
 usage: console-owner.py --system <SYSTEM hive> --devicemap <devicemap.txt>
        console-owner.py --sweep <runs-dir>     one line per run that holds a collected hive

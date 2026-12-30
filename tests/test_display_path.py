@@ -1,13 +1,12 @@
 r"""The display-path claim's rules, tested on captured text and no guest.
 
-The claim exists because a line that said `ati2dvag.dll mapped` was read as an ATI-rendered desktop
-on three boots whose console belonged to the in-box VGA driver. The line's job is now to say whose
-console it was, so the shapes the campaign has measured are pinned here: the vendor driver on a slot
-that is not the console, which must not satisfy an expectation, and the vendor driver on the console
-slot, which must. The third case keeps the lane honest: a run whose captures cannot answer is not a
-pass, and neither is a slot that names the driver in the registry while the module never mapped.
+The claim exists because a line that said `ati2dvag.dll mapped` was read as an ATI-rendered desktop.
+A slot's place in the device map turned out to be no better a witness: on 2026-12-30 it named the VGA
+slot while `ati2dvag` was drawing. So an expectation is met only by `desktop-drawer.py`'s reading of a
+dump. The slot is still reported, and a run with no reading is unwitnessed, never a pass.
 """
 import importlib.util
+import json
 from pathlib import Path
 
 RIG = Path(__file__).resolve().parent.parent
@@ -66,8 +65,12 @@ def run_dir(tmp_path, slots_text=None, devicemap_text=DEVICEMAP_INBOX, hive=Fals
     return run
 
 
-def grade(tmp_path, kd, expect, **files):
+def grade(tmp_path, kd, expect, drawer=None, **files):
     run = run_dir(tmp_path, **files)
+    reading = run / "desktop-drawer.json"
+    reading.unlink(missing_ok=True)
+    if drawer is not None:
+        reading.write_text(drawer if isinstance(drawer, str) else json.dumps(drawer))
     claim = lv.Claim("display-path", bool(expect))
     lv.grade_display(kd, run, claim, expect)
     return claim
@@ -80,35 +83,33 @@ def test_the_console_is_named_by_the_captures_the_guest_left(tmp_path):
     assert "console %s loads vga+framebuf+vga256+vga64k" % INBOX_CONSOLE in claim.detail, claim.detail
 
 
-def test_a_mapped_module_on_a_non_console_slot_does_not_satisfy_the_expectation(tmp_path):
-    claim = grade(tmp_path, KD_ATI_MAPPED, "ati2dvag", slots_text=SLOTS)
-    assert claim.state == "FAIL"
-    assert "expected ati2dvag.dll to own the console and to be mapped" in claim.detail
-    assert "console-owner.py" in claim.remedy, "the remedy has to name the tool that answers it"
+def drawn(by, reason="loaded, and the device record of the mode points into it"):
+    return {"drawn_by": by, "mode": "2560x1440x32", "loaded": [by] if by else [], "reason": reason}
 
 
-def test_the_vendor_slot_on_the_console_satisfies_it(tmp_path):
-    claim = grade(tmp_path, KD_ATI_MAPPED, "ati2dvag",
-                  slots_text=SLOTS, devicemap_text=DEVICEMAP_ATI_CONSOLE)
+def test_the_driver_that_draws_satisfies_it_whatever_the_device_map_says(tmp_path):
+    """dc's ruling of 2026-12-30: the device map named the VGA slot while ati2dvag was drawing."""
+    claim = grade(tmp_path, KD_ATI_MAPPED, "ati2dvag", slots_text=SLOTS, drawer=drawn("ati2dvag.dll"))
     assert claim.state == "PASS", claim.detail
-    assert "console %s loads ati2dvag" % ATI_ATTACHED in claim.detail
+    assert "drawn by ati2dvag.dll" in claim.detail
+    assert "console %s loads vga" % INBOX_CONSOLE in claim.detail, "the slot is still reported"
 
 
-def test_a_slot_that_names_the_driver_without_the_module_mapping_is_not_a_session(tmp_path):
-    """The registry can claim a driver the session never loaded, and that is not proof either."""
-    claim = grade(tmp_path, KD_NO_ATI, "ati2dvag",
-                  slots_text=SLOTS, devicemap_text=DEVICEMAP_ATI_CONSOLE)
+def test_the_vendor_slot_on_the_console_is_not_proof_when_vga_draws(tmp_path):
+    claim = grade(tmp_path, KD_ATI_MAPPED, "ati2dvag", slots_text=SLOTS,
+                  devicemap_text=DEVICEMAP_ATI_CONSOLE, drawer=drawn("vga.dll"))
     assert claim.state == "FAIL", claim.detail
-    assert "ati2dvag.dll opened" in claim.detail or "never mapped" in claim.detail, claim.detail
+    assert "expected ati2dvag.dll to draw the desktop" in claim.detail
 
 
 def test_a_run_that_cannot_answer_is_not_a_pass(tmp_path):
-    """The no-hollow-green case: an unreadable witness is reported as unwitnessed, not as success."""
-    for files in ({}, {"slots_text": None}, {"devicemap_text": None}):
-        claim = grade(tmp_path, KD_ATI_MAPPED, "ati2dvag", **files)
-        assert claim.state == "UNWITNESSED", "%s read %s" % (files, claim.state)
-        assert "cannot be attested" in claim.remedy
-        assert "control-video.txt" in claim.remedy, "the remedy names the capture the run needs"
+    """The no-hollow-green case: no dump reading, or one that read nothing, is unwitnessed."""
+    for drawer in (None, drawn(None, "no device record of this mode"), "not json"):
+        claim = grade(tmp_path, KD_ATI_MAPPED, "ati2dvag", slots_text=SLOTS,
+                      devicemap_text=DEVICEMAP_ATI_CONSOLE, drawer=drawer)
+        assert claim.state == "UNWITNESSED", "%s read %s" % (drawer, claim.state)
+        assert "desktop-drawer.py" in claim.remedy
+
 
 
 def test_the_capture_is_read_as_the_two_witnesses_it_is(tmp_path):
@@ -122,14 +123,14 @@ def test_the_capture_is_read_as_the_two_witnesses_it_is(tmp_path):
 
 
 def test_a_hive_only_run_still_answers_through_the_hive(tmp_path, monkeypatch):
-    """The runs taken before this capture exists carry only the hive, and their receipts still read."""
+    """The runs taken before the capture existed carry only the hive, and its slot is still reported."""
     hive_obj = _ati_inbox_hive()
     monkeypatch.setattr(co, "hivex",
                         type("Fake", (), {"Hivex": staticmethod(lambda path: hive_obj)}))
     run = run_dir(tmp_path, slots_text=None, hive=True)
     claim = lv.Claim("display-path", True)
     lv.grade_display(KD_ATI_MAPPED, run, claim, "ati2dvag")
-    assert claim.state == "FAIL", claim.detail
+    assert claim.state == "UNWITNESSED", claim.detail
     assert "console %s loads vga+framebuf+vga256+vga64k" % INBOX_CONSOLE in claim.detail
 
 
