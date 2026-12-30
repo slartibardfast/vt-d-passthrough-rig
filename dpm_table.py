@@ -23,6 +23,9 @@ SCLK = [30000, 51600, 75600, 87300, 92500, 97300, 101600, 104000]    # 10 kHz
 MCLK = [15000, 130000]
 COUNTS, GRAPHICS, GRAPHICS_SIZE = 0x10C, 0x128, 0x38
 MEMORY, MEMORY_SIZE = GRAPHICS + 8 * GRAPHICS_SIZE + 0x48, 0x48      # past MemoryACPILevel
+LINK, LINK_SIZE = MEMORY + 6 * MEMORY_SIZE, 0x10
+LINK_SPEED = {0: 2.5, 1: 5.0, 2: 8.0}                                 # PcieGenSpeed, GT/s
+LINK_WIDTH = {1: 1, 2: 2, 3: 4, 4: 8, 5: 12, 6: 16}                   # PcieLaneCount, radeon's lane code
 VOLTAGE_SCALE = 4
 
 
@@ -42,7 +45,9 @@ def decode(blob):
                          % (table, counts[0], counts[1]))
     g = [table + GRAPHICS + i * GRAPHICS_SIZE for i in range(counts[0])]
     m = [table + MEMORY + i * MEMORY_SIZE for i in range(counts[1])]
+    link = [struct.pack(">I", at(table + LINK + i * LINK_SIZE)) for i in range(min(counts[2], 8))]
     return {"table": table, "link_levels": counts[2],
+            "links": [{"gts": LINK_SPEED.get(b[0]), "lanes": LINK_WIDTH.get(b[1])} for b in link],
             "graphics": [{"clock": at(a + 0xC), "mv": at(a + 4) / VOLTAGE_SCALE} for a in g],
             "memory": [{"clock": at(a + 0x10), "mv": at(a) / VOLTAGE_SCALE} for a in m]}
 
@@ -77,6 +82,8 @@ def main(argv):
         for kind in ("graphics", "memory"):
             for i, x in enumerate(d[kind]):
                 print("%-8s %d  %4d MHz  %7.2f mV" % (kind, i, x["clock"] // 100, x["mv"]))
+        for i, x in enumerate(d["links"]):
+            print("link     %d  %s GT/s x%s" % (i, x["gts"], x["lanes"]))
         print("verdict: %s (%s)" % ("LEVELS PRESENT" if ok else "LEVELS DIFFER", why))
     return 0 if ok else 1
 

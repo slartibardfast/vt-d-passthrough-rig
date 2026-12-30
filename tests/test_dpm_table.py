@@ -26,7 +26,19 @@ def image(sclk=dt.SCLK, mclk=dt.MCLK, mv=1000):
     for i, c in enumerate(mclk):
         put(t + dt.MEMORY + i * dt.MEMORY_SIZE + 0x10, c)
         put(t + dt.MEMORY + i * dt.MEMORY_SIZE, mv * 4)
+    for i, word in enumerate((0x00010100, 0x00010100, 0x00060100, 0x00060100, 0x02060100, 0x02060100)):
+        put(t + dt.LINK + i * dt.LINK_SIZE, word)
     return struct.pack("<%dI" % len(w), *w)
+
+
+def test_the_link_levels_are_read_as_speed_and_width(tmp_path, capsys):
+    """What the final build uploads: 2.5 GT/s x1 at idle up to 8 GT/s x16."""
+    d = dt.decode(image())
+    assert d["links"][0] == {"gts": 2.5, "lanes": 1} and d["links"][5] == {"gts": 8.0, "lanes": 16}
+    p = tmp_path / "x.bin"
+    p.write_bytes(image())
+    assert dt.main(["", str(p)]) == 0
+    assert "link     5  8.0 GT/s x16" in capsys.readouterr().out
 
 
 def test_the_roms_levels_with_voltages_pass():
