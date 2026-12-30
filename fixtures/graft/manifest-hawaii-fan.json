@@ -1,0 +1,50 @@
+{
+ "description": "The SMC's fan control is started on the temperature table, on hawaii-lanes.",
+ "ops": [
+  {
+   "op": "patch",
+   "at": "0x829930",
+   "bytes": "48534883ec2041b801000000baa4000000488bd9e8674285ff66ba5b00488bcbe87f7989ff4883c4205bc3",
+   "note": "StartFanControl with its argument, 1: the temperature table"
+  },
+  {
+   "op": "patch",
+   "at": "0x500",
+   "bytes": "5b010000",
+   "note": ".ptstub's size"
+  },
+  {
+   "op": "patch",
+   "at": "0x5da044",
+   "bytes": "304188005b4188004c4b1a00",
+   "note": "its unwind entry; the record is FUN_0010a3a8's, same prologue"
+  },
+  {
+   "op": "patch",
+   "at": "0x2d0",
+   "bytes": "50800200",
+   "note": ".pdata's size"
+  },
+  {
+   "op": "patch",
+   "at": "0x19c",
+   "bytes": "50800200",
+   "note": "the exception directory's size"
+  },
+  {
+   "op": "patch",
+   "at": "0x10a064",
+   "bytes": "e8c7967700",
+   "note": "the fan start goes through it"
+  },
+  {
+   "op": "patch",
+   "at": "0x10a5c3",
+   "bytes": "e868917700",
+   "note": "the fan start goes through it"
+  },
+  {
+   "op": "pe-checksum"
+  }
+ ]
+}

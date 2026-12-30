@@ -1,0 +1,60 @@
+{
+ "delta_id": "hawaii-fan",
+ "base_size": 8559104,
+ "base_sha256": "0ee89f3b5c8f9f29ef53da2f2578a5e82135927b1d07bb7d23738bd1017b92f2",
+ "output_size": 8559104,
+ "output_sha256": "ea5b5f753e68b997357e746750b63cd5f635bf80fb9235fad087c2546c127bae",
+ "deployable": true,
+ "changed_ranges": [
+  [
+   "0x19c",
+   "0x19d"
+  ],
+  [
+   "0x2d0",
+   "0x2d1"
+  ],
+  [
+   "0x500",
+   "0x501"
+  ],
+  [
+   "0x10a065",
+   "0x10a068"
+  ],
+  [
+   "0x10a5c4",
+   "0x10a5c7"
+  ],
+  [
+   "0x5da044",
+   "0x5da047"
+  ],
+  [
+   "0x5da048",
+   "0x5da04b"
+  ],
+  [
+   "0x5da04c",
+   "0x5da04f"
+  ],
+  [
+   "0x829930",
+   "0x829939"
+  ],
+  [
+   "0x82993c",
+   "0x82993e"
+  ],
+  [
+   "0x829941",
+   "0x82994c"
+  ],
+  [
+   "0x82994d",
+   "0x82995b"
+  ]
+ ],
+ "changed_bytes": 54,
+ "donors": {}
+}

@@ -130,6 +130,47 @@ def test_every_pcie_level_keeps_the_boot_width(rungs):
     assert pcie_levels(rungs["hawaii-lanes"][2], 8) == (6, [(1, 2, 8)] * 6)
 
 
+FAN_STARTS = (0x11AA28, 0x11AFAC)
+
+
+def fan_start(image, function):
+    """What one of the driver's two fan starts sends: register writes as (dword offset, value), and messages."""
+    import unicorn.x86_const as xc
+    h, calls = harness(image)
+    h.write_bytes(S + 0x1EC, struct.pack("<I", 1 << 30))            # the SMC runs the fan
+    sent = []
+    h.stub_function(0x11A7E4, lambda uc: 1)                         # the static PWM mode
+    h.stub_function(0xE83B0, lambda uc: sent.append((uc.reg_read(xc.UC_X86_REG_RDX) & 0xFFFFFFFF,
+                                                     uc.reg_read(xc.UC_X86_REG_R8) & 0xFFFFFFFF)) or 1)
+    h.stub_function(0x12BAD4, lambda uc: sent.append(uc.reg_read(xc.UC_X86_REG_RDX) & 0xFFFF) or 1)
+    r = h.call_function(function, rcx=S)
+    assert r["reason"] == "returned" and calls == [] and r["regs"]["RAX"] == 1
+    return sent
+
+
+@pytest.mark.parametrize("function", FAN_STARTS)
+def test_the_fan_is_started_on_the_temperature_table(rungs, function):
+    """Boot 123 (2026-12-30): 20% fan at 71 C, where the ROM's curve gives 37%."""
+    assert fan_start(rungs["hawaii-lanes"][2], function) == [0x5B]
+    assert fan_start(rungs["hawaii-fan"][2], function) == [(0xA4, 1), 0x5B]
+
+
+def test_the_fan_helper_has_an_unwind_entry(rungs):
+    """x64 finds a function's frame through .pdata, which is sorted, so the entry is the last one."""
+    image = rungs["hawaii-fan"][2]
+    _pe, _n, opt, *_rest, sections = graft._pe_layout(image)
+    rva, size = struct.unpack_from("<II", image, opt + 112 + 24)
+    raw = next(s[3] for s in sections if s[1] == rva)
+    table = list(struct.iter_unpack("<III", image[raw:raw + size]))
+    assert table == sorted(table)
+    donor = next(e for e in table if e[0] == 0xFA3A8)
+    start, end, unwind = table[-1]
+    stub = next(s for s in sections if s[0] == ".ptstub")
+    assert stub[1] < start < end == stub[1] + stub[2] and unwind == donor[2]
+    at = stub[3] + start - stub[1]
+    assert image[at:at + 6] == image[0xFA3A8 - 0xA00:0xFA3AE - 0xA00]
+
+
 def test_the_misplaced_raster_value_is_moved_off_the_tables_pointer(rungs):
     """The peer's 32-bit offset 0x70 is 0x90 here. 0x84 is the upper half of the bank table's pointer."""
     image = rungs["hawaii-tiling"][2]

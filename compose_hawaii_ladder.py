@@ -90,11 +90,49 @@ def lanes(_base):
              "note": "PhwCIslands_SetupDefaultPcieTables: every level at the boot width"}], {}
 
 
+def fan(base):
+    # The driver starts the SMC's fan control (message 0x5B) without its argument. The firmware we load takes
+    # one: 0 the fuzzy controller, 1 the temperature table (radeon's ppsmc.h). It read whatever the last message
+    # left, and the fan stayed at 20% at 71 C. The table the driver uploads is the ROM's, so 1 is sent. The
+    # helper has the shape of the driver's own FUN_0010a3a8, and shares its unwind record.
+    pe, _n, opt, _so, _fa, _al, _h, _si, sections = graft._pe_layout(base)
+    index = {s[0]: i for i, s in enumerate(sections)}
+    _name, stub_rva, stub_size, stub_file, _raw = sections[index[".ptstub"]]
+    at = graft.align_up(stub_size, 16)
+    start = stub_rva + at
+
+    def call(offset, target):
+        return b"\xe8" + struct.pack("<i", target - (offset + 5))
+    code = bytes.fromhex("4853" "4883ec20"          # push rbx; sub rsp, 0x20
+                         "41b801000000"             # mov r8d, 1              FAN_CONTROL_TABLE
+                         "baa4000000" "488bd9")     # mov edx, SMC_MSG_ARG_0; mov rbx, rcx
+    code += call(start + len(code), 0xD83B0)        # the register write
+    code += bytes.fromhex("66ba5b00" "488bcb")      # mov dx, PPSMC_StartFanControl; mov rcx, rbx
+    code += call(start + len(code), 0x11BAD4)       # CIslands_SendMsgToSmc
+    code += bytes.fromhex("4883c420" "5b" "c3")
+    _name, pd_rva, pd_size, pd_file, pd_raw = sections[index[".pdata"]]
+    directory = opt + 112 + 3 * 8
+    assert struct.unpack_from("<II", base, directory) == (pd_rva, pd_size) and pd_size + 12 <= pd_raw
+    assert not any(base[stub_file + at:stub_file + at + len(code)] + base[pd_file + pd_size:pd_file + pd_size + 12])
+    headers = opt + struct.unpack_from("<H", base, pe + 20)[0]
+
+    def patch(offset, data, note):
+        return {"op": "patch", "at": hex(offset), "bytes": data.hex(), "note": note}
+    return [patch(stub_file + at, code, "StartFanControl with its argument, 1: the temperature table"),
+            patch(headers + 40 * index[".ptstub"] + 8, struct.pack("<I", at + len(code)), ".ptstub's size"),
+            patch(pd_file + pd_size, struct.pack("<III", start, start + len(code), 0x1A4B4C),
+                  "its unwind entry; the record is FUN_0010a3a8's, same prologue"),
+            patch(headers + 40 * index[".pdata"] + 8, struct.pack("<I", pd_size + 12), ".pdata's size"),
+            patch(directory + 4, struct.pack("<I", pd_size + 12), "the exception directory's size")] + [
+        patch(site - 0xA00, call(site, start), "the fan start goes through it") for site in (0x10AA64, 0x10AFC3)], {}
+
+
 RUNGS = (("hawaii-powertune", "The Hawaii powertune select, on evv-reader.", powertune),
          ("hawaii-superset", "The vddci dependency compares not carried, on hawaii-powertune.", thermal),
          ("hawaii-link", "The PCIe level mask is not sent to the SMC, on hawaii-superset.", link),
          ("hawaii-tiling", "The memory-bank table reaches the card, on hawaii-link.", tiling),
-         ("hawaii-lanes", "Every PCIe level keeps the width the card booted with, on hawaii-tiling.", lanes))
+         ("hawaii-lanes", "Every PCIe level keeps the width the card booted with, on hawaii-tiling.", lanes),
+         ("hawaii-fan", "The SMC's fan control is started on the temperature table, on hawaii-lanes.", fan))
 
 
 def expectation(name, base, out, donors):

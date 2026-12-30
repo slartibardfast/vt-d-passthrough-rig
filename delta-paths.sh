@@ -79,6 +79,11 @@ delta_paths() {
       EXPECT=$DELTA_ROOT/fixtures/graft/manifest-hawaii-lanes.expect.json
       BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/candidates/hawaii-tiling.sys}
       ;;
+    hawaii-fan)
+      MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-hawaii-fan.json
+      EXPECT=$DELTA_ROOT/fixtures/graft/manifest-hawaii-fan.expect.json
+      BASE_BINARY=${BASE_BINARY:-$DELTA_ROOT/work/candidates/hawaii-lanes.sys}
+      ;;
     # call/0068: the hang row's control, cut on the base channel's driver. Never a release candidate.
     mc-only)
       MANIFEST=$DELTA_ROOT/fixtures/graft/manifest-mc-only.json
@@ -90,4 +95,4 @@ delta_paths() {
   return 0
 }
 
-delta_names() { printf '%s\n' descriptor dispatch smc descriptor-smc combined smc-routing hawaii-mc evv-reader hawaii-powertune hawaii-superset hawaii-link hawaii-tiling hawaii-lanes mc-only; }
+delta_names() { printf '%s\n' descriptor dispatch smc descriptor-smc combined smc-routing hawaii-mc evv-reader hawaii-powertune hawaii-superset hawaii-link hawaii-tiling hawaii-lanes hawaii-fan mc-only; }

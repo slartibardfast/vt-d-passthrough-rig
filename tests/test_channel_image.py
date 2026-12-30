@@ -33,7 +33,7 @@ ALL_DELTAS = VARIANTS + CUMULATIVE
 # The reworked candidates of call/0064, call/0067 and call/0065, each cut on the one before it, and
 # the hang row's control (call/0068). None is a single delta; all must still be in the one table.
 REWORKED = ("smc-routing", "hawaii-mc", "evv-reader", "hawaii-powertune", "hawaii-superset",
-            "hawaii-link", "hawaii-tiling", "hawaii-lanes", "mc-only")
+            "hawaii-link", "hawaii-tiling", "hawaii-lanes", "hawaii-fan", "mc-only")
 NO_SUDO = "mounting a channel image needs passwordless sudo, which this run does not have"
 
 

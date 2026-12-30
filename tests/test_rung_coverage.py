@@ -79,6 +79,11 @@ def drive_lanes(image):
     late.pcie_levels(image, 8)
 
 
+def drive_fan(image):
+    for function in late.FAN_STARTS:
+        late.fan_start(image, function)
+
+
 # The driver's own loop that writes the bank table. The parent's empty table never entered it.
 BANK_TABLE_LOOP = {0xBFE89, 0xBFE9B}
 # The driver's own reader of the current link width, and the count store the patch jumps back to.
@@ -101,6 +106,7 @@ RUNGS = {   # rung: (parent image, its driver, unchanged blocks the parent did n
     "hawaii-link": ("work/candidates/hawaii-superset.sys", drive_masks, set()),
     "hawaii-tiling": ("work/candidates/hawaii-link.sys", drive_tiling, BANK_TABLE_LOOP),
     "hawaii-lanes": ("work/candidates/hawaii-tiling.sys", drive_lanes, BOOT_WIDTH),
+    "hawaii-fan": ("work/candidates/hawaii-lanes.sys", drive_fan, {0xE83B0}),      # the driver's own register write
 }
 
 
@@ -122,7 +128,9 @@ def covered(monkeypatch, image, drive, out):
 
 def own_spans(h, manifest, image):
     spans = [(h.va_of_file(int(o["at"], 16)), len(bytes.fromhex(o["bytes"])))
-             for o in manifest["ops"] if o["op"] == "patch" and int(o["at"], 16) < 0x339000]
+             for o in manifest["ops"] if o["op"] == "patch" and 0x600 <= int(o["at"], 16)
+             and any(ro <= int(o["at"], 16) < ro + rsz for name, _va, _v, ro, rsz in graft._pe_layout(image)[8]
+                     if name in (".text", ".ptstub"))]
     added = [o["name"] for o in manifest["ops"] if o["op"] == "add-section"]
     base = struct.unpack_from("<Q", image, graft._pe_layout(image)[2] + 24)[0]
     for name, va, vsz, _ro, rsz in graft._pe_layout(image)[8]:
