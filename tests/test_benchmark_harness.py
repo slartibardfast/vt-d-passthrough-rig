@@ -310,11 +310,21 @@ def test_fears_runner_mounts_the_dvd_pair_when_staged():
     assert src.index("disc\\FEAR.mds set DISC") > src.index("use-mds.txt set DISC")
 
 
+def test_fears_runner_upgrades_to_the_pro_when_staged():
+    """dc's ruling (2026-12-31): the full edition replaces the Lite; one boot upgrades, the next mounts through the Pro."""
+    src = (BENCH / "run-fear.bat").read_text()
+    order = [src.index(x) for x in ('if exist %HERE%fear-DTPro.exe if not exist "%PRO%" goto upgrade',
+                                    'if not exist "%DT%" goto emulator', "-mount 0,%DISC%")]
+    assert order == sorted(order)
+    assert ":upgrade" in src and "fear-DTPro.exe /S" in src and "fear-DTActivator.exe" in src
+    assert 'if exist "%PRO%" set DT=%PRO%' in src and 'set DTT=DAEMON Tools Pro' in src
+
+
 def test_fears_runner_takes_the_emulators_steps_in_order():
     """SPTD needs a restart before the emulator installs, and the emulator before a disc can be mounted."""
     src = (BENCH / "run-fear.bat").read_text()
     order = [src.index(x) for x in ("Services\\sptd >", "if errorlevel 1 goto sptd", 'if not exist "%DT%" goto emulator',
-                                    "-mount 0,%DISC%", 'press "DAEMON Tools Lite" Yes', "drivetype=5 and size>0", "\n%EXE% >")]
+                                    "-mount 0,%DISC%", 'press "%DTT%" Yes', "drivetype=5 and size>0", "\n%EXE% >")]
     assert order == sorted(order)
     assert "Fixed" not in src
 

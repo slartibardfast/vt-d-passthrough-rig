@@ -23,6 +23,9 @@ BATCH_HEADS = {"@echo", "rem", "set", "for", "if", "copy", "regedit", "shutdown"
                # service control manager for the miniport's state. Both are commands, and a linter
                # that freezes its command list turns a legitimate line into prose.
                "sc", "net", "setlocal", "endlocal", "pushd", "popd", "del", "move", "mkdir",
+               # Added with the FEAR emulator upgrade (2026-12-31): the runner stops the old agent before
+               # its silent uninstaller runs. A command, not prose.
+               "taskkill",
                # Added with the dump analysis: the hook changes to the debug directory and runs
                # the guest's own debugger inside an `if exist` block. Both are commands, and the
                # block's closing paren is structure rather than prose.

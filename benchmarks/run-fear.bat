@@ -12,6 +12,8 @@ set LOGS=%~3
 set HERE=%~dp0
 set EXE=%HERE%fear\FEAR.exe
 set DT=%ProgramFiles(x86)%\DAEMON Tools Lite\daemon.exe
+set PRO=%ProgramFiles(x86)%\DAEMON Tools Pro\DTPro.exe
+set DTT=DAEMON Tools Lite
 set DISC=%HERE%disc\fear.iso
 if exist %HERE%disc\use-mds.txt set DISC=%HERE%disc\disc5.mds
 if exist %HERE%disc\FEAR.mds set DISC=%HERE%disc\FEAR.mds
@@ -23,13 +25,16 @@ start "" /b cmd /c "%HERE%winlog.exe watch 3000 > %LOGS%\fear-windows.log 2>&1"
 rem sc sets no error for a missing service on this XP (boot 134), so the registry is asked
 reg query HKLM\SYSTEM\CurrentControlSet\Services\sptd > %LOGS%\fear-sptd.log 2>&1
 if errorlevel 1 goto sptd
+if exist %HERE%fear-DTPro.exe if not exist "%PRO%" goto upgrade
 if not exist "%DT%" goto emulator
+if exist "%PRO%" set DT=%PRO%
+if exist "%PRO%" set DTT=DAEMON Tools Pro
 echo benchmark=fear status=started >> %OUT%
 reg import %HERE%fear.reg >> %LOGS%\fear-setup.log 2>&1
 reg add "HKLM\Software\Wow6432Node\Monolith Productions\FEAR\1.00.0000" /v InstallDir /d "%HERE%fear\\" /f >> %LOGS%\fear-setup.log 2>&1
 start "" "%DT%" -mount 0,%DISC%
 rem the emulator asks before it obeys a command line, and FEAR looks for drives once only (boot 137)
-%HERE%winlog.exe press "DAEMON Tools Lite" Yes 120 >> %LOGS%\fear-setup.log 2>&1
+%HERE%winlog.exe press "%DTT%" Yes 120 >> %LOGS%\fear-setup.log 2>&1
 for /l %%n in (1,1,12) do (
   wmic logicaldisk where "drivetype=5 and size>0" get name 2>nul | find ":" > nul && goto disc
   ping -n 6 127.0.0.1 > nul
@@ -39,6 +44,17 @@ echo benchmark=fear disc=absent >> %OUT%
 cd /d %HERE%fear
 %EXE% > %LOGS%\fear.log 2>&1
 echo benchmark=fear status=ran rc=%ERRORLEVEL% log=fear.log >> %OUT%
+goto :eof
+:upgrade
+rem dc, 2026-12-31: the full edition at the end of its line replaces the Lite, since the Lite refused the disc with its
+rem SecuROM emulation on. The vendor's servers are gone, so the activator opens from this boot's hold and the next
+rem boot mounts through the Pro. The installer's registration page defaults to the trial when it is silent.
+taskkill /f /im daemon.exe > nul 2>&1
+start "" /wait "%ProgramFiles(x86)%\DAEMON Tools Lite\uninst.exe" /S
+%HERE%fear-DTPro.exe /S
+echo benchmark=fear status=setup step=pro rc=%ERRORLEVEL% >> %OUT%
+if exist "%PRO%" echo benchmark=fear pro=installed >> %OUT%
+start "" %HERE%fear-DTActivator.exe
 goto :eof
 :sptd
 %HERE%daemon\SPTDinst-x64.exe add /q
