@@ -19,7 +19,8 @@ echo benchmark=fear status=missing >> %OUT%
 goto :eof
 :run
 start "" /b cmd /c "%HERE%winlog.exe watch 3000 > %LOGS%\fear-windows.log 2>&1"
-sc query sptd > %LOGS%\fear-sptd.log 2>&1
+rem sc sets no error for a missing service on this XP (boot 134), so the registry is asked
+reg query HKLM\SYSTEM\CurrentControlSet\Services\sptd > %LOGS%\fear-sptd.log 2>&1
 if errorlevel 1 goto sptd
 if not exist "%DT%" goto emulator
 echo benchmark=fear status=started >> %OUT%
