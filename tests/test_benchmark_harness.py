@@ -328,6 +328,9 @@ def test_fears_runner_upgrades_to_the_pro_when_staged():
     # the Pro's own CLI is DTAgent.exe: -add ide then -mount ide, 0, <path> (from the binary's usage text)
     assert 'set AGENT=%ProgramFiles(x86)%\\DAEMON Tools Pro\\DTAgent.exe' in src
     assert '%AGENT% -add ide' in src and '%AGENT% -mount ide, 0, %DISC%' in src
+    # XP sends a new device through the hardware wizard to Windows Update; suppress both before the add (boot 149)
+    order = [src.index(x) for x in ('SearchOrderConfig', 'SuppressNewHWUI', '%AGENT% -add ide', '%AGENT% -mount ide, 0, %DISC%')]
+    assert order == sorted(order)
 
 
 def test_fears_runner_takes_the_emulators_steps_in_order():

@@ -40,7 +40,11 @@ rem the emulator asks before it obeys a command line, and FEAR looks for drives 
 goto waitdisc
 :promount
 rem the Pro's own CLI (DTAgent.exe -add ide, -mount ide, 0, <path>): the IDE drive is the Advanced device
+rem XP sends a new device through the hardware wizard to Windows Update (boot 149): suppress both, then add
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching" /v SearchOrderConfig /t REG_DWORD /d 0 /f >> %LOGS%\fear-setup.log 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Settings" /v SuppressNewHWUI /t REG_DWORD /d 1 /f >> %LOGS%\fear-setup.log 2>&1
 %AGENT% -add ide >> %LOGS%\fear-setup.log 2>&1
+ping -n 8 127.0.0.1 > nul
 %AGENT% -mount ide, 0, %DISC% >> %LOGS%\fear-setup.log 2>&1
 :waitdisc
 for /l %%n in (1,1,12) do (
