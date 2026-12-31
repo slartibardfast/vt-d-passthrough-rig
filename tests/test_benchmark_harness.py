@@ -307,7 +307,7 @@ def test_fears_runner_takes_the_emulators_steps_in_order():
     """SPTD needs a restart before the emulator installs, and the emulator before a disc can be mounted."""
     src = (BENCH / "run-fear.bat").read_text()
     order = [src.index(x) for x in ("Services\\sptd >", "if errorlevel 1 goto sptd", 'if not exist "%DT%" goto emulator',
-                                    "-mount 0,%DISC%", "\n%EXE% >")]
+                                    "-mount 0,%DISC%", 'press "DAEMON Tools Lite" Yes', "drivetype=5 and size>0", "\n%EXE% >")]
     assert order == sorted(order)
     assert "Fixed" not in src
 

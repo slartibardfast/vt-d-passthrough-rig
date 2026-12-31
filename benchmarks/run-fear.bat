@@ -27,7 +27,14 @@ echo benchmark=fear status=started >> %OUT%
 reg import %HERE%fear.reg >> %LOGS%\fear-setup.log 2>&1
 reg add "HKLM\Software\Wow6432Node\Monolith Productions\FEAR\1.00.0000" /v InstallDir /d "%HERE%fear\\" /f >> %LOGS%\fear-setup.log 2>&1
 start "" "%DT%" -mount 0,%DISC%
-ping -n 20 127.0.0.1 > nul
+rem the emulator asks before it obeys a command line, and FEAR looks for drives once only (boot 137)
+%HERE%winlog.exe press "DAEMON Tools Lite" Yes 120 >> %LOGS%\fear-setup.log 2>&1
+for /l %%n in (1,1,12) do (
+  wmic logicaldisk where "drivetype=5 and size>0" get name 2>nul | find ":" > nul && goto disc
+  ping -n 6 127.0.0.1 > nul
+)
+echo benchmark=fear disc=absent >> %OUT%
+:disc
 cd /d %HERE%fear
 %EXE% > %LOGS%\fear.log 2>&1
 echo benchmark=fear status=ran rc=%ERRORLEVEL% log=fear.log >> %OUT%
