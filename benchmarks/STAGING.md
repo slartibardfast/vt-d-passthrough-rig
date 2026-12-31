@@ -40,6 +40,18 @@ or `run-experiment.sh` refuses the boot.
 
 ## FEAR
 
-dc ruled on 2026-12-31: FEAR runs with a disc emulator of the game's time and the key from dc's jewel case. dc
-supplies the MDS image and a DAEMON Tools 4.x. The plain ISO lacks the disc timing data the check reads, and the
-downloaded 3.47 has no x64 driver. The fixed executables are not used. If the check refuses the image, stop and ask dc.
+dc ruled on 2026-12-31: FEAR runs with a disc emulator of the game's time and the key from dc's jewel case. The
+emulator is DAEMON Tools Lite 4.30.4. The fixed executables are not used.
+
+- The game and its 1.08 patch are installed in a throwaway Wine prefix, and the folder sits on `fear.img`. `winlog.exe`
+  worked the installer's windows. Delete the prefix afterwards: its link to `/` makes `software --check` walk the machine.
+- `run-fear.bat` does one step per boot: the storage driver SPTD, then the emulator, then the game. Keep each step's
+  overlay as the next boot's disk, and wait until the drive has written it before the next boot.
+- SPTD does not start under a kernel debugger. Boot with `ATTR_NO_DEBUG=1`.
+- `run-experiment.sh` reads the card through the one monitor connection for the whole boot. To send keys, stop
+  `read-hw-state.py` first.
+- The published descriptor of the disc 5 pair declares 2,352 bytes a sector and its MDF holds 2,448. The emulator
+  mounts it after the track's subchannel byte is set to 8 and its sector size to 2448.
+
+**Where it stands:** SecuROM refused the ISO (boot 137), the corrected pair, and the pair without its subchannel
+(boot 138), with the emulator's default settings. The next step is dc's.
