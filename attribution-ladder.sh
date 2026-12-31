@@ -16,7 +16,8 @@
 #        N is the number of rows to run this invocation (default: all remaining).
 #        Environment: ATTR_ORDER, ATTR_EVIDENCE, ATTR_RUNS, ATTR_CHANNELS, ATTR_GOLDEN, ATTR_PYTHON;
 #        ATTR_SMC_TRACE=1 gives every row --smc-trace; ATTR_DISPLAY_PACKAGE=<dir> with
-#        ATTR_DISPLAY_INF=<inf> places the display package in every row's overlay. DUMP_AT_HOLD passes through to the launcher.
+#        ATTR_DISPLAY_INF=<inf> places the display package in every row's overlay. ATTR_NO_DEBUG=1 boots
+#        without the kernel debugger, so without the debugger log. DUMP_AT_HOLD passes through to the launcher.
 set -uo pipefail
 RIG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ORDER=${ATTR_ORDER:-$RIG/../../../plan/0012-xp-miniport-start-hang/attribution-order.tsv}
@@ -37,6 +38,7 @@ fi
 DISPLAY_ARGS=()
 [ -z "${ATTR_DISPLAY_PACKAGE:-}" ] || \
   DISPLAY_ARGS=(--display-package "$ATTR_DISPLAY_PACKAGE" --display-inf "$ATTR_DISPLAY_INF")
+[ -z "${ATTR_NO_DEBUG:-}" ] || DISPLAY_ARGS+=(--no-debug-switch)   # SPTD does not start under a kernel debugger
 
 in_window() {
   [ -z "${WINDOW_OPENED_BY:-}" ] || return 0   # the owner's word, kept in run.json by the launcher

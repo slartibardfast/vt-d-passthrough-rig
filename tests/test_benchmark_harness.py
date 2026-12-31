@@ -301,3 +301,25 @@ def test_the_shader_engines_busy_mask_is_the_busy_bits_alone():
     busy = [22, 23, 24, 25, 26, 27, 29, 30, 31]
     assert not 0x6 & mask and all(mask >> bit & 1 for bit in busy)
     assert "GRBM_STATUS_SE = (0x8014, 0x8018, 0x8038, 0x803C)" in src
+
+
+def test_fears_runner_takes_the_emulators_steps_in_order():
+    """SPTD needs a restart before the emulator installs, and the emulator before a disc can be mounted."""
+    src = (BENCH / "run-fear.bat").read_text()
+    order = [src.index(x) for x in ("sc query sptd", "if errorlevel 1 goto sptd", 'if not exist "%DT%" goto emulator',
+                                    "-mount 0,%DISC%", "\n%EXE% >")]
+    assert order == sorted(order)
+    assert "Fixed" not in src
+
+
+def test_the_ladder_can_boot_without_the_kernel_debugger(tmp_path):
+    import os
+    import subprocess
+    order = tmp_path / "order.tsv"
+    order.write_text("row\tarm\tin_arm\n999\thawaii-fan\t1\n")
+    for value, there in (("1", True), ("", False)):
+        env = dict(os.environ, ATTR_ORDER=str(order), ATTR_RUNS=str(tmp_path), ATTR_EVIDENCE=str(tmp_path),
+                   ATTR_NO_DEBUG=value, WINDOW_OPENED_BY="test")
+        out = subprocess.run([str(RIG / "attribution-ladder.sh"), "1", "--dry-run"], env=env, text=True,
+                             capture_output=True).stdout
+        assert "row 999" in out and ("--no-debug-switch" in out) == there

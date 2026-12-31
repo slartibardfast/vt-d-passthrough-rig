@@ -1,14 +1,41 @@
 @echo off
-rem FEAR's built-in performance test runner. The binary is expected at bench\fear\FEAR.exe on
-rem the driver volume, placed there by the image step, which stops for dc's word. Until it is
-rem installed the runner records the benchmark as missing rather than leaving silence.
+rem FEAR's built-in performance test. Its disk holds bench\fear (the game), bench\disc (the ISO, and the play
+rem disc's MDS pair) and bench\daemon (the emulator's two installers). XP needs a restart between the steps, so
+rem each boot does the next one. A step's boot is kept as the disk the next boot starts from:
+rem   1. no sptd service: install the emulator's storage driver
+rem   2. no emulator:     install it
+rem   3. both there:      mount the disc and start the game
+rem winlog.exe writes every window it sees to the log, because nobody sits in front of this.
 set VOL=%~1
 set OUT=%~2
 set LOGS=%~3
-set EXE=%~dp0fear\FEAR.exe
+set HERE=%~dp0
+set EXE=%HERE%fear\FEAR.exe
+set DT=%ProgramFiles(x86)%\DAEMON Tools Lite\daemon.exe
+set DISC=%HERE%disc\fear.iso
+if exist %HERE%disc\use-mds.txt set DISC=%HERE%disc\disc5.mds
 if exist %EXE% goto run
 echo benchmark=fear status=missing >> %OUT%
 goto :eof
 :run
-call %EXE% > %LOGS%\fear.log 2>&1
+start "" /b cmd /c "%HERE%winlog.exe watch 3000 > %LOGS%\fear-windows.log 2>&1"
+sc query sptd > %LOGS%\fear-sptd.log 2>&1
+if errorlevel 1 goto sptd
+if not exist "%DT%" goto emulator
+echo benchmark=fear status=started >> %OUT%
+reg import %HERE%fear.reg >> %LOGS%\fear-setup.log 2>&1
+reg add "HKLM\Software\Wow6432Node\Monolith Productions\FEAR\1.00.0000" /v InstallDir /d "%HERE%fear\\" /f >> %LOGS%\fear-setup.log 2>&1
+start "" "%DT%" -mount 0,%DISC%
+ping -n 20 127.0.0.1 > nul
+cd /d %HERE%fear
+%EXE% > %LOGS%\fear.log 2>&1
 echo benchmark=fear status=ran rc=%ERRORLEVEL% log=fear.log >> %OUT%
+goto :eof
+:sptd
+%HERE%daemon\SPTDinst-x64.exe add /q
+echo benchmark=fear status=setup step=sptd rc=%ERRORLEVEL% >> %OUT%
+goto :eof
+:emulator
+%HERE%daemon\daemon4304-lite.exe /S
+echo benchmark=fear status=setup step=emulator rc=%ERRORLEVEL% >> %OUT%
+if exist "%DT%" echo benchmark=fear emulator=installed >> %OUT%
