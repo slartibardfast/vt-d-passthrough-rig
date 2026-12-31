@@ -24,8 +24,8 @@ BATCH_HEADS = {"@echo", "rem", "set", "for", "if", "copy", "regedit", "shutdown"
                # that freezes its command list turns a legitimate line into prose.
                "sc", "net", "setlocal", "endlocal", "pushd", "popd", "del", "move", "mkdir",
                # Added with the FEAR emulator upgrade (2026-12-31): the runner stops the old agent before
-               # its silent uninstaller runs. A command, not prose.
-               "taskkill",
+               # its silent uninstaller runs, and removes the repack's Sidebar gadget folder. Commands, not prose.
+               "taskkill", "rmdir",
                # Added with the dump analysis: the hook changes to the debug directory and runs
                # the guest's own debugger inside an `if exist` block. Both are commands, and the
                # block's closing paren is structure rather than prose.

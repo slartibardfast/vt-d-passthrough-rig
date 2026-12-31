@@ -311,13 +311,18 @@ def test_fears_runner_mounts_the_dvd_pair_when_staged():
 
 
 def test_fears_runner_upgrades_to_the_pro_when_staged():
-    """dc's ruling (2026-12-31): the full edition replaces the Lite; one boot upgrades, the next mounts through the Pro."""
+    """dc's ruling (2026-12-31): the full edition replaces the Lite; one boot upgrades, the next mounts through it."""
     src = (BENCH / "run-fear.bat").read_text()
     order = [src.index(x) for x in ('if exist %HERE%fear-DTPro.exe if not exist "%PRO%" goto upgrade',
                                     'if not exist "%DT%" goto emulator', "-mount 0,%DISC%")]
     assert order == sorted(order)
-    assert ":upgrade" in src and "fear-DTPro.exe /S" in src
-    assert "Activator" not in src, "only the vendor's signed installer runs: it loads a kernel driver"
+    assert ":upgrade" in src and "fear-DTPro.exe /VERYSILENT /NORESTART" in src
+    assert "Activator" not in src
+    # dc, 2026-12-31: the repack's tampered pieces never survive the install; the reviewed patch goes in by name
+    for bad in ("uninstalldt.exe", "DTGadget32.dll", "DTGadget64.dll", "DT.gadget"):
+        assert bad in src, bad
+    assert "MSIMG32" not in src, "dc's goal is an authentic license pass; no patched loader is installed"
+    assert 'SPTDinst-x64.exe" add /q' in src
     assert 'if exist "%PRO%" set DT=%PRO%' in src and 'set DTT=DAEMON Tools Pro' in src
 
 

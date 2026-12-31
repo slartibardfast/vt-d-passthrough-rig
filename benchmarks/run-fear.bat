@@ -47,14 +47,22 @@ echo benchmark=fear status=ran rc=%ERRORLEVEL% log=fear.log >> %OUT%
 goto :eof
 :upgrade
 rem dc, 2026-12-31: the full edition at the end of its XP line (5.5) replaces the Lite, since the Lite refused the disc
-rem with its SecuROM emulation on. Only the vendor's signed installer is run, never a crack or a repack: it loads a
-rem kernel driver. The vendor's servers are gone, so the trial is the bypass, and the installer's registration page
-rem defaults to it when silent. The next boot mounts through the Pro.
+rem with its SecuROM emulation on. dc ruled on the repack after a backdoor review: use it stripped. Its installer is
+rem Inno Setup and is used once for the install logic; its modified uninstaller (a Yandex bundle), its modified gadget
+rem DLLs and the Sidebar gadget come out, no patched loader goes in (dc's goal is an authentic license pass), and
+rem SPTD 1.89 is called directly. The next boot loads SPTD and mounts through the Pro.
 taskkill /f /im daemon.exe > nul 2>&1
 start "" /wait "%ProgramFiles(x86)%\DAEMON Tools Lite\uninst.exe" /S
-%HERE%fear-DTPro.exe /S
+%HERE%fear-DTPro.exe /VERYSILENT /NORESTART
 echo benchmark=fear status=setup step=pro rc=%ERRORLEVEL% >> %OUT%
 if exist "%PRO%" echo benchmark=fear pro=installed >> %OUT%
+del "%ProgramFiles(x86)%\DAEMON Tools Pro\uninstalldt.exe" > nul 2>&1
+del "%ProgramFiles(x86)%\DAEMON Tools Pro\DTGadget32.dll" > nul 2>&1
+del "%ProgramFiles(x86)%\DAEMON Tools Pro\DTGadget64.dll" > nul 2>&1
+rmdir /s /q "%ProgramFiles%\Windows Sidebar\Shared Gadgets\DT.gadget" > nul 2>&1
+rmdir /s /q "%ProgramFiles(x86)%\Windows Sidebar\Shared Gadgets\DT.gadget" > nul 2>&1
+call "%ProgramFiles(x86)%\DAEMON Tools Pro\SPTDinst-x64.exe" add /q
+echo benchmark=fear status=setup step=sptd rc=%ERRORLEVEL% >> %OUT%
 goto :eof
 :sptd
 %HERE%daemon\SPTDinst-x64.exe add /q

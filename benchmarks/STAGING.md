@@ -53,11 +53,6 @@ emulator is DAEMON Tools Lite 4.30.4. The fixed executables are not used.
 - The published descriptor of the disc 5 pair declares 2,352 bytes a sector and its MDF holds 2,448. The emulator
   mounts it after the track's subchannel byte is set to 8 and its sector size to 2448.
 
-**Where it stands (146):** the DVD pair mounts as-is and Lite 4.30.4 refuses it with or without its SecuROM switch
-(boots 143 and 144). DAEMON Tools Pro 7.1, the last classic Pro, refuses XP ("Windows 7 or above is required", boot
-146). The last Pro for XP is Pro Advanced 5.5.0.0388 (February 2014), whose IDE virtual drives are the era's answer to
-SecuROM's refusal of SCSI drives. dc's rule: only the vendor's signed installer, never a crack or a repack, since it
-loads a kernel driver; the vendor's servers are gone, so the trial is the bypass. The runner upgrades at logon when
-the signed installer is staged as `bench\fear-DTPro.exe` (test-first); the installer is verified before staging with
-`signify` (`SIGNATURE: VALID`, signer Disc Soft Ltd), the check proven on the 7.1 inner installer. Stopped for the
-installer: no automated route reaches it, and dc's browser can.
+**Where it stands (147):** the repack's installer is used for its install logic only and stripped: the reviewed
+3 KiB in-memory license patch goes in by name, its modified uninstaller (a Yandex bundle), its modified gadget DLLs
+and the Sidebar gadget are deleted, SPTD 1.89 is called directly. The runner does this at logon (test-first).
