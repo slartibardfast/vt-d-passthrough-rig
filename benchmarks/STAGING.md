@@ -53,12 +53,11 @@ emulator is DAEMON Tools Lite 4.30.4. The fixed executables are not used.
 - The published descriptor of the disc 5 pair declares 2,352 bytes a sector and its MDF holds 2,448. The emulator
   mounts it after the track's subchannel byte is set to 8 and its sector size to 2448.
 
-**Where it stands (143):** the verified Disc 5 zip is the same dump as the collection's (byte-identical MDF; the
-MDS differs only in the two fields already fixed), so the disk holds the zip's pair with that correction, and the
-emulator's SecuROM emulation option was set through the guest registry (verified in the kept golden
-`fear-dt-securom.qcow2`). Boot 143 refused with the option live: the same "unable to authenticate within time limit"
-dialog. Stopped to ask dc. The routes: the item's (Alt) dump (a different dump, one boot), a period-correct hiding
-tool against the SecuROM blacklist (a new era tool, provenance-verified like the others), dc's own disc in a USB DVD
-drive (the only route that also answers the DVD-edition question: the installed game is the Director's Edition DVD;
-every image tried is the CD release's play disc), or dropping FEAR with 3DMark06 standing alone.
-
+**Where it stands (146):** the DVD pair mounts as-is and Lite 4.30.4 refuses it with or without its SecuROM switch
+(boots 143 and 144). DAEMON Tools Pro 7.1, the last classic Pro, refuses XP ("Windows 7 or above is required", boot
+146). The last Pro for XP is Pro Advanced 5.5.0.0388 (February 2014), whose IDE virtual drives are the era's answer to
+SecuROM's refusal of SCSI drives. dc's rule: only the vendor's signed installer, never a crack or a repack, since it
+loads a kernel driver; the vendor's servers are gone, so the trial is the bypass. The runner upgrades at logon when
+the signed installer is staged as `bench\fear-DTPro.exe` (test-first); the installer is verified before staging with
+`signify` (`SIGNATURE: VALID`, signer Disc Soft Ltd), the check proven on the 7.1 inner installer. Stopped for the
+installer: no automated route reaches it, and dc's browser can.

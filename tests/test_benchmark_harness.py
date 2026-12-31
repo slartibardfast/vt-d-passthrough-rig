@@ -316,7 +316,8 @@ def test_fears_runner_upgrades_to_the_pro_when_staged():
     order = [src.index(x) for x in ('if exist %HERE%fear-DTPro.exe if not exist "%PRO%" goto upgrade',
                                     'if not exist "%DT%" goto emulator', "-mount 0,%DISC%")]
     assert order == sorted(order)
-    assert ":upgrade" in src and "fear-DTPro.exe /S" in src and "fear-DTActivator.exe" in src
+    assert ":upgrade" in src and "fear-DTPro.exe /S" in src
+    assert "Activator" not in src, "only the vendor's signed installer runs: it loads a kernel driver"
     assert 'if exist "%PRO%" set DT=%PRO%' in src and 'set DTT=DAEMON Tools Pro' in src
 
 

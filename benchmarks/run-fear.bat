@@ -46,15 +46,15 @@ cd /d %HERE%fear
 echo benchmark=fear status=ran rc=%ERRORLEVEL% log=fear.log >> %OUT%
 goto :eof
 :upgrade
-rem dc, 2026-12-31: the full edition at the end of its line replaces the Lite, since the Lite refused the disc with its
-rem SecuROM emulation on. The vendor's servers are gone, so the activator opens from this boot's hold and the next
-rem boot mounts through the Pro. The installer's registration page defaults to the trial when it is silent.
+rem dc, 2026-12-31: the full edition at the end of its XP line (5.5) replaces the Lite, since the Lite refused the disc
+rem with its SecuROM emulation on. Only the vendor's signed installer is run, never a crack or a repack: it loads a
+rem kernel driver. The vendor's servers are gone, so the trial is the bypass, and the installer's registration page
+rem defaults to it when silent. The next boot mounts through the Pro.
 taskkill /f /im daemon.exe > nul 2>&1
 start "" /wait "%ProgramFiles(x86)%\DAEMON Tools Lite\uninst.exe" /S
 %HERE%fear-DTPro.exe /S
 echo benchmark=fear status=setup step=pro rc=%ERRORLEVEL% >> %OUT%
 if exist "%PRO%" echo benchmark=fear pro=installed >> %OUT%
-start "" %HERE%fear-DTActivator.exe
 goto :eof
 :sptd
 %HERE%daemon\SPTDinst-x64.exe add /q
