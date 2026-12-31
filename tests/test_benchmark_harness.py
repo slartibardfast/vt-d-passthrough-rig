@@ -303,6 +303,13 @@ def test_the_shader_engines_busy_mask_is_the_busy_bits_alone():
     assert "GRBM_STATUS_SE = (0x8014, 0x8018, 0x8038, 0x803C)" in src
 
 
+def test_fears_runner_mounts_the_dvd_pair_when_staged():
+    """dc's DVD pair mounts by its own name when staged beside the CD pair (runbook, 2026-12-31)."""
+    src = (BENCH / "run-fear.bat").read_text()
+    assert "if exist %HERE%disc\\FEAR.mds set DISC=%HERE%disc\\FEAR.mds" in src
+    assert src.index("disc\\FEAR.mds set DISC") > src.index("use-mds.txt set DISC")
+
+
 def test_fears_runner_takes_the_emulators_steps_in_order():
     """SPTD needs a restart before the emulator installs, and the emulator before a disc can be mounted."""
     src = (BENCH / "run-fear.bat").read_text()

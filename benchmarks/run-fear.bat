@@ -14,6 +14,7 @@ set EXE=%HERE%fear\FEAR.exe
 set DT=%ProgramFiles(x86)%\DAEMON Tools Lite\daemon.exe
 set DISC=%HERE%disc\fear.iso
 if exist %HERE%disc\use-mds.txt set DISC=%HERE%disc\disc5.mds
+if exist %HERE%disc\FEAR.mds set DISC=%HERE%disc\FEAR.mds
 if exist %EXE% goto run
 echo benchmark=fear status=missing >> %OUT%
 goto :eof
