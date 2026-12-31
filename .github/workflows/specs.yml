@@ -83,7 +83,7 @@ jobs:
           # upstream replaces the v1.8.0 asset in place (2026-12-28, 2026-12-31), so this line fails when
           # it does. Check the new jar on our specs before taking its hash: sleep_clocks 18980, smc_channel
           # 885 and Trace 60 distinct states. v1.7.4 does not change, and CommunityModules does not run on it.
-          echo "649f217632db06cd5ae2f6e4fc82a0ea0872e6471f7b6b59fe19a3e02db5abdf  tla2tools.jar" | sha256sum -c -
+          echo "31fe0a81bb10c68f42b1a3fbfb9b3134122e866bfe6191869291b4d41a55191c  tla2tools.jar" | sha256sum -c -
           # Trace.tla EXTENDS Json and IOUtils, which live in the CommunityModules
           # jar, not in tla2tools; the classpath below carries both. The jar is
           # pinned the same way, because a fetched classpath is a dependency like
