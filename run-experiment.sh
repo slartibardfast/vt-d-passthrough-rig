@@ -489,6 +489,15 @@ else
 fi
 # host-protocol:end
 
+# iommu-pages:begin
+# This host's IOMMU rejects the 2 MB entries the kernel builds for it, and blocks the card's reads of
+# guest memory behind them; boot 129 (2026-12-30) hung on one. Only `intel_iommu=on,sp_off` stops them.
+if ! grep -q 'intel_iommu=[^ ]*sp_off' "${KERNEL_CMDLINE:-/proc/cmdline}"; then
+  printf 'the boot is refused: the host kernel runs without intel_iommu=on,sp_off\n' >&2
+  exit 4
+fi
+# iommu-pages:end
+
 # The launcher's pre-start step (call/0035): the host acts on the card before QEMU is given it,
 # because no in-guest path to a reset exists and VFIO drops the one the PCI core would try
 # (call/0031). It runs past the guards and past prepare, so a run it refuses still names its own
@@ -652,6 +661,7 @@ KD_SOCK="$KD_SOCK" SEABIOS_LOG="$SEABIOS_LOG" KDC_LOG="$RUN/kdc-live.log" \
     if [ -n "$FEED_BROWSER" ]; then kill "$FEED_BROWSER" 2>/dev/null || true; fi
     exit 2; }
 
+BOOTED_AT=$(date +%s)
 amend "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "outcome=booting"
 [ -z "${WINDOW_OPENED_BY:-}" ] || amend "window_opened_by=$WINDOW_OPENED_BY"
 
@@ -894,6 +904,19 @@ else
   printf 'bars: the registers no longer agree with the kernel map after the run; read %s\n' \
     "$RUN/bar-check-after-exit.json" >&2
 fi
+
+# iommu-faults:begin
+# Reads or writes of the card that the host's IOMMU blocked during this boot. The kernel logs a few and
+# counts the rest as suppressed, so the figure is both. A log that cannot be read is not a zero.
+if sudo journalctl -k --no-pager --since "@$BOOTED_AT" > "$RUN/host-kernel.log" 2>/dev/null; then
+  IOMMU_FAULTS=$(awk '/DMAR: \[DMA .*0000:02:00\.0/ {n++} /dmar_fault: [0-9]+ callbacks/ {
+    for (i = 1; i < NF; i++) if ($i == "dmar_fault:") n += $(i + 1)} END {print n + 0}' "$RUN/host-kernel.log")
+else
+  IOMMU_FAULTS=unread
+fi
+amend "iommu_faults=$IOMMU_FAULTS"
+printf 'iommu: %s blocked accesses\n' "$IOMMU_FAULTS"
+# iommu-faults:end
 
 # A bugcheck is a crash even when the machine later shuts down cleanly. The contract used to infer
 # crashes from how the run ended, so two boots whose guests double-faulted inside the display driver

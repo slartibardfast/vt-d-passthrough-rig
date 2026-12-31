@@ -263,3 +263,32 @@ def test_the_watcher_can_leave_the_card_alone_while_the_driver_starts():
     """Boot 129 (2026-12-30) hung a second after the driver loaded, with the watcher reading the card."""
     src = (RIG / "live-watch.py").read_text()
     assert src.index("time.sleep(a.hands_off)") < src.index("bar = guard.open_bar()")
+
+
+def _block(name):
+    src = (RIG / "run-experiment.sh").read_text()
+    return src[src.index("# %s:begin" % name):src.index("# %s:end" % name)]
+
+
+def test_a_host_that_builds_2mb_iommu_entries_is_refused(tmp_path):
+    """Boot 129 (2026-12-30) hung on a read the IOMMU blocked; intel_iommu=on,sp_off is the fix."""
+    import subprocess
+    cmdline = tmp_path / "cmdline"
+    for text, code in (("rw intel_iommu=on iommu=pt", 4), ("rw intel_iommu=on,sp_off iommu=pt", 0)):
+        cmdline.write_text(text + "\n")
+        got = subprocess.run(["bash", "-c", _block("iommu-pages")], env={"PATH": "/usr/bin", "KERNEL_CMDLINE": str(cmdline)})
+        assert got.returncode == code
+
+
+def test_blocked_accesses_are_counted_with_the_suppressed_ones(tmp_path):
+    import subprocess
+    log = ("host kernel: dmar_fault: 1162 callbacks suppressed\n"
+           "host kernel: DMAR: DRHD: handling fault status reg 3\n"
+           "host kernel: DMAR: [DMA Read NO_PASID] Request device [0000:02:00.0] fault addr 0xb6ddc000 "
+           "[fault reason 0x0c] non-zero reserved fields in PTE\n")
+    (tmp_path / "log").write_text(log)
+    stubs = 'amend() { echo "$@"; }; sudo() { %s; }; RUN=%s; BOOTED_AT=0\n'
+    for act, want in (("cat %s/log" % tmp_path, "1163"), ("true", "0"), ("false", "unread")):
+        out = subprocess.run(["bash", "-c", stubs % (act, tmp_path) + _block("iommu-faults")],
+                             capture_output=True, text=True).stdout
+        assert "iommu_faults=%s\n" % want in out
