@@ -26,9 +26,9 @@ rem sc sets no error for a missing service on this XP (boot 134), so the registr
 reg query HKLM\SYSTEM\CurrentControlSet\Services\sptd > %LOGS%\fear-sptd.log 2>&1
 if errorlevel 1 goto sptd
 if exist %HERE%fear-DTPro.exe if not exist "%PRO%" goto upgrade
-if not exist "%DT%" goto emulator
 if exist "%PRO%" set DT=%PRO%
 if exist "%PRO%" set DTT=DAEMON Tools Pro
+if not exist "%DT%" goto emulator
 echo benchmark=fear status=started >> %OUT%
 reg import %HERE%fear.reg >> %LOGS%\fear-setup.log 2>&1
 reg add "HKLM\Software\Wow6432Node\Monolith Productions\FEAR\1.00.0000" /v InstallDir /d "%HERE%fear\\" /f >> %LOGS%\fear-setup.log 2>&1

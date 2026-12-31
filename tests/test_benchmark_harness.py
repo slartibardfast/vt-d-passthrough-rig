@@ -314,8 +314,9 @@ def test_fears_runner_upgrades_to_the_pro_when_staged():
     """dc's ruling (2026-12-31): the full edition replaces the Lite; one boot upgrades, the next mounts through it."""
     src = (BENCH / "run-fear.bat").read_text()
     order = [src.index(x) for x in ('if exist %HERE%fear-DTPro.exe if not exist "%PRO%" goto upgrade',
-                                    'if not exist "%DT%" goto emulator', "-mount 0,%DISC%")]
-    assert order == sorted(order)
+                                    'if exist "%PRO%" set DT=%PRO%', 'if not exist "%DT%" goto emulator',
+                                    "-mount 0,%DISC%")]
+    assert order == sorted(order), "the Pro substitution must precede the Lite-path existence check"
     assert ":upgrade" in src and "fear-DTPro.exe /VERYSILENT /NORESTART" in src
     assert "Activator" not in src
     # dc, 2026-12-31: the repack's tampered pieces never survive the install; the reviewed patch goes in by name
