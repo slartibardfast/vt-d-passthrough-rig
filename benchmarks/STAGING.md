@@ -54,4 +54,10 @@ emulator is DAEMON Tools Lite 4.30.4. The fixed executables are not used.
   mounts it after the track's subchannel byte is set to 8 and its sector size to 2448.
 
 **Where it stands:** SecuROM refused the ISO (boot 137), the corrected pair, and the pair without its subchannel
-(boot 138), with the emulator's default settings. The next step is dc's.
+(boot 138), with the emulator's default settings. dc then supplied the verified Disc 5 zip (PROVENANCE item 7); the
+byte comparison says it is the same dump — its MDF is byte-identical to the collection's MDF and its MDS differs from
+the corrected copy only in the two fields already fixed — so the disk now holds the zip's pair with that correction.
+Boot 139 sets the emulator's protected-disc options (never touched through 138) and is kept as the next disk; boot 140
+mounts the dump with them live. If SecuROM refuses again, the named routes are the item's (Alt) dump, a
+period-correct SecuROM-blacklist hiding tool, or dc's own disc in a USB drive. The DVD edition exists here only as the
+plain 4.5 GB ISO, which structurally cannot pass SecuROM; no protected DVD dump is on hand.
