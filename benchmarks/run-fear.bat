@@ -13,6 +13,7 @@ set HERE=%~dp0
 set EXE=%HERE%fear\FEAR.exe
 set DT=%ProgramFiles(x86)%\DAEMON Tools Lite\daemon.exe
 set PRO=%ProgramFiles(x86)%\DAEMON Tools Pro\DTPro.exe
+set AGENT=%ProgramFiles(x86)%\DAEMON Tools Pro\DTAgent.exe
 set DTT=DAEMON Tools Lite
 set DISC=%HERE%disc\fear.iso
 if exist %HERE%disc\use-mds.txt set DISC=%HERE%disc\disc5.mds
@@ -32,9 +33,16 @@ if not exist "%DT%" goto emulator
 echo benchmark=fear status=started >> %OUT%
 reg import %HERE%fear.reg >> %LOGS%\fear-setup.log 2>&1
 reg add "HKLM\Software\Wow6432Node\Monolith Productions\FEAR\1.00.0000" /v InstallDir /d "%HERE%fear\\" /f >> %LOGS%\fear-setup.log 2>&1
+if exist "%PRO%" goto promount
 start "" "%DT%" -mount 0,%DISC%
 rem the emulator asks before it obeys a command line, and FEAR looks for drives once only (boot 137)
 %HERE%winlog.exe press "%DTT%" Yes 120 >> %LOGS%\fear-setup.log 2>&1
+goto waitdisc
+:promount
+rem the Pro's own CLI (DTAgent.exe -add ide, -mount ide, 0, <path>): the IDE drive is the Advanced device
+%AGENT% -add ide >> %LOGS%\fear-setup.log 2>&1
+%AGENT% -mount ide, 0, %DISC% >> %LOGS%\fear-setup.log 2>&1
+:waitdisc
 for /l %%n in (1,1,12) do (
   wmic logicaldisk where "drivetype=5 and size>0" get name 2>nul | find ":" > nul && goto disc
   ping -n 6 127.0.0.1 > nul
