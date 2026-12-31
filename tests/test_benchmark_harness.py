@@ -292,3 +292,12 @@ def test_blocked_accesses_are_counted_with_the_suppressed_ones(tmp_path):
         out = subprocess.run(["bash", "-c", stubs % (act, tmp_path) + _block("iommu-faults")],
                              capture_output=True, text=True).stdout
         assert "iommu_faults=%s\n" % want in out
+
+
+def test_the_shader_engines_busy_mask_is_the_busy_bits_alone():
+    """GRBM_STATUS_SEn, gfx_7_2: DB_CLEAN is bit 1 and CB_CLEAN bit 2, and an idle engine reads 0x6."""
+    src = (RIG / "live-watch.py").read_text()
+    mask = int(re.search(r"^SE_BUSY = (0x[0-9A-F]+)", src, re.M)[1], 16)
+    busy = [22, 23, 24, 25, 26, 27, 29, 30, 31]
+    assert not 0x6 & mask and all(mask >> bit & 1 for bit in busy)
+    assert "GRBM_STATUS_SE = (0x8014, 0x8018, 0x8038, 0x803C)" in src

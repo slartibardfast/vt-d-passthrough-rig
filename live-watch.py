@@ -6,6 +6,7 @@ seconds, and touches `end-hold` in the run directory, which run-experiment.sh lo
 workload is finished or stuck. The guest still shuts down through the run's own ending.
 
   busy   share of samples with GRBM_STATUS (0x8010) bit 31, GUI_ACTIVE, set; about 400 samples a second
+  se     the same share for each of the four shader engines, any busy bit of GRBM_STATUS_SEn set
   guest  the last new line of the guest's bench-logs, read from the run's copy of the driver volume
 
 It reads the SMC through index pair 1; pair 2 is the sensor guard's and pair 0 the driver's.
@@ -26,6 +27,8 @@ import time
 RIG = os.path.dirname(os.path.abspath(__file__))
 GRBM_STATUS = 0x8010
 GUI_ACTIVE = 1 << 31
+GRBM_STATUS_SE = (0x8014, 0x8018, 0x8038, 0x803C)
+SE_BUSY = 0xFFC00000   # every busy bit of GRBM_STATUS_SEn, BCI (22) to CB (31)
 BUSY = 0.02         # a second counts as work above this share; a desktop repaint stays below it
 
 
@@ -83,13 +86,15 @@ def main(argv=None):
     started_at = None
     seen, tick, ended = set(), 0, False
     while subprocess.run([RIG + "/guest-running.sh", "check"], capture_output=True).returncode == 0:
-        second, n, hits = time.time() + 1, 0, 0
+        second, n, hits, engines = time.time() + 1, 0, 0, [0, 0, 0, 0]
         while time.time() < second:
             hits += bool(bar.rd(GRBM_STATUS) & GUI_ACTIVE)
+            for i, reg in enumerate(GRBM_STATUS_SE):
+                engines[i] += bool(bar.rd(reg) & SE_BUSY)
             n += 1
             time.sleep(0.002)
         now, busy, tick = time.time(), hits / n, tick + 1
-        row = {"t": now, "busy": round(busy, 3)}
+        row = {"t": now, "busy": round(busy, 3), "se": [round(x / n, 3) for x in engines]}
         bar.wr(0x208, 0x80000004)
         if not bar.rd(0x20C) & 1:                       # the SMC clock is on
             def smc(index):
