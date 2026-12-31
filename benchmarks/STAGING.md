@@ -53,11 +53,12 @@ emulator is DAEMON Tools Lite 4.30.4. The fixed executables are not used.
 - The published descriptor of the disc 5 pair declares 2,352 bytes a sector and its MDF holds 2,448. The emulator
   mounts it after the track's subchannel byte is set to 8 and its sector size to 2448.
 
-**Where it stands:** SecuROM refused the ISO (boot 137), the corrected pair, and the pair without its subchannel
-(boot 138), with the emulator's default settings. dc then supplied the verified Disc 5 zip (PROVENANCE item 7); the
-byte comparison says it is the same dump — its MDF is byte-identical to the collection's MDF and its MDS differs from
-the corrected copy only in the two fields already fixed — so the disk now holds the zip's pair with that correction.
-Boot 139 sets the emulator's protected-disc options (never touched through 138) and is kept as the next disk; boot 140
-mounts the dump with them live. If SecuROM refuses again, the named routes are the item's (Alt) dump, a
-period-correct SecuROM-blacklist hiding tool, or dc's own disc in a USB drive. The DVD edition exists here only as the
-plain 4.5 GB ISO, which structurally cannot pass SecuROM; no protected DVD dump is on hand.
+**Where it stands (143):** the verified Disc 5 zip is the same dump as the collection's (byte-identical MDF; the
+MDS differs only in the two fields already fixed), so the disk holds the zip's pair with that correction, and the
+emulator's SecuROM emulation option was set through the guest registry (verified in the kept golden
+`fear-dt-securom.qcow2`). Boot 143 refused with the option live: the same "unable to authenticate within time limit"
+dialog. Stopped to ask dc. The routes: the item's (Alt) dump (a different dump, one boot), a period-correct hiding
+tool against the SecuROM blacklist (a new era tool, provenance-verified like the others), dc's own disc in a USB DVD
+drive (the only route that also answers the DVD-edition question: the installed game is the Director's Edition DVD;
+every image tried is the CD release's play disc), or dropping FEAR with 3DMark06 standing alone.
+
