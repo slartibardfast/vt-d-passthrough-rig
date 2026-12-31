@@ -17,6 +17,7 @@ COMBINED = "work/candidates/combined-ati2mtag.sys"
 TABLE_FULL = "work/candidates/combined-hawaii-table-full.sys"
 LINK = "work/candidates/hawaii-link.sys"
 TILING = "work/candidates/hawaii-tiling.sys"
+FAN = "work/candidates/hawaii-fan.sys"        # the final build
 SMC_IMAGE = "fixtures/graft/hawaii_smc.bin"   # 256 bytes of header, then the ucode
 DONOR = "fixtures/graft/donor-smc-win7-14.4.bin"
 
@@ -33,7 +34,7 @@ def main():
     imgs = {}
     for name, path in (("stock", STOCK), ("stageE", STAGE_E),
                        ("combined", COMBINED), ("table-full", TABLE_FULL),
-                       ("hawaii-link", LINK), ("hawaii-tiling", TILING)):
+                       ("hawaii-link", LINK), ("hawaii-tiling", TILING), ("hawaii-fan", FAN)):
         imgs[name] = open(path, "rb").read()
     donor = open(DONOR, "rb").read()
     ucode = open(SMC_IMAGE, "rb").read()[256:]

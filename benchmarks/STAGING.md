@@ -23,7 +23,8 @@ assets are in `work/benchmarks/installers/` under the rig worktree. Read `PROVEN
    `Dec2005_d3dx9_28_x86.cab` in Microsoft's June 2010 DirectX redistributable, and `OpenAL32.dll` with
    `wrap_oal.dll`, which the installer put in the prefix's `syswow64`.
 4. **Lay out the disk's folder** `bench\`: the runners from `benchmarks/*.bat`, the program as `3dmark06\`,
-   `gdi2d-bench.exe` in `gdi2d\`, and `3dmark06.reg`, which sets `KeyCode` under
+   `gdi2d-bench.exe` in `gdi2d\`, `drive-3dmark06.exe`, which presses the program's own buttons because the
+   Advanced Edition takes no command line, and `3dmark06.reg`, which sets `KeyCode` under
    `Software\Wow6432Node\Futuremark\3DMark06`. Keep the image mode 0400, because it carries the key.
 5. **Make the image:** one NTFS partition starting at sector 2048 of an MBR disk.
    Check: `sha256sum -c` over the mounted copy matches the folder.
@@ -34,10 +35,11 @@ assets are in `work/benchmarks/installers/` under the rig worktree. Read `PROVEN
 8. **Judge:** `python3 benchmarks/bench-judge.py --results <bench-results.txt> --logs <bench-logs>`. It exits 0
    only when every benchmark in `binaries.tsv` ran and gave a figure, so it exits 1 while FEAR is missing.
 
-The parsers were written from synthetic logs. The first real log confirms or corrects them.
+`live-watch.py` ends the hold when the workload is finished or stuck. The host must run with `intel_iommu=on,sp_off`,
+or `run-experiment.sh` refuses the boot.
 
 ## FEAR
 
-FEAR waits for dc's choice of how its SecuROM disc check is met. DAEMON Tools 3.47 has no x64 driver, and the
-plain ISO lacks the disc timing data the check reads. `FEAR Fixed Retail Executables.7z` is used only on dc's
-word.
+dc ruled on 2026-12-31: FEAR runs with a disc emulator of the game's time and the key from dc's jewel case. dc
+supplies the MDS image and a DAEMON Tools 4.x. The plain ISO lacks the disc timing data the check reads, and the
+downloaded 3.47 has no x64 driver. The fixed executables are not used. If the check refuses the image, stop and ask dc.

@@ -1,4 +1,5 @@
 """The superset rebuilt on the reworked candidates (plan/0012#the-superset-candidate)."""
+import glob
 import json
 import os
 import struct
@@ -12,6 +13,7 @@ import compose_hawaii_ladder as ladder
 import emulate
 import graft
 
+GRAFT = os.path.join(RIG, "fixtures", "graft")
 PT_ENTRY, PT_AFTER, PT_AFTER_END = 0x119D3C, 0x119DE3, 0x119E13
 TH_ENTRY, TH_STOP = 0xF840C, 0xF8509
 PRINTER = 0xDA694
@@ -202,3 +204,16 @@ def test_the_vddci_compares_do_not_reach_the_printer(superset):
     r = h.call_function(h.va_of_file(TH_ENTRY), rcx=S, rdx=0, r8=S + 0x5000,
                         stop_at=(h.va_of_file(TH_STOP),))
     assert r["reason"] == "stopped_at" and calls == []
+
+
+@pytest.mark.parametrize("rung", ["smc-routing", "hawaii-mc", "evv-reader", "hawaii-powertune", "hawaii-superset",
+                                  "hawaii-link", "hawaii-tiling", "hawaii-lanes", "hawaii-fan"])
+def test_every_rung_has_a_boot_of_its_own_bytes(rung):
+    """A rung stands on a boot whose candidate is the manifest's output, and which reached a session and shut down."""
+    want = json.load(open(os.path.join(GRAFT, "manifest-%s.expect.json" % rung)))["output_sha256"]
+    runs = glob.glob(os.path.join(RIG, "work", "runs", "attr-r*-%s-2026*" % rung, "run.json"))
+    if not runs:
+        pytest.skip("no run records on this machine")
+    records = [json.load(open(r)) for r in runs]
+    assert [r for r in records if r.get("candidate_sha256") == want and r.get("session_ready") is True
+            and r.get("outcome") == "measured-shutdown"]

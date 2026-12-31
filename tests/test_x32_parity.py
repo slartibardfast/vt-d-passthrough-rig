@@ -22,6 +22,7 @@ INPUTS = [
     os.path.join(RIG, "work", "candidates", "combined-hawaii-table-full.sys"),
     os.path.join(RIG, "work", "candidates", "hawaii-link.sys"),
     os.path.join(RIG, "work", "candidates", "hawaii-tiling.sys"),
+    os.path.join(RIG, "work", "candidates", "hawaii-fan.sys"),
     os.path.join(RIG, "fixtures", "graft", "donor-smc-win7-14.4.bin"),
 ]
 
@@ -70,7 +71,18 @@ def test_the_descriptor_redirect_is_reported_unreached_where_the_walk_is_skipped
     rows = {l.split("\t")[0]: l.split("\t")[3] for l in open(TSV).read().splitlines()}
     for item in ("descriptor redirect P1", "reader P2"):
         assert rows[item] == ("stock=replaced stageE=unreached combined=ok,unreached "
-                              "table-full=ok,unreached hawaii-link=unreached hawaii-tiling=replaced"), item
-    broken = "stageE=MISSING combined=MISSING table-full=MISSING hawaii-link=MISSING hawaii-tiling=ok"
+                              "table-full=ok,unreached hawaii-link=unreached hawaii-tiling=replaced hawaii-fan=replaced"), item
+    broken = "stageE=MISSING combined=MISSING table-full=MISSING hawaii-link=MISSING hawaii-tiling=ok hawaii-fan=ok"
     assert rows["bank table pointer"] == "stock=ok " + broken
     assert rows["raster SE-pair half"] == "stock=MISSING " + broken
+
+
+@pytest.mark.skipif(not all(os.path.exists(p) for p in INPUTS),
+                    reason="transplant-chain images not ingested")
+def test_the_final_build_misses_no_peer_site():
+    """Each site is the peer's value, or replaced by a named edit of ours, or never reached."""
+    lines = [l.split("\t") for l in open(TSV).read().splitlines()]
+    states = [next(x for x in l[3].split() if x.startswith("hawaii-fan=")) for l in lines
+              if "hawaii-fan=" in l[3]]
+    assert len(states) >= 12
+    assert not [x for x in states if x.endswith(("=MISSING", "=err"))]
