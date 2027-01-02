@@ -310,27 +310,31 @@ def test_fears_runner_mounts_the_dvd_pair_when_staged():
     assert src.index("disc\\FEAR.mds set DISC") > src.index("use-mds.txt set DISC")
 
 
-def test_fears_runner_upgrades_to_the_pro_when_staged():
-    """dc's ruling (2026-12-31): the full edition replaces the Lite; one boot upgrades, the next mounts through it."""
+def test_fears_runner_installs_the_adapted_52_repack_when_staged():
+    """dc's ruling (2027-01-01): the adapted DT 5.2 repack is the route; one boot installs, the next mounts."""
     src = (BENCH / "run-fear.bat").read_text()
-    order = [src.index(x) for x in ('if exist %HERE%fear-DTPro.exe if not exist "%PRO%" goto upgrade',
-                                    'if exist "%PRO%" set DT=%PRO%', 'if not exist "%DT%" goto emulator',
-                                    "-mount 0,%DISC%")]
-    assert order == sorted(order), "the Pro substitution must precede the Lite-path existence check"
-    assert ":upgrade" in src and "fear-DTPro.exe /VERYSILENT /NORESTART" in src
-    assert "Activator" not in src
-    # dc, 2026-12-31: the repack's tampered pieces never survive the install; the reviewed patch goes in by name
-    for bad in ("uninstalldt.exe", "DTGadget32.dll", "DTGadget64.dll", "DT.gadget"):
-        assert bad in src, bad
-    assert "MSIMG32" not in src, "dc's goal is an authentic license pass; no patched loader is installed"
-    assert 'SPTDinst-x64.exe" add /q' in src
-    assert 'if exist "%PRO%" set DT=%PRO%' in src and 'set DTT=DAEMON Tools Pro' in src
-    # the Pro's own CLI is DTAgent.exe: -add ide then -mount ide, 0, <path> (from the binary's usage text)
-    assert 'set AGENT=%ProgramFiles(x86)%\\DAEMON Tools Pro\\DTAgent.exe' in src
-    assert '%AGENT% -add ide' in src and '%AGENT% -mount ide, 0, %DISC%' in src
-    # XP sends a new device through the hardware wizard to Windows Update; suppress both before the add (boot 149)
-    order = [src.index(x) for x in ('SearchOrderConfig', 'SuppressNewHWUI', '%AGENT% -add ide', '%AGENT% -mount ide, 0, %DISC%')]
+    # the setup is the 5.2 adapted repack, staged by name on the bench disk (PROVENANCE item 11)
+    assert "set SETUP52=%HERE%daemon\\DAEMONToolsPro520-0348-Adapted-Setup.exe" in src
+    # it fires before the sptd check, because the setup brings its own SPTD 1.83 and dtsoftbus01
+    order = [src.index(x) for x in ('if exist "%SETUP52%" if not exist "%PRO%" goto adapt52',
+                                    "Services\\sptd >")]
     assert order == sorted(order)
+    assert ":adapt52" in src and '"%SETUP52%" /S' in src
+    assert "step=adapt52 rc=%ERRORLEVEL%" in src
+    # the 5.5 branch is retired with its stripping and its direct SPTD call; nothing is patched after the fact
+    assert "fear-DTPro.exe" not in src and "/VERYSILENT" not in src
+    assert "uninstalldt.exe" not in src and "DTGadget32.dll" not in src
+    assert src.count("SPTDinst") == 1, "the setup runs its own SPTD; only the Lite path calls the installer"
+    assert "MSIMG32" not in src
+    # the Pro's own CLI is DTAgent.exe; the 5.2 binary's usage text is the unspaced form:
+    # -add <type> / -get_letter <type>,<n> / -mount <type>,<n>,<path>
+    assert 'set AGENT=%ProgramFiles(x86)%\\DAEMON Tools Pro\\DTAgent.exe' in src
+    order = [src.index(x) for x in ('SearchOrderConfig', 'SuppressNewHWUI',
+                                    '"%AGENT%" -add ide', '"%AGENT%" -get_letter ide,0',
+                                    '"%AGENT%" -mount ide,0,"%DISC%"')]
+    assert order == sorted(order)
+    assert "step=add-ide rc=%ERRORLEVEL%" in src and "step=mount-ide rc=%ERRORLEVEL%" in src
+    assert "%AGENT% -add ide" not in src, "the agent path has spaces: unquoted use is the boot 150 failure"
 
 
 def test_fears_runner_takes_the_emulators_steps_in_order():
